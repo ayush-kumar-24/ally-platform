@@ -23,6 +23,7 @@ from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from app.ai_chat.clock import Clock, SystemClock
+from app.ai_chat.memory_gate import MEMORY_OPT_OUT
 from app.ai_chat.errors import (
     ConversationNotFoundError,
     InvalidConversationStateError,
@@ -204,6 +205,15 @@ class ConversationService:
         if not clean:
             raise InvalidMessageError("title is empty")
         updated = self._touch(conversation, self.clock.now(), title=clean[:_TITLE_MAX])
+        self.repository.replace_conversation(updated)
+        return updated
+
+    def set_memory_opt_out(self, conversation_id: str, opt_out: bool) -> Conversation:
+        """Conversation-level "don't remember this" (DATA_LIFECYCLE.md RC-9)."""
+        conversation = self._require(conversation_id)
+        metadata = dict(conversation.metadata or {})
+        metadata[MEMORY_OPT_OUT] = bool(opt_out)
+        updated = self._touch(conversation, self.clock.now(), metadata=metadata)
         self.repository.replace_conversation(updated)
         return updated
 

@@ -22,6 +22,9 @@ from typing import Any
 
 from sqlalchemy import text
 
+from app.core.crypto.catalog import CONVERSATION_TITLE
+from app.core.crypto.fields import open_text
+
 #: "Online right now" -- how stale a last-seen stamp can be and still count.
 #: Matches the write side's own throttle (app/core/auth/dependencies.py,
 #: `_LAST_ACTIVE_THROTTLE`), so a founder active this instant is never missed
@@ -202,11 +205,14 @@ class SqlAlchemyInsightsRepository(InsightsRepository):
                 detail=str(r.get("reason") or ""),
                 meta={"balance_after": r.get("balance_after")}))
 
-        for r in rows("conversations", """select created_at, conversation_id, title from conversations
+        for r in rows("conversations", """select created_at, conversation_id, founder_id, title,
+                                       title_enc from conversations
                                 where founder_id = :fid order by created_at desc limit 50"""):
+            title = open_text(self.db, CONVERSATION_TITLE, r["founder_id"],
+                              r.get("title"), r.get("title_enc"))
             events.append(TimelineEvent(at=r["created_at"], kind="chat",
                                         title="Conversation started",
-                                        detail=str(r.get("title") or ""),
+                                        detail=str(title or ""),
                                         meta={"conversation_id": r.get("conversation_id")}))
 
         for r in rows("privacy requests", """select requested_at, request_type, status from privacy_requests

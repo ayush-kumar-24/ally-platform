@@ -5,6 +5,8 @@ domain errors, and never commits -- transaction boundaries belong to the
 service so that a single request stays atomic.
 """
 
+from app.core.crypto.catalog import ANSWER_TEXT
+from app.core.crypto.fields import open_text
 from datetime import datetime
 
 from sqlalchemy import Select, func, literal, select
@@ -570,14 +572,15 @@ class DiagnosisRepository:
         """The last `limit` (question_text, answer_text) pairs, oldest-first, for
         adaptive next-question context. Ordered by answer time."""
         stmt = (
-            select(Question.question_text, Answer.answer_text)
+            select(Question.question_text, Answer.answer_text_plain, Answer.answer_text_enc,
+                   Answer.founder_id)
             .join(Answer, Answer.question_id == Question.question_id)
             .where(Answer.session_id == session_id)
             .order_by(Answer.answered_at.desc())
             .limit(limit)
         )
         rows = self.db.execute(stmt).all()
-        return [(qt, at) for qt, at in reversed(rows)]
+        return [(qt, self._answer_text(fid, plain, enc)) for qt, plain, enc, fid in reversed(rows)]
 
     def full_qa_history(self, session_id: int) -> list[tuple[str, str, str, datetime]]:
         """Every (question_text, category, answer_text, answered_at) this session
@@ -592,9 +595,17 @@ class DiagnosisRepository:
         the prior answers vanished.
         """
         stmt = (
-            select(Question.question_text, Question.category, Answer.answer_text, Answer.answered_at)
+            select(Question.question_text, Question.category, Answer.answer_text_plain,
+                   Answer.answer_text_enc, Answer.founder_id, Answer.answered_at)
             .join(Answer, Answer.question_id == Question.question_id)
             .where(Answer.session_id == session_id)
             .order_by(Answer.answered_at.asc())
         )
-        return list(self.db.execute(stmt).all())
+        return [(qt, cat, self._answer_text(fid, plain, enc), at)
+                for qt, cat, plain, enc, fid, at in self.db.execute(stmt).all()]
+
+    def _answer_text(self, founder_id: int, plain, enc):
+        """Dual-format answer text: ciphertext wins and fails closed; legacy
+        plaintext only when no ciphertext exists (app/core/crypto/fields.py).
+        Bound to the answer row's own founder_id."""
+        return open_text(self.db, ANSWER_TEXT, founder_id, plain, enc)

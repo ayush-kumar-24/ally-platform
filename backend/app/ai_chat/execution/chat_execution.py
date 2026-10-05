@@ -42,7 +42,7 @@ from app.ai_chat.schemas.chat import (
 from app.ai_chat.schemas.conversation import MessageTokenUsage, MessageRole
 from app.api.v1.ally.execution.schemas import AIRequest, TokenUsage
 from app.api.v1.ally.memory.clock import Clock, SystemClock
-from app.api.v1.ally.memory.schemas import MemoryType
+from app.ai_chat.memory_gate import MEMORY_OPT_OUT, message_may_feed_memory
 from app.core.logger import logger
 from app.plans.errors import TurnExceedsRemainingTokensError
 from app.plans.tokens import turn_cost_estimate
@@ -68,7 +68,10 @@ class ChatExecutionService:
         execution,                # M5 AIExecutionService (frozen)
         suggestion_service=None,  # optional -- None means no suggestions generated
         call_logger=None,         # optional -- None means no llm_call_log row written
-        memory=None,              # optional M6 MemoryService -- None means no memory write
+        memory=None,              # M6 MemoryService. Accepted for wiring compatibility;
+                                  # chat no longer writes memory directly (D-30).
+        memory_extractor=None,    # optional -- proposes structured memories from a
+                                  # message; called only when the memory gate allows
         clock: Clock | None = None,
         id_factory: Callable[[], str] | None = None,
     ):
@@ -80,6 +83,7 @@ class ChatExecutionService:
         self.suggestion_service = suggestion_service
         self.call_logger = call_logger
         self.memory = memory
+        self.memory_extractor = memory_extractor
         self.clock = clock or SystemClock()
         self._new_id = id_factory or (lambda: uuid.uuid4().hex)
 
@@ -125,9 +129,12 @@ class ChatExecutionService:
                 return self._replay(request_id, conversation, started, prior_assistant)
 
         # 3. Append the user message (raises InvalidMessageError on empty content).
+        user_metadata = {"request_id": request_id, "actor": request.actor}
+        if not request.remember:
+            user_metadata[MEMORY_OPT_OUT] = True
         user_message = self.conversation_service.append_message(
             conversation.conversation_id, MessageRole.USER, request.message,
-            metadata={"request_id": request_id, "actor": request.actor},
+            metadata=user_metadata,
         )
         conversation = self.conversation_service.get_conversation(conversation.conversation_id)
         completed.append(APPEND_USER)
@@ -203,27 +210,15 @@ class ChatExecutionService:
                     extra={"conversation_id": conversation.conversation_id},
                 )
 
-        # Persist a WORKING memory of the founder's message (M6). Live-confirmed
-        # gap: ChatExecutionService never called memory.store() anywhere -- not a
-        # write that was failing, a write that was never attempted. This mirrors
-        # the (tested, already-reviewed, just never-wired-to-a-live-endpoint)
-        # M7 orchestrator's own persist step exactly: same call shape, same
-        # WORKING type, same importance=50 default -- not a new policy, the
-        # existing one finally reaching the path founders actually use.
-        # Unconditional on ai.ok, matching the orchestrator: the founder said
-        # this regardless of whether Ally managed to answer it.
-        if self.memory is not None:
-            try:
-                self.memory.store(
-                    request.founder_id, MemoryType.WORKING, request.message,
-                    importance=50, session_id=request.session_id,
-                    correlation_id=request_id, actor="founder",
-                )
-            except Exception as exc:  # noqa: BLE001 -- fail open, same as memory/retrieval/graph
-                logger.warning(
-                    "chat memory persist failed; continuing", exc_info=exc,
-                    extra={"conversation_id": conversation.conversation_id},
-                )
+        # Founder memory: chat NEVER copies the founder's words into
+        # founder_memory (MEMORY_CONTRACT.md D-30 / DATA_LIFECYCLE RC-11). Raw
+        # chat stays in this conversation. The only route to memory is a
+        # structured extraction step, offered this message only when the founder
+        # has not said "don't remember this" for it or its conversation, and
+        # never auto-confirmed. No extractor is wired yet (Day 4+), so today
+        # nothing is written; the gate is enforced here so that wiring one later
+        # cannot bypass it.
+        self._offer_to_memory_extraction(request, conversation, user_message)
 
         # 7. Persist the assistant reply (automatic) -- only on success, and only
         #    when the caller wants it now (streaming defers this to post-COMPLETE).
@@ -276,6 +271,25 @@ class ChatExecutionService:
         return response
 
     # --- conversation resolution -----------------------------------------
+
+    def _offer_to_memory_extraction(self, request: ChatRequest, conversation, user_message) -> None:
+        if self.memory_extractor is None:
+            return
+        if not message_may_feed_memory(conversation_metadata=conversation.metadata,
+                                       message_metadata=user_message.metadata):
+            return
+        try:
+            self.memory_extractor(
+                founder_id=request.founder_id,
+                conversation_id=conversation.conversation_id,
+                message_id=user_message.message_id,
+                text=request.message,
+            )
+        except Exception as exc:  # noqa: BLE001 -- extraction must never break the turn
+            # Class name only: the exception could carry the message text.
+            logger.warning("chat memory extraction failed; continuing",
+                           extra={"conversation_id": conversation.conversation_id,
+                                  "error_type": type(exc).__name__})
 
     def _resolve_conversation(self, request: ChatRequest):
         if request.conversation_id is None:

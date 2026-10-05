@@ -101,10 +101,12 @@ class AttachmentService:
     def get_attachment(self, attachment_id: str) -> Attachment:
         return self._require(attachment_id)
 
-    def get_content(self, attachment_id: str) -> bytes | None:
+    def get_content(self, attachment_id: str, *, founder_id: int | None = None) -> bytes | None:
         """The raw uploaded bytes, or None if the attachment doesn't exist / has
-        none stored. Callers decide how to interpret them (e.g. decode text)."""
-        return self.repository.get_content(attachment_id)
+        none stored / belongs to someone other than `founder_id` (when given --
+        checked before anything is decrypted). Callers decide how to interpret
+        them (e.g. decode text)."""
+        return self.repository.get_content(attachment_id, founder_id=founder_id)
 
     def list_attachments(
         self, conversation_id: str, *, include_archived: bool = False, include_deleted: bool = False

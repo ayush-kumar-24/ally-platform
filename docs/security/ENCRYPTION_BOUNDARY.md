@@ -137,3 +137,68 @@ Part of the Day 1 security design package. Tags are defined in [DATA_CLASSIFICAT
 - **New column, not in-place.** Each APP-ENCRYPT column gets a sibling `<column>_enc` (Text, the envelope string from [KEY_MANAGEMENT_DESIGN.md](KEY_MANAGEMENT_DESIGN.md) §5). The plaintext column is dropped in a later migration once backfill shows 0 plaintext rows.
 - **Reads during the transition.** Prefer `_enc`, fall back to plaintext, and emit a counter metric for every fallback (never the value).
 - **JSONB columns** are encrypted whole, as a serialised JSON string. Any key needed in SQL gets a dedicated plaintext projection column (D-14).
+
+## 5. Day 3 implementation notes
+
+Built by migration `d8a3f1c05b42` (additive only).
+
+| Module | What it does |
+|---|---|
+| `app/core/crypto/fields.py` | The dual-read rules |
+| `app/core/crypto/orm.py` | `EncryptedAttribute`, the ORM descriptor |
+| `app/core/crypto/catalog.py` | Every field's (domain, table, column) AAD binding |
+| `app/core/crypto/rows.py` | Whole-row readers |
+
+### Encrypted now `[CODE]`
+
+Each field is an `<column>_enc` sibling, with dual-read.
+
+| Field | Domain | Plaintext placeholder written once encrypted |
+|---|---|---|
+| `messages.content` | chat | `''` (NOT NULL) |
+| `conversations.title` | chat | NULL |
+| `founder_memory.content` | memory | `''` |
+| `answers.answer_text`, `founder_dna_answers.answer_text`, `current_problem_answers.answer_text` | diagnosis | `''` |
+| `sessions.category_risk_scores` | diagnosis | `{}` |
+| `founder_reports.summary`, `insights`, `founder_dna`, `business_dna`, `narrative_snapshot` | report | NULL |
+| `internal_intelligence_reports.internal_notes`, `distress_signals` | report | NULL |
+| `file_uploads` bytes and S3 objects | chat (binary envelope) | marker `file_uploads.content_encryption = 'ally1.chat'` |
+
+### Dual-read rule
+
+- A row with ciphertext is always decrypted. Any failure raises: wrong founder or column, missing or destroyed key, bad version, corrupt envelope, failed tag, or provider unavailable.
+- A row **without** ciphertext reads its legacy plaintext. This is the only fallback, and it applies to every field above until a verified backfill (Day 4+).
+
+### SQL that changed because of encryption
+
+| Location | Change |
+|---|---|
+| `dashboard/repository.py:recent_reports` | Uses `coalesce(business_health_band, business_dna->>'band')` |
+| `quotes/service.py:build_context` | Uses `has_red_flags is true OR (has_red_flags is null AND <legacy jsonb test>)` |
+| `reports/payload.py:_strength_evidence` | `btrim(answer_text) <> ''` moved to Python, after decryption |
+| `payload.py` session and symptom selects | Select the `_enc` columns and decrypt |
+| `diagnosis/founder_brief.py` | Same as above |
+| ORM projections in `DiagnosisRepository.recent_qa` / `full_qa_history`, `FounderDnaRepository.answered_history` / `recent_qa_for_dimension`, `CurrentProblemRepository.answered_history`, `founder_dna_extras.resolve_phase2_dimensions` | Select `_plain` + `_enc` and decrypt |
+| `select *` readers: privacy export, admin user detail, eval harness | Use `rows.decrypt_rows` |
+| Admin conversation viewer, admin timeline, dashboard conversation list | Select `title_enc` / `content_enc` and decrypt |
+
+### Deliberately NOT encrypted on Day 3 `[DECISION]`
+
+| Field | Reason |
+|---|---|
+| `sessions.session_state`, `routing_state`, `distress_mode_triggered`, `session_distress_score`, `overall_confidence_score` | DB CHECK constraints, an ORM filter, and diagnosis control flow depend on the values. They are enum or score values, not free text. |
+| `internal_intelligence_reports.psychological_state` | CHECK constraint |
+| `founder_reports.title` | Built from reference data: the lead root-cause label plus a date |
+| `session_state_at_generation` | Enum used to select the distress variant |
+| `confirm_actions`, `solve_actions`, `top_root_cause_ids`, `recommended_intervention_ids` | Reference-derived; deferred |
+| `founders.*` profile and onboarding fields | Not done on Day 3 |
+| `founders.email` | Blocked on P-4 |
+| `file_uploads.file_name` | Deferred: the object key needs the extension |
+| `file_uploads.checksum` | Deferred: plaintext sha256 |
+| `sessions.training_notes` | Has no writer |
+
+### Behaviour that differs from Day 1
+
+- **D-15 layout.** `_enc` siblings are implemented as designed. The plaintext columns hold a placeholder, not a copy.
+- **RLS for background tasks.** Decryption needs a founder or admin RLS context, the same as the row read itself. `reports/routes.py:_fill_dna_summaries` sets none. **This is pre-existing:** on RDS it already reads no rows. Tracked for Day 4.
+- **Public media.** `/uploads` now mounts only `avatars/` and `vision/`. Authenticated or signed media serving (D-35) is Day 4, because it needs a frontend change.

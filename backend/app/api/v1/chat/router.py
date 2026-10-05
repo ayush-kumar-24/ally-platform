@@ -41,6 +41,7 @@ from app.api.v1.chat.schemas import (
     FeedbackRequest,
     MessageRequest,
     RenameConversationRequest,
+    ConversationMemoryRequest,
     StreamRequest,
 )
 
@@ -107,6 +108,7 @@ def post_message(
         # the provider is called if the turn cannot fit -- so a founder can no
         # longer end the day past a ceiling they were already warned about.
         token_budget=gate.remaining_tokens(),
+        remember=payload.remember,
     ))
 
     # Charge for real usage, not an estimate -- the true token count only exists
@@ -143,6 +145,7 @@ def post_stream(
         # stay open on the streaming path -- which is the path that matters.
         knowledge_enabled=gate.knowledge_enabled,
         token_budget=gate.remaining_tokens(),
+        remember=payload.remember,
     )
     # The generator appends its StreamingResponse here once the stream ends;
     # sse_event_stream turns that into the closing `summary` event, which is how
@@ -267,6 +270,21 @@ def get_conversation_messages(
         messages=[MessageResponse.from_domain(m) for m in messages],
         total=total, offset=start, has_more=start > 0,
     )
+
+
+@router.put("/conversations/{conversation_id}/memory", response_model=ConversationResponse,
+            summary="Turn founder memory on or off for one conversation")
+def set_conversation_memory(
+    conversation_id: str,
+    payload: ConversationMemoryRequest,
+    founder_id: int = Depends(get_current_founder_id),
+    service=Depends(get_conversation_service),
+) -> ConversationResponse:
+    """Conversation-level "don't remember this" (DATA_LIFECYCLE.md RC-9).
+    Ownership is checked before anything is read or changed."""
+    owned_conversation(service, conversation_id, founder_id)
+    return ConversationResponse.from_domain(
+        service.set_memory_opt_out(conversation_id, not payload.remember))
 
 
 @router.patch("/conversations/{conversation_id}", response_model=ConversationResponse,

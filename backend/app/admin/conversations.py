@@ -15,6 +15,9 @@ from datetime import datetime
 
 from sqlalchemy import text
 
+from app.core.crypto.catalog import CONVERSATION_TITLE, MESSAGE_CONTENT
+from app.core.crypto.fields import open_text
+
 
 @dataclass(frozen=True)
 class ConversationMessage:
@@ -76,7 +79,7 @@ class SqlAlchemyConversationReadRepository(ConversationReadRepository):
             {"fid": founder_id})
         total = int(total_rows[0]["n"]) if total_rows else 0
         rows = self._rows("""
-            select c.conversation_id, c.founder_id, c.title, c.created_at,
+            select c.conversation_id, c.founder_id, c.title, c.title_enc, c.created_at,
                    (select count(*) from messages m
                      where m.conversation_id = c.conversation_id) as message_count
               from conversations c
@@ -86,25 +89,33 @@ class SqlAlchemyConversationReadRepository(ConversationReadRepository):
             {"fid": founder_id, "lim": limit, "off": offset})
         return [ConversationView(
             conversation_id=str(r["conversation_id"]), founder_id=r["founder_id"],
-            title=r.get("title") or "", created_at=r["created_at"],
+            title=self._title(r), created_at=r["created_at"],
             message_count=int(r.get("message_count") or 0)) for r in rows], total
 
     def get_with_messages(self, conversation_id):
-        head = self._rows("""select conversation_id, founder_id, title, created_at
+        head = self._rows("""select conversation_id, founder_id, title, title_enc, created_at
                                from conversations where conversation_id = :cid""",
                           {"cid": conversation_id})
         if not head:
             return None
         h = head[0]
-        msgs = self._rows("""select message_id, role, content, created_at
+        msgs = self._rows("""select message_id, founder_id, role, content, content_enc, created_at
                                from messages where conversation_id = :cid
                               order by created_at asc limit 500""",
                           {"cid": conversation_id})
         return ConversationView(
             conversation_id=str(h["conversation_id"]), founder_id=h["founder_id"],
-            title=h.get("title") or "", created_at=h["created_at"],
+            title=self._title(h), created_at=h["created_at"],
             message_count=len(msgs),
             messages=[ConversationMessage(
                 message_id=str(m.get("message_id")), role=str(m.get("role") or ""),
-                content=str(m.get("content") or ""), created_at=m["created_at"])
+                # Decrypted only here, after the capability check in
+                # AdminPanelService.view_conversation. Fails closed.
+                content=str(open_text(self.db, MESSAGE_CONTENT, m["founder_id"],
+                                      m.get("content"), m.get("content_enc")) or ""),
+                created_at=m["created_at"])
                 for m in msgs])
+
+    def _title(self, row) -> str:
+        return open_text(self.db, CONVERSATION_TITLE, row["founder_id"],
+                         row.get("title"), row.get("title_enc")) or ""

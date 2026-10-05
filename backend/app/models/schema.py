@@ -8,6 +8,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.core.crypto import catalog as _enc_catalog
+from app.core.crypto.orm import EncryptedAttribute
 from pgvector.sqlalchemy import Vector
 
 
@@ -657,7 +659,13 @@ class FounderDnaAnswers(Base):
     founder_dna_answer_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     founder_id: Mapped[int] = mapped_column(Integer, nullable=False)
     founder_dna_question_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # Day 3 dual-format: `answer_text` is an EncryptedAttribute over these two
+    # columns (app/core/crypto/orm.py). SQL must name _plain / _enc explicitly.
+    answer_text_plain: Mapped[str] = mapped_column("answer_text", Text, nullable=False)
+    answer_text_enc: Mapped[Optional[str]] = mapped_column(Text)
+    answer_text = EncryptedAttribute(_enc_catalog.FOUNDER_DNA_ANSWER_TEXT,
+                                     plain_attr="answer_text_plain",
+                                     enc_attr="answer_text_enc", placeholder="")
     answered_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
 
@@ -713,7 +721,11 @@ class CurrentProblemAnswers(Base):
     current_problem_answer_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     founder_id: Mapped[int] = mapped_column(Integer, nullable=False)
     current_problem_question_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_text_plain: Mapped[str] = mapped_column("answer_text", Text, nullable=False)
+    answer_text_enc: Mapped[Optional[str]] = mapped_column(Text)
+    answer_text = EncryptedAttribute(_enc_catalog.CURRENT_PROBLEM_ANSWER_TEXT,
+                                     plain_attr="answer_text_plain",
+                                     enc_attr="answer_text_enc", placeholder="")
     answered_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
 
@@ -794,7 +806,10 @@ class Conversations(Base):
     unread_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
     token_stats: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     meta_data: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    title: Mapped[Optional[str]] = mapped_column(String(200))
+    title_plain: Mapped[Optional[str]] = mapped_column("title", String(200))
+    title_enc: Mapped[Optional[str]] = mapped_column(Text)
+    title = EncryptedAttribute(_enc_catalog.CONVERSATION_TITLE, plain_attr="title_plain",
+                               enc_attr="title_enc", placeholder=None)
     locked_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
     lock_reason: Mapped[Optional[str]] = mapped_column(String(100))
     last_message_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
@@ -1297,6 +1312,9 @@ class FileUploads(Base):
     # per-file validator cap -- lets chat read back text-based uploads instead
     # of only knowing metadata about them.
     content: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+    #: NULL = `content` / the S3 object holds plaintext bytes (legacy);
+    #: 'ally1.chat' = they hold a binary ally1 envelope (Day 3).
+    content_encryption: Mapped[Optional[str]] = mapped_column(String(32))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('true'))
     message_id: Mapped[Optional[int]] = mapped_column(Integer)
     storage_url: Mapped[Optional[str]] = mapped_column(Text)
@@ -1532,7 +1550,12 @@ class Sessions(Base):
     founder_id: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'in_progress'::character varying"))
     questions_answered_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
-    category_risk_scores: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    category_risk_scores_plain: Mapped[dict] = mapped_column("category_risk_scores", JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    category_risk_scores_enc: Mapped[Optional[str]] = mapped_column(Text)
+    category_risk_scores = EncryptedAttribute(_enc_catalog.SESSION_CATEGORY_RISK_SCORES,
+                                              plain_attr="category_risk_scores_plain",
+                                              enc_attr="category_risk_scores_enc",
+                                              placeholder={}, json=True)
     session_distress_score: Mapped[decimal.Decimal] = mapped_column(Numeric(6, 2), nullable=False, server_default=text('0'))
     distress_mode_triggered: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     started_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
@@ -1601,7 +1624,10 @@ class Answers(Base):
     session_id: Mapped[int] = mapped_column(Integer, nullable=False)
     founder_id: Mapped[int] = mapped_column(Integer, nullable=False)
     question_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_text_plain: Mapped[str] = mapped_column("answer_text", Text, nullable=False)
+    answer_text_enc: Mapped[Optional[str]] = mapped_column(Text)
+    answer_text = EncryptedAttribute(_enc_catalog.ANSWER_TEXT, plain_attr="answer_text_plain",
+                                     enc_attr="answer_text_enc", placeholder="")
     is_follow_up: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     is_distress_flagged: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     answered_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
@@ -1675,16 +1701,40 @@ class FounderReports(Base):
     confirm_actions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     solve_actions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     title: Mapped[Optional[str]] = mapped_column(String(255))
-    summary: Mapped[Optional[str]] = mapped_column(Text)
-    founder_dna: Mapped[Optional[dict]] = mapped_column(JSONB)
-    business_dna: Mapped[Optional[dict]] = mapped_column(JSONB)
-    insights: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    # Day 3 dual-format payload columns: each public name below is an
+    # EncryptedAttribute over `<name>_plain` (the legacy column) and `<name>_enc`.
+    summary_plain: Mapped[Optional[str]] = mapped_column("summary", Text)
+    summary_enc: Mapped[Optional[str]] = mapped_column(Text)
+    summary = EncryptedAttribute(_enc_catalog.REPORT_SUMMARY, plain_attr="summary_plain",
+                                 enc_attr="summary_enc", placeholder=None)
+    founder_dna_plain: Mapped[Optional[dict]] = mapped_column("founder_dna", JSONB)
+    founder_dna_enc: Mapped[Optional[str]] = mapped_column(Text)
+    founder_dna = EncryptedAttribute(_enc_catalog.REPORT_FOUNDER_DNA, plain_attr="founder_dna_plain",
+                                     enc_attr="founder_dna_enc", placeholder=None, json=True)
+    business_dna_plain: Mapped[Optional[dict]] = mapped_column("business_dna", JSONB)
+    business_dna_enc: Mapped[Optional[str]] = mapped_column(Text)
+    business_dna = EncryptedAttribute(_enc_catalog.REPORT_BUSINESS_DNA,
+                                      plain_attr="business_dna_plain",
+                                      enc_attr="business_dna_enc", placeholder=None, json=True)
+    #: Plaintext projections of business_dna, the only parts SQL ever needed
+    #: (dashboard band, quotes red-flag check). See migration d8a3f1c05b42.
+    business_health_band: Mapped[Optional[str]] = mapped_column(String(20))
+    has_red_flags: Mapped[Optional[bool]] = mapped_column(Boolean)
+    insights_plain: Mapped[Optional[dict]] = mapped_column("insights", JSONB, server_default=text("'[]'::jsonb"))
+    insights_enc: Mapped[Optional[str]] = mapped_column(Text)
+    insights = EncryptedAttribute(_enc_catalog.REPORT_INSIGHTS, plain_attr="insights_plain",
+                                  enc_attr="insights_enc", placeholder=None, json=True)
     top_root_cause_ids: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     recommended_intervention_ids: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     session_state_at_generation: Mapped[Optional[str]] = mapped_column(String(30))
     # Full ReportNarrative.as_dict() output, cached on first build. Lazily
     # populated -- see _build_narrative in app/api/v1/reports/routes.py.
-    narrative_snapshot: Mapped[Optional[dict]] = mapped_column(JSONB)
+    narrative_snapshot_plain: Mapped[Optional[dict]] = mapped_column("narrative_snapshot", JSONB)
+    narrative_snapshot_enc: Mapped[Optional[str]] = mapped_column(Text)
+    narrative_snapshot = EncryptedAttribute(_enc_catalog.REPORT_NARRATIVE_SNAPSHOT,
+                                            plain_attr="narrative_snapshot_plain",
+                                            enc_attr="narrative_snapshot_enc",
+                                            placeholder=None, json=True)
     #: Where this report's rendered PDF lives in object storage, once one has
     #: been made. Null means it has never been rendered -- see
     #: app/api/v1/reports/pdf_delivery.py.
@@ -1808,8 +1858,17 @@ class InternalIntelligenceReports(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     report_id: Mapped[Optional[int]] = mapped_column(Integer)
     psychological_state: Mapped[Optional[str]] = mapped_column(String(30))
-    distress_signals: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
-    internal_notes: Mapped[Optional[str]] = mapped_column(Text)
+    distress_signals_plain: Mapped[Optional[dict]] = mapped_column("distress_signals", JSONB, server_default=text("'[]'::jsonb"))
+    distress_signals_enc: Mapped[Optional[str]] = mapped_column(Text)
+    distress_signals = EncryptedAttribute(_enc_catalog.INTERNAL_DISTRESS_SIGNALS,
+                                          plain_attr="distress_signals_plain",
+                                          enc_attr="distress_signals_enc",
+                                          placeholder=None, json=True)
+    internal_notes_plain: Mapped[Optional[str]] = mapped_column("internal_notes", Text)
+    internal_notes_enc: Mapped[Optional[str]] = mapped_column(Text)
+    internal_notes = EncryptedAttribute(_enc_catalog.INTERNAL_NOTES,
+                                        plain_attr="internal_notes_plain",
+                                        enc_attr="internal_notes_enc", placeholder=None)
     blind_spot_ids: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     behaviour_pattern_ids: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     reviewed_by: Mapped[Optional[str]] = mapped_column(String(100))

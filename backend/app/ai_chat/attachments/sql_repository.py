@@ -31,6 +31,10 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.crypto.catalog import ATTACHMENT_CONTENT
+from app.core.crypto.errors import DecryptionError
+from app.core.crypto.fields import encryption_enabled, open_bytes, seal_bytes
+
 from app.ai_chat.attachments.errors import AttachmentConversationNotFoundError
 from app.ai_chat.attachments.metadata import categorize, extension_of
 from app.ai_chat.attachments.repository import AttachmentRepository
@@ -59,6 +63,11 @@ _MESSAGE_ID_KEY = "_message_id"
 
 _IMAGE_CATEGORY = "image"
 _FILE_CATEGORY = "file"
+
+
+#: file_uploads.content_encryption value for a binary ally1 envelope in the
+#: `chat` domain (migration d8a3f1c05b42).
+ATTACHMENT_ENCRYPTION_MARKER = "ally1.chat"
 
 
 class SqlAttachmentRepository(AttachmentRepository):
@@ -175,22 +184,35 @@ class SqlAttachmentRepository(AttachmentRepository):
         row = self._get_row(attachment_id)
         if row is None:
             raise LookupError(f"attachment {attachment_id!r} not found")
+        # Encrypt BEFORE the bytes leave the process -- for S3 and for the
+        # inline BYTEA alike -- whenever a key provider is configured. Bound to
+        # this row's founder; the marker records which format the bytes are in,
+        # so reads never guess. No reliance on S3-side encryption ([UNKNOWN]).
+        if encryption_enabled():
+            body = seal_bytes(self.db, ATTACHMENT_CONTENT, row.founder_id, content)
+            row.content_encryption = ATTACHMENT_ENCRYPTION_MARKER
+            put_type = "application/octet-stream"  # the body is an envelope, not the file
+        else:
+            body = content
+            row.content_encryption = None
+            put_type = row.file_type
         stored_to_s3 = False
         if self.storage is not None:
             key = object_key(row.founder_id, attachment_id, extension_of(row.file_name))
             try:
-                self.storage.put(key, content, content_type=row.file_type)
+                self.storage.put(key, body, content_type=put_type)
                 row.storage_path = key
                 row.content = None      # single source of truth per row
                 stored_to_s3 = True
             except ObjectStorageError as exc:
                 # A storable attachment beats a failed upload: record it
                 # inline and say so, rather than 500-ing on a bucket problem.
+                # Class name only: the error text names the object key.
                 logger.error("attachments: S3 put failed; storing inline instead",
                              extra={"stage": "s3_put", "attachment_id": attachment_id,
-                                    "error": str(exc)})
+                                    "error_type": type(exc).__name__})
         if not stored_to_s3:
-            row.content = content
+            row.content = body
 
         # Commits the whole upload (metadata from add() + these bytes).
         # get_db() only closes the session, and SessionLocal is
@@ -199,14 +221,19 @@ class SqlAttachmentRepository(AttachmentRepository):
         # also left the chat with nothing to feed the LLM.
         self.db.commit()
 
-    def get_content(self, attachment_id: str) -> bytes | None:
+    def get_content(self, attachment_id: str, *, founder_id: int | None = None) -> bytes | None:
+        """The plaintext bytes. When `founder_id` is given, an attachment owned
+        by anyone else returns None BEFORE anything is fetched or decrypted."""
         row = self.db.execute(
-            select(FileUploadRow.content, FileUploadRow.storage_path)
+            select(FileUploadRow.content, FileUploadRow.storage_path,
+                   FileUploadRow.founder_id, FileUploadRow.content_encryption)
             .where(FileUploadRow.external_id == attachment_id)
         ).one_or_none()
         if row is None:
             return None
-        content, storage_path = row
+        content, storage_path, owner_id, encryption = row
+        if founder_id is not None and owner_id != founder_id:
+            return None
         # The row decides, not the current config: a file uploaded before the
         # bucket existed still reads back correctly after S3 is switched on.
         if storage_path:
@@ -215,8 +242,14 @@ class SqlAttachmentRepository(AttachmentRepository):
                                "is configured; cannot read",
                                extra={"stage": "s3_get", "attachment_id": attachment_id})
                 return None
-            return self.storage.get(storage_path)
-        return content
+            content = self.storage.get(storage_path)
+        if content is None or encryption is None:
+            return content  # legacy plaintext bytes (no marker)
+        if encryption != ATTACHMENT_ENCRYPTION_MARKER:
+            raise DecryptionError("attachment uses an unknown encryption format")
+        # Marker set: the bytes are an envelope and must decrypt -- any failure
+        # raises; the raw bytes are never returned in their place.
+        return open_bytes(self.db, ATTACHMENT_CONTENT, owner_id, bytes(content))
 
     # --- mapping helpers -----------------------------------------------
 

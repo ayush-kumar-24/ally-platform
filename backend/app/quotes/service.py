@@ -177,10 +177,15 @@ def build_context(db: Session, founder_id: int) -> FounderContext:
     flagged = bool(
         db.execute(
             text(
+                # has_red_flags is the plaintext projection written with each
+                # report (migration d8a3f1c05b42); the JSON test only answers for
+                # rows written before it, whose business_dna is still plaintext.
                 "select 1 from founder_reports "
-                "where founder_id = :fid and business_dna is not null "
-                "and jsonb_array_length(coalesce(business_dna->'red_flags', '[]'::jsonb)) > 0 "
-                "limit 1"
+                "where founder_id = :fid and ("
+                "  has_red_flags is true or ("
+                "    has_red_flags is null and business_dna is not null "
+                "    and jsonb_array_length(coalesce(business_dna->'red_flags', '[]'::jsonb)) > 0)"
+                ") limit 1"
             ),
             {"fid": founder_id},
         ).first()

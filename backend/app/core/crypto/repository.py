@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from sqlalchemy import event, select, update
+from sqlalchemy import event, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -70,6 +70,20 @@ def _rowcount(result: Any) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+_KEY_COLUMNS = tuple(FounderDataKeyRow.__table__.c)
+
+
+def _mapping_to_record(row) -> FounderDataKeyRecord:
+    wrapped = row["wrapped_dek"]
+    return FounderDataKeyRecord(
+        founder_id=row["founder_id"], domain=row["domain"], key_version=row["key_version"],
+        provider=row["provider"], key_ref=row["key_ref"],
+        wrapped_dek=bytes(wrapped) if wrapped is not None else None,
+        status=row["status"], created_at=row["created_at"], rotated_at=row["rotated_at"],
+        destroyed_at=row["destroyed_at"], destroyed_by=row["destroyed_by"],
+        destroy_reason=row["destroy_reason"])
+
+
 def _to_record(row: FounderDataKeyRow) -> FounderDataKeyRecord:
     return FounderDataKeyRecord(
         founder_id=row.founder_id, domain=row.domain, key_version=row.key_version,
@@ -116,18 +130,29 @@ class SqlFounderDataKeyRepository:
         self.db = db
         _install_session_hooks(db)
 
+    # Reads use Core and run with autoflush off: they can be reached from
+    # inside a flush (encryption in before_flush), where an autoflush would
+    # recurse, and a Core row can never go stale in the identity map.
+
     def get_active(self, founder_id: int, domain: str) -> FounderDataKeyRecord | None:
-        row = self.db.execute(
-            select(FounderDataKeyRow).where(
-                FounderDataKeyRow.founder_id == founder_id,
-                FounderDataKeyRow.domain == domain,
-                FounderDataKeyRow.status == STATUS_ACTIVE)
-        ).scalar_one_or_none()
-        return _to_record(row) if row is not None else None
+        with self.db.no_autoflush:
+            row = self.db.execute(
+                select(*_KEY_COLUMNS).where(
+                    FounderDataKeyRow.founder_id == founder_id,
+                    FounderDataKeyRow.domain == domain,
+                    FounderDataKeyRow.status == STATUS_ACTIVE)
+            ).mappings().one_or_none()
+        return _mapping_to_record(row) if row is not None else None
 
     def get(self, founder_id: int, domain: str, key_version: int) -> FounderDataKeyRecord | None:
-        row = self.db.get(FounderDataKeyRow, (founder_id, domain, key_version))
-        return _to_record(row) if row is not None else None
+        with self.db.no_autoflush:
+            row = self.db.execute(
+                select(*_KEY_COLUMNS).where(
+                    FounderDataKeyRow.founder_id == founder_id,
+                    FounderDataKeyRow.domain == domain,
+                    FounderDataKeyRow.key_version == key_version)
+            ).mappings().one_or_none()
+        return _mapping_to_record(row) if row is not None else None
 
     def _mark_uncommitted(self, record: FounderDataKeyRecord) -> None:
         self.db.info.setdefault(_UNCOMMITTED, set()).add(
@@ -135,17 +160,25 @@ class SqlFounderDataKeyRepository:
 
     def insert_first(self, record: FounderDataKeyRecord) -> bool:
         """Insert the first key for a founder/domain. False if another writer won
-        the race (the caller re-reads); the savepoint keeps the caller's own
-        transaction intact either way."""
+        the race (the caller re-reads).
+
+        Core INSERT inside a CONNECTION-level savepoint rather than
+        session.add + session.begin_nested(): encryption runs inside the ORM
+        `before_flush` hook (app/core/crypto/orm.py), where a session-level
+        savepoint would start a nested flush, which SQLAlchemy forbids. The
+        savepoint still keeps the caller's own transaction intact on a race.
+        """
+        conn = self.db.connection()
+        savepoint = conn.begin_nested()
         try:
-            with self.db.begin_nested():
-                self.db.add(FounderDataKeyRow(
-                    founder_id=record.founder_id, domain=record.domain,
-                    key_version=record.key_version, provider=record.provider,
-                    key_ref=record.key_ref, wrapped_dek=record.wrapped_dek,
-                    status=STATUS_ACTIVE))
-                self.db.flush()
+            conn.execute(insert(FounderDataKeyRow.__table__).values(
+                founder_id=record.founder_id, domain=record.domain,
+                key_version=record.key_version, provider=record.provider,
+                key_ref=record.key_ref, wrapped_dek=record.wrapped_dek,
+                status=STATUS_ACTIVE))
+            savepoint.commit()
         except IntegrityError:
+            savepoint.rollback()
             return False
         self._mark_uncommitted(record)
         return True

@@ -119,6 +119,20 @@ def category_risk_map(category_risks: Sequence) -> dict[str, str]:
     return {c.category: str(c.normalised_risk) for c in category_risks}
 
 
+def business_dna_projections(business_dna) -> tuple[str | None, bool | None]:
+    """(business_health_band, has_red_flags) for founder_reports.
+
+    Exactly what the legacy SQL computed from the JSON: `business_dna->>'band'`
+    and `jsonb_array_length(coalesce(business_dna->'red_flags', '[]')) > 0`
+    (NULL business_dna -> no red flags)."""
+    if not isinstance(business_dna, dict):
+        return None, None
+    band = business_dna.get("band")
+    flags = business_dna.get("red_flags") or []
+    return (str(band) if band is not None else None,
+            bool(len(flags)) if isinstance(flags, (list, tuple)) else False)
+
+
 class ReasoningService:
     def __init__(
         self,
@@ -860,6 +874,11 @@ class ReasoningService:
                 # queryable for the Business-DNA report + dashboard display).
                 business_dna=self._business_dna(business_health),
             )
+            # Plaintext projections of business_dna -- the only parts SQL reads
+            # (dashboard band, quotes red-flag check) -- so business_dna itself
+            # can be encrypted (ENCRYPTION_BOUNDARY.md D-14).
+            report.business_health_band, report.has_red_flags = business_dna_projections(
+                report.business_dna)
             self.repository.add_report(report)  # flush populates report_id
 
             # Internal consultant report -> its dedicated table, linked to the

@@ -15,6 +15,10 @@ class MessageRequest(BaseModel):
     language: str = Field(default="en", max_length=16)
     response_category: str = Field(default="general_chat", max_length=64)
     request_id: str | None = Field(default=None, max_length=128)
+    remember: bool = Field(
+        default=True,
+        description="False = don't remember this message: it stays in this "
+                    "conversation but is never used to build founder memory.")
 
 
 class StreamRequest(MessageRequest):
@@ -33,6 +37,13 @@ class RenameConversationRequest(BaseModel):
     "Untitled conversation" fallback already exists to paper over."""
 
     title: str = Field(min_length=1, max_length=200)
+
+
+class ConversationMemoryRequest(BaseModel):
+    """Conversation-level "don't remember this": False stops every current and
+    future message in the conversation from being used to build founder memory."""
+
+    remember: bool
 
 
 class FeedbackRequest(BaseModel):

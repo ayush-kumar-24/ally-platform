@@ -23,6 +23,7 @@ from app.ai_chat.attachments.media import build_media, is_viewable
 from app.ai_chat.attachments.schemas import AttachmentType, SupportedMimeType
 from app.ai_chat.schemas.chat import ConversationContextWindow, GroundingRequest
 from app.ai_chat.schemas.conversation import Conversation, ConversationContext, MessageRole
+from app.ai_chat.memory_gate import is_ai_context_memory
 from app.api.v1.ally.memory.schemas import MemorySearchRequest
 from app.api.v1.ally.prompts.grounding.flatteners import attachments_block, tasks_block
 from app.core.logger import logger
@@ -167,7 +168,8 @@ class ContextWindowBuilder:
         # readable files are decoded and inlined; images and scanned PDFs, which
         # have no text to decode, come back as media for the model to look at;
         # anything neither readable nor viewable is still named only.
-        attachments_text, attachments_ok, media = self._safe_attachments(conversation.conversation_id)
+        attachments_text, attachments_ok, media = self._safe_attachments(
+            conversation.conversation_id, founder_id=conversation.founder_id)
 
         # 7c. Inject the founder's active plan/tasks (Plan Your Day) -- fail
         # closed. Not-done tasks only, so Ally can reference them mid-conversation
@@ -220,18 +222,23 @@ class ContextWindowBuilder:
             return (self.founder_profile(founder_id) or ""), True
         except Exception as exc:  # noqa: BLE001 -- degrade, never fail the turn
             logger.warning("ai_chat: founder profile injection failed; continuing",
-                           extra={"stage": "inject_profile", "error": str(exc)})
+                           extra={"stage": "inject_profile", "error_type": type(exc).__name__})
             return "", False
 
     def _safe_memory(self, founder_id: int):
+        # Only memory the AI may see (memory_gate.is_ai_context_memory): never
+        # the raw WORKING/SESSION rows the old chat path wrote. Those carried the
+        # founder's words from OTHER conversations, which is exactly what RC-8
+        # forbids. The limit applies after the filter.
         try:
-            result = self.memory.search(
-                MemorySearchRequest(founder_id=founder_id, limit=self.config.memory_limit)
-            )
-            return result.items, True
+            result = self.memory.search(MemorySearchRequest(founder_id=founder_id))
+            items = tuple(i for i in result.items if is_ai_context_memory(i))
+            return items[: self.config.memory_limit], True
         except Exception as exc:  # noqa: BLE001 -- degrade, never fail the turn
+            # Class name only: str(exc) of a database error can carry query
+            # parameters, which here would be founder memory content.
             logger.warning("ai_chat: memory injection failed; continuing",
-                           extra={"stage": "inject_memory", "error": str(exc)})
+                           extra={"stage": "inject_memory", "error_type": type(exc).__name__})
             return (), False
 
     def _safe_retrieval(self, ally_context, query: str):
@@ -239,7 +246,7 @@ class ContextWindowBuilder:
             return self.retrieval.retrieve(ally_context, query), True
         except Exception as exc:  # noqa: BLE001
             logger.warning("ai_chat: retrieval injection failed; continuing",
-                           extra={"stage": "inject_retrieval", "error": str(exc)})
+                           extra={"stage": "inject_retrieval", "error_type": type(exc).__name__})
             return None, False
 
     def _safe_graph(self, ally_context):
@@ -247,10 +254,11 @@ class ContextWindowBuilder:
             return self.knowledge_graph.expand_for_context(ally_context), True
         except Exception as exc:  # noqa: BLE001
             logger.warning("ai_chat: graph injection failed; continuing",
-                           extra={"stage": "inject_graph", "error": str(exc)})
+                           extra={"stage": "inject_graph", "error_type": type(exc).__name__})
             return None, False
 
-    def _safe_attachments(self, conversation_id: str) -> tuple[str, bool, tuple]:
+    def _safe_attachments(self, conversation_id: str, *,
+                          founder_id: int | None = None) -> tuple[str, bool, tuple]:
         if self.attachments is None:
             return "", False, ()
         # Per-turn memo. Deciding whether a PDF needs vision means asking
@@ -261,6 +269,9 @@ class ContextWindowBuilder:
         # file is never read from a stale entry.
         self._text_memo: dict = {}
         self._content_memo: dict = {}
+        # Whose bytes may be read (and decrypted) this turn: the conversation's
+        # owner, already verified by ChatExecutionService._resolve_conversation.
+        self._content_owner = founder_id
         try:
             items = self.attachments.list_attachments(conversation_id)
             recent = items[-self.config.attachment_limit:]
@@ -282,7 +293,7 @@ class ContextWindowBuilder:
             return attachments_block(tuple(entries)), True, tuple(media)
         except Exception as exc:  # noqa: BLE001 -- degrade, never fail the turn
             logger.warning("ai_chat: attachment injection failed; continuing",
-                           extra={"stage": "inject_attachments", "error": str(exc)})
+                           extra={"stage": "inject_attachments", "error_type": type(exc).__name__})
             return "", False, ()
 
     def _pick_media(self, attachments) -> dict:
@@ -320,14 +331,17 @@ class ContextWindowBuilder:
         if memo is not None and attachment.attachment_id in memo:
             return memo[attachment.attachment_id]
         try:
-            content = self.attachments.get_content(attachment.attachment_id)
+            owner = getattr(self, "_content_owner", None)
+            content = (self.attachments.get_content(attachment.attachment_id, founder_id=owner)
+                       if owner is not None
+                       else self.attachments.get_content(attachment.attachment_id))
             if memo is not None:
                 memo[attachment.attachment_id] = content
             return content
         except Exception as exc:  # noqa: BLE001 -- one bad file must not sink the turn
             logger.warning("ai_chat: attachment content read failed",
                            extra={"stage": "read_attachment_content",
-                                  "attachment_id": attachment.attachment_id, "error": str(exc)})
+                                  "attachment_id": attachment.attachment_id, "error_type": type(exc).__name__})
             return None
 
     def _safe_tasks(self, founder_id: int) -> tuple[str, bool]:
@@ -353,7 +367,7 @@ class ContextWindowBuilder:
             return tasks_block(tuple(entries)), True
         except Exception as exc:  # noqa: BLE001 -- degrade, never fail the turn
             logger.warning("ai_chat: planning task injection failed; continuing",
-                           extra={"stage": "inject_tasks", "error": str(exc)})
+                           extra={"stage": "inject_tasks", "error_type": type(exc).__name__})
             return "", False
 
     def _read_entry(self, attachment, *, extract: bool, media=None):
@@ -385,7 +399,7 @@ class ContextWindowBuilder:
         except Exception as exc:  # noqa: BLE001 -- one bad file must not sink the turn
             logger.warning("ai_chat: attachment text extraction failed; naming only",
                             extra={"stage": "extract_attachment_text",
-                                   "attachment_id": attachment.attachment_id, "error": str(exc)})
+                                   "attachment_id": attachment.attachment_id, "error_type": type(exc).__name__})
             return None
 
     # --- message composition ---------------------------------------------

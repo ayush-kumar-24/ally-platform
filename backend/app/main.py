@@ -258,10 +258,19 @@ app.include_router(api_router)
 # ephemeral filesystem (e.g. a container replaced rather than updated in
 # place). Swapping the storage backend is scoped to that one module; nothing
 # else references the filesystem path directly.
+#
+# Day 3: mounted as an explicit allowlist of the two local-fallback image
+# directories instead of the whole uploads/ tree, so nothing else ever written
+# under uploads/ can become publicly reachable. Chat attachments are never
+# written here (they live in S3 or Postgres and are only read, decrypted, after
+# an ownership check). Serving avatars/vision images only to authenticated
+# viewers needs signed URLs and a frontend change -- deferred to Day 4 (D-35).
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-(UPLOAD_DIR / "avatars").mkdir(exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+for _public_subdir in ("avatars", "vision"):
+    (UPLOAD_DIR / _public_subdir).mkdir(exist_ok=True)
+    app.mount(f"/uploads/{_public_subdir}", StaticFiles(directory=UPLOAD_DIR / _public_subdir),
+              name=f"uploads_{_public_subdir}")
 
 
 @app.get("/")

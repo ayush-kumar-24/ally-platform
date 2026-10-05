@@ -394,7 +394,9 @@ def _fill_dna_summaries(report_id: int) -> None:
             ensure_dna_reads(db, report)
             ensure_dna_summaries(db, report)
     except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
-        logger.warning("founder DNA summary task failed for report %s: %s", report_id, exc)
+        # Class name only: the exception text can carry report content.
+        logger.warning("founder DNA summary task failed for report %s: %s", report_id,
+                       type(exc).__name__)
     finally:
         db.close()
 
