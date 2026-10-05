@@ -207,6 +207,8 @@ get_encryption_service() -> EncryptionService       # FastAPI dependency + plain
 - Changing memory, chat, report or erasure behaviour (Days 3–4).
 - Creating the KMS keys or IAM policies in AWS: these are infrastructure tasks once J-3/J-6/J-20 are answered. Day 2 ships code and the IaC/console runbook only.
 
+> **Status:** Day 2 implemented. Deviations from K.1–K.2 are recorded in [KEY_MANAGEMENT_DESIGN.md §10](KEY_MANAGEMENT_DESIGN.md#10-day-2-implementation-notes).
+
 ### K.4 Day 2 done when
 
 1. All K.2 tests pass in CI.

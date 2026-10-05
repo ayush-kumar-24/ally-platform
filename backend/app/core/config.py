@@ -803,6 +803,33 @@ class Settings(BaseSettings):
     # The hour a task with a date but no time is scheduled at, so the reminder
     # above lands in the morning rather than at 23:30 the previous night.
     CALENDAR_DEFAULT_TASK_HOUR: int = 9
+
+    # --- Application-level encryption (app/core/crypto) ---
+    # Day 2 crypto foundation; design in docs/security/KEY_MANAGEMENT_DESIGN.md.
+    # All blank by default, which means "not configured": nothing encrypts with
+    # the central service and every caller keeps its previous behaviour.
+    #   ALLY_KEY_PROVIDER  "" (off) | "local" (dev/test/CI only; refused in
+    #                      production) | "kms" (staging/production)
+    ALLY_KEY_PROVIDER: str = ""
+    # KMS customer master keys (ARN or alias ARN). Data keys for founder content
+    # are wrapped under DATA, OAuth tokens under INTEGRATION, and the index
+    # secrets used for token hashes / blind indexes under INDEX.
+    ALLY_KMS_DATA_KEY_ARN: str = ""
+    ALLY_KMS_INTEGRATION_KEY_ARN: str = ""
+    ALLY_KMS_INDEX_KEY_ARN: str = ""
+    # Blank = the standard AWS region resolution (task role / AWS_REGION).
+    ALLY_KMS_REGION: str = ""
+    # "1:<base64 CiphertextBlob>,2:<...>" -- 32-byte index secrets encrypted
+    # under ALLY_KMS_INDEX_KEY_ARN. Ciphertext, not a secret, but managed with
+    # the other crypto settings. Runbook: KEY_MANAGEMENT_DESIGN.md section 10.
+    ALLY_INDEX_KEYS_WRAPPED: str = ""
+    # Index-key version new hashes use. 0 = the newest one available.
+    ALLY_INDEX_KEY_VERSION: int = 0
+    # Local provider only: base64 of 32 random bytes. NEVER a production value.
+    ALLY_LOCAL_MASTER_KEY: str = ""
+    # In-process cache of unwrapped data keys (bounded, time-limited).
+    ALLY_DEK_CACHE_TTL_SECONDS: int = 300
+    ALLY_DEK_CACHE_MAX: int = 2048
     # How long a synced task event occupies on the calendar. Short on purpose:
     # a task is a prompt, not a meeting, and hour-long blocks for every to-do
     # would make a founder's calendar unreadable.

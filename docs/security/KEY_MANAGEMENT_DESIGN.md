@@ -149,3 +149,70 @@ Rules for these `[DECISION]`:
 - every one of them comes from `secrets[]`, never from plain `environment`; **[UNKNOWN]** whether that is true today;
 - Secrets Manager rotation is enabled where the vendor supports it;
 - each secret has a named owner in the Day 5 runbook.
+
+## 10. Day 2 implementation notes
+
+This records what was built in `backend/app/core/crypto/` and every point where it differs from §1–§9.
+
+### Built `[CODE]`
+
+| Module | What it holds |
+|---|---|
+| `envelope.py` | `CiphertextEnvelope` (§5 format) |
+| `providers.py` | `KeyProvider`, `KMSKeyProvider`, `LocalKeyProvider` |
+| `repository.py` | `FounderDataKeyRepository` (SQL + in-memory) |
+| `cache.py` | DEK cache |
+| `service.py` | `CryptoService` |
+| `factory.py` | Configuration wiring |
+
+Migration `c4e7a2d91f30` creates `founder_data_keys`.
+
+### Differences from §1–§9
+
+| Topic | Design said | Built | Why |
+|---|---|---|---|
+| Index keys | "HMAC_256 KMS key OR a wrapped 256-bit secret" | **Wrapped secret.** `ALLY_INDEX_KEYS_WRAPPED="1:<b64 CiphertextBlob>,…"`, unwrapped once per process with KMS `Decrypt` (context `{app, env, purpose=blind-index, version}`, pinned to `ALLY_KMS_INDEX_KEY_ARN`). | Avoids a KMS call on every hash or lookup. |
+| Production without KMS | D-77: refuse to boot | **Refused at point of use**: `EncryptionUnavailableError`, and `is_configured()` returns False. | A boot failure today would take down production, which does not encrypt anything yet. **Day 5 must add the boot-time refusal** once the CMKs exist. |
+| Legacy Fernet | A `LegacyFernetProvider` inside the service | **The calendar adapter** (`app/calendar_sync/crypto.py`) reads Fernet. The central service only ever reads and writes `ally1`. | Calendar is the only legacy format; keeping it out of the core service keeps the service single-format. |
+| Calendar backfill job | Day 2 K.2 item 8 | **Not built.** Legacy refresh tokens are upgraded lazily, one row at a time, only on a token refresh (`connections._upgrade_legacy_refresh_token`). | No bulk re-encryption in Day 2, per instruction. |
+| `rewrap(founder_id, domain, to_version)` | K.1 | Split into `rotate_founder_key(domain, founder_id, actor, reason)` (new version, previous version becomes `decrypt_only`) and `reencrypt(...)` (one value). Neither is called by the app. | |
+| `destroy_founder_keys(founder_id)` | K.1 | `destroy_founder_keys(founder_id, *, actor, reason, confirm=True)`. The actor must look like `system:x` or `admin:<id>` (never an email). The actor and reason are stored on each row; the event is logged with `founder_id`, `count` and `actor`. Not called by the app. | Explicit and auditable |
+| Encryption context | `{env, domain, founder_id}` | `{app, env, domain, founder_id, key_version}` | Binds the wrapped DEK to its version as well |
+| `founder_data_keys.encryption_context` column | §5 | Not stored. The context is fully derivable from the row and the environment. | Added instead: `provider`, `key_ref`, `rotated_at`, `destroyed_by`, `destroy_reason`. |
+| Domains | 9 incl. `index` | 8 per-founder `DataDomain`s. `index` has no per-founder keys; it lives in the provider. | |
+| AAD environment | "env" | `settings.ENVIRONMENT` lower-cased. **Renaming ENVIRONMENT after data is encrypted makes that data unreadable.** | |
+| Extra setting | — | `ALLY_KMS_REGION`, `ALLY_INDEX_KEYS_WRAPPED`, `ALLY_INDEX_KEY_VERSION` (0 = newest) | |
+
+### Behaviour worth knowing `[CODE]`
+
+1. **Key creation.**
+   - A founder's first encrypt in a domain creates `v1` inside the caller's transaction, in a savepoint so it cannot affect the caller's own writes.
+   - The new DEK is cached **only after commit**. Caching it earlier would let later writes use a key whose row rolled back, producing unreadable ciphertext.
+2. **Cache lifetime.** The DEK cache TTL is the window in which *another* process can still use a key that was rotated or destroyed elsewhere (default 300 s). The destroying process evicts immediately.
+3. **No new keys after shredding.** A founder with any destroyed key gets no new keys in any domain (`KeyDestroyedError`).
+4. **Logs.** The only logs are the lifecycle events `founder_data_key_created`, `founder_data_key_rotated` and `founder_data_keys_destroyed`. No plaintext, ciphertext, keys or provider responses (tests assert this).
+
+### Calendar write mode `[CODE]`
+
+- `ALLY_KEY_PROVIDER` unset: Fernet, as before, and one `calendar_tokens_written_in_legacy_format` warning per process.
+- `ALLY_KEY_PROVIDER` set: `ally1.integration.*`.
+- Reads accept both formats in either mode.
+- **Keep `CALENDAR_TOKEN_KEY` set** until `count(*) WHERE NOT access_token_encrypted LIKE 'ally1.%' OR NOT refresh_token_encrypted LIKE 'ally1.%'` (ignoring empty values) is 0. Removing it earlier makes those connections show `error`.
+
+### Runbook: index keys (staging/production, once the CMKs exist) `[UNKNOWN until done]`
+
+```bash
+aws kms generate-data-key --key-id alias/ally-<env>-index --key-spec AES_256 \
+  --encryption-context app=ally,env=<env>,purpose=blind-index,version=1 \
+  --query CiphertextBlob --output text
+# -> set ALLY_INDEX_KEYS_WRAPPED="1:<that base64>" in the task definition (Secrets Manager)
+```
+
+**Never** keep the `Plaintext` field of that response. It is not needed: the app unwraps the blob itself.
+
+### Still open for infrastructure `[UNKNOWN]`
+
+- The CMKs `alias/ally-<env>-{data,integration,index}` do not exist as far as the repository can show.
+- The ECS task-role grants (§6), with an encryption-context condition, are not defined in the repo.
+- CloudTrail KMS data events and the Secrets Manager entries for the new settings are not defined in the repo.
+- Production stays on `ALLY_KEY_PROVIDER` unset until these are done (§J items J-3, J-6, J-7, J-8, J-20).
