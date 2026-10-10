@@ -500,7 +500,7 @@ export default function Login() {
         <div className="j-avatar"><img src="/ally-logo-mark.png" alt="" /></div>
         <div className="j-eye"><span className="lv"></span> GoXL &middot; Ally</div>
         <h1 className="j-title">Meet Ally, your <em>Founder&rsquo;s Compass</em>.</h1>
-        <p className="j-sub">Your founder journey starts here &mdash; sign in, and Ally will find your next move.</p>
+        <p className="j-sub">Your founder journey starts here &mdash; sign up, and Ally will find your next move.</p>
 
         {/* Everything below is hidden the moment sign-in succeeds, and stays
             hidden until this screen unmounts. The overlay above fades out to
