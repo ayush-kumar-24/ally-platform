@@ -243,7 +243,7 @@ export default function Welcome() {
             <div className="modal-points">
               <div className="modal-point">
                 <span className="modal-point-ic">✓</span>
-                <span>Your responses are private, encrypted, and never shared with external parties.</span>
+                <span>Your responses are private and encrypted.</span>
               </div>
               <div className="modal-point">
                 <span className="modal-point-ic">✓</span>
