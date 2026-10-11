@@ -23,8 +23,8 @@ export const TITLES = {
 
   /* Bare /guided has no page of its own -- it redirects to login. Named so
      the title does not flash "Page not found" during the redirect frame. */
-  '/guided': 'Sign in',
-  '/guided/login': 'Sign in',
+  '/guided': 'Sign up',
+  '/guided/login': 'Sign up',
   '/guided/resume': 'Pick up where you left off',
   '/guided/expectation': 'How it works',
   '/guided/welcome': 'Welcome',

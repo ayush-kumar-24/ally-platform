@@ -20,6 +20,7 @@ import './styles/onboarding-questions.css';
 import './styles/animations.css';
 import './styles/tour.css';
 import './styles/help-widget.css';
+import './styles/guided-fit.css';                  // last: sign-in fits the screen, website brand in the guided header
 
 // ErrorBoundary (below) only catches errors React's render phase throws
 // through its own tree -- by design, React error boundaries do NOT catch

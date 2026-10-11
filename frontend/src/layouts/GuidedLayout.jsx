@@ -5,7 +5,9 @@ import { getAccessToken } from '../services/api';
 import { getProfile } from '../services/profile';
 
 const STEP_LABELS = {
-  '/guided/login': { stage: 'Sign In', step: '1 / 14', pct: 7 },
+  /* No count on sign-up itself: "1 / 14" before an email was even typed read
+     as fourteen screens of work, and to a returning founder it was wrong. */
+  '/guided/login': { stage: 'Sign up', step: null, pct: 0 },
   '/guided/welcome': { stage: 'Welcome', step: '2 / 14', pct: 14 },
   '/guided/expectation': { stage: 'How It Works', step: '3 / 14', pct: 21 },
   '/guided/ally-intro': { stage: 'Meet Ally', step: '3 / 14', pct: 21 },
@@ -143,12 +145,14 @@ export default function GuidedLayout() {
 
       <nav className="guided-nav">
         <a className="gn-logo" href="/" onClick={e => { e.preventDefault(); handleExit(); }}>
-          {/* The mark the platform sidebar already shows. Onboarding was the
-              one place carrying a text-only lockup, so a founder met the
-              wordmark here and the mark for the first time after signing in. */}
-          <span className="gn-logo-mark" aria-hidden="true" />
-          <span className="gn-logo-text">Go<span className="x">XL</span></span>
-          <span className="al">· Ally</span>
+          {/* The same lockup as the website's top-left corner -- mark, "GoXL
+              Ally", "by GoXL Entrepreneurship" -- so a founder who clicks
+              Sign up on goxlally.ai lands under the brand they just left. */}
+          <img className="gn-brand-mark" src="/goxl-ally-logo.png" alt="" width="30" height="30" />
+          <span className="gn-brand-text">
+            <span className="gn-brand-name">GoXL <span>Ally</span></span>
+            <span className="gn-brand-by">by GoXL Entrepreneurship</span>
+          </span>
         </a>
 
         <div className="gn-center">
@@ -158,11 +162,15 @@ export default function GuidedLayout() {
             </svg>
           </button>
           <span className="gn-stage">{meta.stage}</span>
-          <div className="gn-sep" />
-          <span className="gn-step">{meta.step}</span>
-          <div className="gn-track">
-            <div className="gn-fill" style={{ width: `${meta.pct}%` }} />
-          </div>
+          {meta.step && (
+            <>
+              <div className="gn-sep" />
+              <span className="gn-step">{meta.step}</span>
+              <div className="gn-track">
+                <div className="gn-fill" style={{ width: `${meta.pct}%` }} />
+              </div>
+            </>
+          )}
         </div>
 
         <button className="gn-exit" onClick={handleExit}>Exit</button>
