@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -736,6 +737,26 @@ def test_reconcile_does_not_grant_a_mandate_that_was_never_approved():
     assert svc.reconcile_unsettled_trials() == {
         "checked": 1, "activated": 0, "not_ready": 1, "errors": 0}
     assert repo.plans == {} and credits.grants == [] and crepo.confirmed == []
+
+
+def test_reconcile_says_out_loud_which_founder_has_no_live_mandate(caplog):
+    """A `not_ready` founder has PAID and holds no plan, and the gateway status
+    is the one fact that says why. Counting it and saying nothing is the same
+    output as the sweep never having run -- which cost a day of debugging on
+    the first production trial, inferred from the coupon counter instead."""
+    svc, gw, repo, *_ = build()
+    s = started(svc)
+    _approved_at_razorpay(gw, s.subscription_id, status="halted")
+    _paid_a_while_ago(repo)
+
+    with caplog.at_level(logging.WARNING, logger="ally"):
+        out = svc.reconcile_unsettled_trials()
+
+    assert out == {"checked": 1, "activated": 0, "not_ready": 1, "errors": 0}
+    (rec,) = [r for r in caplog.records if "no live mandate at the gateway" in r.message]
+    assert rec.founder_id == 1                      # who to go and look at
+    assert rec.gateway_status == "halted"           # and why they are stuck
+    assert rec.subscription == s.subscription_id
 
 
 def test_reconcile_grants_an_already_charging_subscription_too():
