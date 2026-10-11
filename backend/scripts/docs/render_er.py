@@ -143,10 +143,23 @@ def main() -> int:
       "because a fact is missing. That single rule explains a lot of the "
       "design you will see below.")
     w("")
-    w("Row counts are from a test copy of the database. For the reference "
-      "lists in Group A — the questions, the problems, the industries and so "
-      "on — these are the real figures and match the live system. For "
-      "founder data they are test entries and mean nothing.")
+    w("**Important: read the row counts carefully.** They come from a test "
+      "copy of the database, and they mean two completely different things "
+      "depending on the table.")
+    w("")
+    w("- **Group A, the reference lists** — the questions, problems, "
+      "industries and so on. These figures are real and match the live "
+      "system. 7,190 questions means 7,190 questions.")
+    w("- **Everything else** — anything about actual founders. This copy has "
+      "almost no founder data in it, so these numbers tell you nothing about "
+      "how much the live system holds. **58 of the 105 tables read 0 here.**")
+    w("")
+    w("A 0 therefore does *not* mean a feature is unused. Chat shows 0 in "
+      "this copy and has 133 messages in a copy with real usage. **Appendix "
+      "C explains every empty table, one by one, and says which of the three "
+      "reasons applies** — in real use, not switched on yet, or replaced by "
+      "something newer. Any table showing 0 below carries a short note "
+      "pointing at it.")
     w("")
 
     # ---- what changed ---------------------------------------------------
@@ -279,7 +292,11 @@ def main() -> int:
             w("")
             w(D.TABLES.get(name) or "— not yet described —")
             w("")
-            meta = [f"{len(t['columns'])} fields", f"{t['rows']:,} rows"]
+            if t["rows"] == 0:
+                rows_text = f"**0 rows** — {D.empty_note(name)}"
+            else:
+                rows_text = f"{t['rows']:,} rows"
+            meta = [f"{len(t['columns'])} fields", rows_text]
             if t["pk"]:
                 meta.append("identified by "
                             + ", ".join(f"`{c}`" for c in t["pk"]))
@@ -368,19 +385,77 @@ def main() -> int:
       f"{T['question_industry_mapping']['rows']:,} rows, central to choosing "
       "industry questions, and no protective layer.")
     w("")
-    w("## Appendix C — Tables that are currently empty")
+    w("## Appendix C — Why 58 tables show no rows")
     w("")
-    w("Empty in this copy. Some are features not switched on yet, three have "
-      "been replaced by newer ones, and most are simply unused because this "
-      "is a test copy. Listed so nobody mistakes an empty table for a "
-      "missing one.")
+    w("This is the question these documents get asked most, so it is worth "
+      "answering properly. **58 of the "
+      f"{data['totals']['tables']} tables are empty in the copy used to "
+      "write this document.** That is not a sign of a half-built product. "
+      "There are three different reasons, and they mean very different "
+      "things.")
     w("")
-    empty = sorted(n for n, t in T.items() if t["rows"] == 0)
-    w(", ".join(f"`{n}`" for n in empty))
+    w("The figures in brackets below are from the Supabase copy, measured on "
+      "3 October 2026. That is also a test environment, but it has real usage "
+      "in it — so if a table has rows there, the feature genuinely works.")
     w("")
-    w(f"*{len(empty)} of {len(T)} tables.* The three that have been replaced "
-      "rather than left unused are `business_dimensions`, "
-      "`founder_dimensions` and `founder_dimension_profile`.")
+    groups: dict[str, list[str]] = {"in_use": [], "not_live": [],
+                                    "superseded": [], "transient": []}
+    for nm, tb in T.items():
+        if tb["rows"] == 0:
+            raw = D.EMPTY_REASON.get(nm, "not_live")
+            groups[raw.split("|")[0]].append(nm)
+
+    w(f"### 1. In real use — empty only here ({len(groups['in_use'])} tables)")
+    w("")
+    w("These work, and are used. They are empty in this copy simply because "
+      "it holds almost no founder data — nobody has had a chat, booked a "
+      "call or built a plan in it.")
+    w("")
+    w("| Table | What it does | Rows in the copy with real usage |")
+    w("| --- | --- | --: |")
+    for nm in sorted(groups["in_use"]):
+        raw = D.EMPTY_REASON[nm]
+        live = raw.partition("|")[2] or "some"
+        purpose = (D.TABLES.get(nm) or "").split(". ")[0].rstrip(".")
+        if len(purpose) > 70:
+            purpose = purpose[:67] + "..."
+        w(f"| `{nm}` | {purpose} | {live} |")
+    w("")
+    w(f"### 2. Not switched on yet ({len(groups['not_live'])} tables)")
+    w("")
+    w("Built, and waiting. Either the feature has not been turned on for "
+      "founders, or nobody has done the thing that would create a row — "
+      "nobody has paid, so there are no payments; nobody has asked to be "
+      "deleted, so there are no deletion requests. These are empty in every "
+      "copy of the database, including the live one.")
+    w("")
+    w(", ".join(f"`{n}`" for n in sorted(groups["not_live"])))
+    w("")
+    w(f"### 3. Replaced by something newer ({len(groups['superseded'])} tables)")
+    w("")
+    w("Empty on purpose. An older way of doing something, kept in place so "
+      "nothing that still points at it breaks. These should eventually be "
+      "removed.")
+    w("")
+    for nm in sorted(groups["superseded"]):
+        w(f"- `{nm}` — {D.TABLES.get(nm, '')}")
+    w("")
+    if groups["transient"]:
+        w(f"### 4. Empty is the normal state "
+          f"({len(groups['transient'])} table)")
+        w("")
+        for nm in sorted(groups["transient"]):
+            w(f"- `{nm}` — {D.TABLES.get(nm, '')} It only holds rows while a "
+              "diagnosis is actually running, and is deliberately not kept "
+              "afterwards, so empty is what you should expect to see.")
+        w("")
+    w("### What this means if you are reading these documents")
+    w("")
+    w("Trust the Group A counts, which are real. For everything else, treat "
+      "the row count as \"how much is in this one test copy\" and nothing "
+      "more. If you need to know how much the live system actually holds, "
+      "that has to be read from the live database — and the honest position "
+      "is that nobody has done so for this document.")
     w("")
     w("## Appendix D — How this document is made, and how to refresh it")
     w("")

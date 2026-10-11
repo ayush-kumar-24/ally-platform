@@ -27,6 +27,8 @@ The companion document lists every field in the database. **This one explains wh
 
 You do not need to be technical to read it. Where a technical term is unavoidable it is explained the first time it appears.
 
+**One thing to know before you start: many tables show 0 rows.** The figures come from a test copy of the database that holds almost no founder data, so 58 of the 105 tables are empty in it. **A 0 does not mean a feature is unused** — chat reads 0 here and has 133 messages in a copy with real usage. Every empty table below carries a short note saying which of three reasons applies: in real use, not switched on yet, or replaced by something newer. The companion document lists them all with the real figures.
+
 ## What has changed since July 2026
 
 - **47 tables became 105.** Whole areas of the product did not exist yet: Founder DNA, plans and goals, the vision exercise, credits and discount codes, feature switches, broadcasts, launch controls, the help assistant, and the record of what we spend on AI.
@@ -38,7 +40,7 @@ You do not need to be technical to read it. Where a technical term is unavoidabl
 
 The 105 tables fall into 11 groups. Read this first — it is the shape of the whole thing before any detail.
 
-**Group A — The reference library** · 32 tables · 39,974 rows
+**Group A — The reference library** · 32 tables · 39,974 rows · 4 empty here
 
 Everything that is loaded in before any founder signs up, and read but never changed while a diagnosis runs. This is the material the engine reasons with: the questions it can ask, the problems and causes it knows about, and the benchmarks it compares a business against.
 
@@ -46,35 +48,35 @@ Everything that is loaded in before any founder signs up, and read but never cha
 
 Who somebody is. Handled by an outside sign-in service; we only keep the link to it, never a password.
 
-**Group C — The founder and their profile** · 6 tables · 64 rows
+**Group C — The founder and their profile** · 6 tables · 64 rows · 3 empty here
 
 Who the founder is and everything they told us before any diagnosis ran. Every later stage reads from here.
 
-**Group D — Chat with Ally** · 5 tables · 0 rows
+**Group D — Chat with Ally** · 5 tables · 0 rows · 5 empty here
 
 The Ally Chat conversations, the messages inside them, and the running count of how much of a founder's allowance they have used.
 
-**Group E — Looking things up** · 3 tables · 0 rows
+**Group E — Looking things up** · 3 tables · 0 rows · 3 empty here
 
 The documents Ally can search when it needs background, broken into small pieces so a search can find the right passage rather than the whole file.
 
-**Group F — Permission and privacy** · 7 tables · 31 rows
+**Group F — Permission and privacy** · 7 tables · 31 rows · 6 empty here
 
 What a founder has agreed to, when they agreed to it, and the machinery that honours it if they change their mind or ask to be deleted.
 
-**Group G — The business around the product** · 20 tables · 3 rows
+**Group G — The business around the product** · 20 tables · 3 rows · 17 empty here
 
 Plans and payments, notifications, bookings, discount codes, feature switches and the launch controls. Everything that surrounds the product rather than sitting inside it.
 
-**Group H — Staff tools and monitoring** · 7 tables · 640 rows
+**Group H — Staff tools and monitoring** · 7 tables · 640 rows · 5 empty here
 
 Records only staff can see, and the measurements behind the admin panel. No founder can reach anything in this group.
 
-**Group I — The diagnosis itself** · 10 tables · 1,172 rows
+**Group I — The diagnosis itself** · 10 tables · 1,172 rows · 2 empty here
 
 The live diagnosis and everything it produces. This is the heart of the product: how far a diagnosis has got, every answer and its mark, the conclusions drawn, and the two reports written from them.
 
-**Group J — What the founder does next** · 13 tables · 0 rows
+**Group J — What the founder does next** · 13 tables · 0 rows · 13 empty here
 
 What happens after the report: plans, goals, tasks, reminders, daily actions and the longer-term vision work.
 
@@ -270,8 +272,8 @@ Links something a founder says to the follow-up worth asking, and to what it mig
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 31) |
+| Fields | 11 |
 | Protective code layer | yes (`AgentInterpretations`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -284,8 +286,8 @@ The founder types a diagnosis can conclude somebody is.
 
 | | |
 | --- | --- |
-| Rows (local) | 8 |
-| Columns | 13 |
+| Rows in this copy | 8 |
+| Fields | 13 |
 | Protective code layer | yes (`Archetypes`) |
 | Used by | `api/reasoning`, `models` |
 | Shows up on | (server-side, feeds /app/report) |
@@ -298,8 +300,8 @@ Patterns in how founders behave and communicate -- how somebody is working, rath
 
 | | |
 | --- | --- |
-| Rows (local) | 27 |
-| Columns | 16 |
+| Rows in this copy | 27 |
+| Fields | 16 |
 | Protective code layer | yes (`BehaviourPatterns`) |
 | Used by | `api/reasoning`, `models` |
 | Shows up on | (server-side, feeds /app/report) |
@@ -312,8 +314,8 @@ Common things founders cannot see about their own business.
 
 | | |
 | --- | --- |
-| Rows (local) | 20 |
-| Columns | 11 |
+| Rows in this copy | 20 |
+| Fields | 11 |
 | Protective code layer | yes (`BlindSpots`) |
 | Used by | `api/reasoning`, `models` |
 | Shows up on | (server-side, feeds /app/report) |
@@ -326,8 +328,8 @@ An older version of the six scoring areas. Replaced by readiness_pillars, and no
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 8 |
 | Protective code layer | yes (`BusinessDimensions`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -340,8 +342,8 @@ Rules for telling a long-running problem apart from one bad week.
 
 | | |
 | --- | --- |
-| Rows (local) | 5 |
-| Columns | 8 |
+| Rows in this copy | 5 |
+| Fields | 8 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `api/reports` |
 | Shows up on | /app/report, /app/business-dna |
@@ -354,8 +356,8 @@ The short set of questions in the 'what's the problem right now' flow.
 
 | | |
 | --- | --- |
-| Rows (local) | 12 |
-| Columns | 7 |
+| Rows in this copy | 12 |
+| Fields | 7 |
 | Protective code layer | yes (`CurrentProblemQuestions`) |
 | Used by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
 | Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
@@ -368,8 +370,8 @@ An older way of grouping scores. Replaced, and now empty. Kept so nothing that s
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 10 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | — no reference found — |
 | Shows up on | — no screen; used behind the scenes — |
@@ -382,8 +384,8 @@ The Founder DNA questions -- the open-ended ones asked before the diagnosis begi
 
 | | |
 | --- | --- |
-| Rows (local) | 67 |
-| Columns | 14 |
+| Rows in this copy | 67 |
+| Fields | 14 |
 | Protective code layer | yes (`FounderDnaQuestions`) |
 | Used by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
 | Shows up on | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
@@ -396,8 +398,8 @@ The eight stages a business can be at, from 'just an idea' to 'selling up'. Each
 
 | | |
 | --- | --- |
-| Rows (local) | 8 |
-| Columns | 14 |
+| Rows in this copy | 8 |
+| Fields | 14 |
 | Protective code layer | yes (`FounderStages`) |
 | Used by | `api/dashboard`, `api/reasoning`, `api/reports`, `models`, `quotes`, `repositories` |
 | Shows up on | /app/journey, (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -410,8 +412,8 @@ Proven frameworks, labelled by stage, industry and underlying cause.
 
 | | |
 | --- | --- |
-| Rows (local) | 83 |
-| Columns | 15 |
+| Rows in this copy | 83 |
+| Fields | 15 |
 | Protective code layer | yes (`Frameworks`) |
 | Used by | `framework_usage`, `models` |
 | Shows up on | /app/frameworks |
@@ -424,8 +426,8 @@ The thirty industries a founder can choose from, each with its own benchmarks.
 
 | | |
 | --- | --- |
-| Rows (local) | 30 |
-| Columns | 18 |
+| Rows in this copy | 30 |
+| Fields | 18 |
 | Protective code layer | yes (`Industries`) |
 | Used by | `api/diagnosis`, `models`, `repositories` |
 | Shows up on | /app/diagnosis, /app/thinking |
@@ -438,8 +440,8 @@ What counts as small, medium or large revenue in each industry at each stage, in
 
 | | |
 | --- | --- |
-| Rows (local) | 32 |
-| Columns | 6 |
+| Rows in this copy | 32 |
+| Fields | 6 |
 | Protective code layer | yes (`IndustryStageThresholds`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -452,8 +454,8 @@ Suggested actions and frameworks for each problem. The report's recommendations 
 
 | | |
 | --- | --- |
-| Rows (local) | 2,051 |
-| Columns | 15 |
+| Rows in this copy | 2,051 |
+| Fields | 15 |
 | Protective code layer | yes (`Interventions`) |
 | Used by | `api/ally`, `api/knowledge`, `api/reasoning`, `api/reports`, `models` |
 | Shows up on | /app/knowledge/:section, (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -466,8 +468,8 @@ Which AI model does which job. Switching a model means editing a row here, not r
 
 | | |
 | --- | --- |
-| Rows (local) | 12 |
-| Columns | 6 |
+| Rows in this copy | 12 |
+| Fields | 6 |
 | Protective code layer | yes (`ModelTaskRouting`) |
 | Used by | `api/founder_dna`, `models`, `services` |
 | Shows up on | /app/founder-dna, /app/founder-dna-journey |
@@ -480,8 +482,8 @@ The list of notifications the product is able to send.
 
 | | |
 | --- | --- |
-| Rows (local) | 48 |
-| Columns | 6 |
+| Rows in this copy | 48 |
+| Fields | 6 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `notifications`, `services` |
 | Shows up on | /app (global) |
@@ -494,8 +496,8 @@ Says which problems make sense at which stage, so someone with an idea is never 
 
 | | |
 | --- | --- |
-| Rows (local) | 553 |
-| Columns | 5 |
+| Rows in this copy | 553 |
+| Fields | 5 |
 | Protective code layer | yes (`ProblemStageMapping`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -508,8 +510,8 @@ A library of problems a founder might have. One row per problem.
 
 | | |
 | --- | --- |
-| Rows (local) | 1,039 |
-| Columns | 20 |
+| Rows in this copy | 1,039 |
+| Fields | 20 |
 | Protective code layer | yes (`Problems`) |
 | Used by | `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
 | Shows up on | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
@@ -522,8 +524,8 @@ The instructions we give the AI, kept as data so the wording can be improved wit
 
 | | |
 | --- | --- |
-| Rows (local) | 7 |
-| Columns | 10 |
+| Rows in this copy | 7 |
+| Fields | 10 |
 | Protective code layer | yes (`PromptLibrary`) |
 | Used by | `api/reasoning`, `api/reports`, `models` |
 | Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -536,8 +538,8 @@ The signs that tell us how a founder is coping. The report is only allowed to me
 
 | | |
 | --- | --- |
-| Rows (local) | 20 |
-| Columns | 12 |
+| Rows in this copy | 20 |
+| Fields | 12 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `api/reasoning` |
 | Shows up on | (server-side, feeds /app/report) |
@@ -550,8 +552,8 @@ Says which questions belong to which industry and stage. A question with no row 
 
 | | |
 | --- | --- |
-| Rows (local) | 3,630 |
-| Columns | 7 |
+| Rows in this copy | 3,630 |
+| Fields | 7 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `api/diagnosis` |
 | Shows up on | /app/diagnosis, /app/thinking |
@@ -564,8 +566,8 @@ Joins questions to their labels. One question can carry several.
 
 | | |
 | --- | --- |
-| Rows (local) | 3,506 |
-| Columns | 3 |
+| Rows in this copy | 3,506 |
+| Fields | 3 |
 | Protective code layer | yes (`QuestionTagMapping`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -578,8 +580,8 @@ Short labels used to group questions.
 
 | | |
 | --- | --- |
-| Rows (local) | 88 |
-| Columns | 5 |
+| Rows in this copy | 88 |
+| Fields | 5 |
 | Protective code layer | yes (`QuestionTags`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -592,8 +594,8 @@ Every question the diagnosis can ask. Each row holds the question itself, which 
 
 | | |
 | --- | --- |
-| Rows (local) | 7,190 |
-| Columns | 26 |
+| Rows in this copy | 7,190 |
+| Fields | 26 |
 | Protective code layer | yes (`Questions`) |
 | Used by | `api/admin`, `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
 | Shows up on | /admin/*, /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help |
@@ -625,8 +627,8 @@ The six areas we score a business on. Their weights add up to 100, so together t
 
 | | |
 | --- | --- |
-| Rows (local) | 6 |
-| Columns | 12 |
+| Rows in this copy | 6 |
+| Fields | 12 |
 | Protective code layer | yes (`ReadinessPillars`) |
 | Used by | `api/reasoning`, `api/reports`, `models`, `repositories` |
 | Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -639,8 +641,8 @@ How likely each deeper reason is at each stage. The same cause can be common ear
 
 | | |
 | --- | --- |
-| Rows (local) | 16,256 |
-| Columns | 5 |
+| Rows in this copy | 16,256 |
+| Fields | 5 |
 | Protective code layer | yes (`RootCauseWeights`) |
 | Used by | `api/knowledge`, `api/reasoning`, `models` |
 | Shows up on | /app/knowledge/:section, (server-side, feeds /app/report) |
@@ -653,8 +655,8 @@ A library of the deeper reasons behind those problems -- the cause under the sym
 
 | | |
 | --- | --- |
-| Rows (local) | 4,922 |
-| Columns | 16 |
+| Rows in this copy | 4,922 |
+| Fields | 16 |
 | Protective code layer | yes (`RootCauses`) |
 | Used by | `api/ally`, `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
 | Shows up on | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
@@ -667,8 +669,8 @@ The numbers used when marking answers -- cut-offs, weights, multipliers. Kept as
 
 | | |
 | --- | --- |
-| Rows (local) | 47 |
-| Columns | 9 |
+| Rows in this copy | 47 |
+| Fields | 9 |
 | Protective code layer | yes (`ScoringRules`) |
 | Used by | `api/reasoning`, `api/reports`, `models` |
 | Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -681,8 +683,8 @@ The overall verdicts a finished diagnosis can land in, and the caution each one 
 
 | | |
 | --- | --- |
-| Rows (local) | 4 |
-| Columns | 10 |
+| Rows in this copy | 4 |
+| Fields | 10 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `api/reasoning`, `api/reports` |
 | Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -695,8 +697,8 @@ Extra rules that apply only at particular stages.
 
 | | |
 | --- | --- |
-| Rows (local) | 3 |
-| Columns | 9 |
+| Rows in this copy | 3 |
+| Fields | 9 |
 | Protective code layer | yes (`StageDiagnosisLogic`) |
 | Used by | `api/reasoning`, `models` |
 | Shows up on | (server-side, feeds /app/report) |
@@ -709,8 +711,8 @@ The answers the help assistant gives founders. Edited here, so help text can be 
 
 | | |
 | --- | --- |
-| Rows (local) | 300 |
-| Columns | 18 |
+| Rows in this copy | 300 |
+| Fields | 18 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | — no reference found — |
 | Shows up on | — no screen; used behind the scenes — |
@@ -723,8 +725,8 @@ Picture-based questions. Built, but not in use yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 14 |
 | Protective code layer | yes (`VisualQuestionBank`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -743,8 +745,8 @@ Sign-ins that have been cancelled. Checking this list is what stops an old sign-
 
 | | |
 | --- | --- |
-| Rows (local) | 520 |
-| Columns | 3 |
+| Rows in this copy | 520 |
+| Fields | 3 |
 | Protective code layer | yes (`RevokedTokenRow`) |
 | Used by | `core`, `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -763,8 +765,8 @@ Background about a founder's circumstances -- where they are, what support they 
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
 | Protective code layer | yes (`FounderContext`) |
 | Used by | `models`, `privacy`, `quotes`, `repositories` |
 | Shows up on | /app/profile, /privacy, /admin/privacy, /app/journey |
@@ -777,8 +779,8 @@ Scores from the older grouping method. Replaced, and now empty.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 10 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | — no reference found — |
 | Shows up on | — no screen; used behind the scenes — |
@@ -791,8 +793,8 @@ Things Ally has learned about a founder and should still know next time they tal
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 18 |
+| Rows in this copy | 15 |
+| Fields | 18 |
 | Protective code layer | yes (`FounderMemory`) |
 | Used by | `api/ally`, `models`, `privacy` |
 | Shows up on | /app/profile, /privacy, /admin/privacy |
@@ -805,8 +807,8 @@ A history of how that memory changed, so any remembered fact can be traced back 
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 9 |
+| Rows in this copy | 15 |
+| Fields | 9 |
 | Protective code layer | yes (`FounderMemoryEvent`) |
 | Used by | `api/ally`, `models`, `privacy` |
 | Shows up on | /app/profile, /privacy, /admin/privacy |
@@ -819,8 +821,8 @@ A founder's own preferences in the app.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 3) |
+| Fields | 10 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `privacy`, `settings` |
 | Shows up on | /app/profile, /privacy, /admin/privacy |
@@ -833,8 +835,8 @@ The founder. One row per person who signs up, holding their details, everything 
 
 | | |
 | --- | --- |
-| Rows (local) | 34 |
-| Columns | 69 |
+| Rows in this copy | 34 |
+| Fields | 69 |
 | Protective code layer | yes (`Founders`) |
 | Used by | `api/admin`, `api/current_problem`, `api/dashboard`, `api/diagnosis`, `api/founder_dna`, `api/plans`, `api/reports`, `admin`, `core`, `coupons`, `credits`, `emails`, `learning`, `models`, `notifications`, `payments`, `planning`, `plans`, `privacy`, `quotes`, `services`, `support_bot` |
 | Shows up on | /admin/*, /app/current-problem, /app/journey, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, /app/plan, /app/billing, /app/report, /app/business-dna, /admin/coupons, /admin/users/:id, (background, no screen), /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy, /app/help |
@@ -873,8 +875,8 @@ One chat with Ally -- the thread itself, plus how much of the founder's allowanc
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 74) |
+| Fields | 16 |
 | Protective code layer | yes (`Conversations`) |
 | Used by | `api/dashboard`, `achievements`, `admin`, `ai_chat`, `core`, `models`, `privacy` |
 | Shows up on | /app/journey, /app/achievements, /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
@@ -887,8 +889,8 @@ Daily totals of AI usage, used for working out what it costs us.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 13) |
+| Fields | 5 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin`, `plans` |
 | Shows up on | /admin/*, /app/plan, /app/billing |
@@ -901,8 +903,8 @@ Files a founder has attached, and whether we have finished reading them.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 21 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 39) |
+| Fields | 21 |
 | Protective code layer | yes (`FileUploads`) |
 | Used by | `ai_chat`, `models` |
 | Shows up on | /app/ally-chat |
@@ -915,8 +917,8 @@ Every individual message in a chat, from the founder and from Ally. Stored in mo
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 133 across its monthly blocks) |
+| Fields | 13 |
 | Protective code layer | yes (`Message`) |
 | Used by | `admin`, `ai_chat`, `models`, `privacy` |
 | Shows up on | /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
@@ -929,8 +931,8 @@ How much chat a founder has used each day. This is what their plan's chat allowa
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 10 |
 | Protective code layer | yes (`UserTokenUsage`) |
 | Used by | `models`, `privacy` |
 | Shows up on | /app/profile, /privacy, /admin/privacy |
@@ -949,8 +951,8 @@ Those same documents cut into small pieces. The pieces are what a search actuall
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 379) |
+| Fields | 10 |
 | Protective code layer | yes (`RagChunks`) |
 | Used by | `api/ally`, `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -963,8 +965,8 @@ The documents Ally is able to look things up in.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 46) |
+| Fields | 13 |
 | Protective code layer | yes (`RagDocuments`) |
 | Used by | `api/ally`, `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -977,8 +979,8 @@ What was looked up and what came back, kept so the search can be improved.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
 | Protective code layer | yes (`RagRetrievalLog`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -997,8 +999,8 @@ A permanent record of actions taken on founder data. Stored in monthly blocks.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 8 across its monthly blocks) |
+| Fields | 9 |
 | Protective code layer | yes (`AuditLog`) |
 | Used by | `models`, `services` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1011,8 +1013,8 @@ Every change to those agreements, never deleted. Withdrawing permission does not
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 10 |
 | Protective code layer | yes (`ConsentHistory`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1025,8 +1027,8 @@ What a founder has agreed to right now.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 14 |
 | Protective code layer | yes (`Consents`) |
 | Used by | `api/consents`, `consents`, `core`, `models` |
 | Shows up on | /guided/welcome, /app/profile |
@@ -1039,8 +1041,8 @@ Cookie choices.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
 | Protective code layer | yes (`CookiePreferences`) |
 | Used by | `api/consents`, `admin`, `models` |
 | Shows up on | /guided/welcome, /app/profile, /admin/* |
@@ -1053,8 +1055,8 @@ Requests to delete an account, and where each one is: waiting for a code, inside
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
 | Protective code layer | yes (`DataDeletionRequests`) |
 | Used by | `models`, `notifications` |
 | Shows up on | /app (global) |
@@ -1067,8 +1069,8 @@ The permission records the diagnosis actually checks before it will start: terms
 
 | | |
 | --- | --- |
-| Rows (local) | 31 |
-| Columns | 9 |
+| Rows in this copy | 31 |
+| Fields | 9 |
 | Protective code layer | yes (`ConsentRow`) |
 | Used by | `admin`, `consents`, `privacy` |
 | Shows up on | /admin/*, /guided/welcome, /app/profile, /privacy, /admin/privacy |
@@ -1081,8 +1083,8 @@ Requests from founders to see, correct or export their data, and how far each on
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 42) |
+| Fields | 12 |
 | Protective code layer | yes (`PrivacyRequests`) |
 | Used by | `admin`, `models`, `privacy`, `repositories` |
 | Shows up on | /admin/*, /app/profile, /privacy, /admin/privacy |
@@ -1101,8 +1103,8 @@ Who has read which broadcast.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 3 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 3 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin` |
 | Shows up on | /admin/* |
@@ -1115,8 +1117,8 @@ Messages sent to many founders at once.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin` |
 | Shows up on | /admin/* |
@@ -1129,8 +1131,8 @@ Outside calendars a founder has connected to Ally.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
 | Protective code layer | yes (`CalendarConnectionRow`) |
 | Used by | `calendar_sync`, `notifications` |
 | Shows up on | /app/discovery-call, /app (global) |
@@ -1143,8 +1145,8 @@ Who used which discount code, and when.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 8 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `coupons` |
 | Shows up on | /app/billing, /admin/coupons |
@@ -1157,8 +1159,8 @@ Discount codes and the rules attached to them.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 15 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 15 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `coupons` |
 | Shows up on | /app/billing, /admin/coupons |
@@ -1171,8 +1173,8 @@ A running list of every credit added, spent or adjusted. It means a balance can 
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 60) |
+| Fields | 10 |
 | Protective code layer | yes (`CreditTransactionRow`) |
 | Used by | `admin`, `credits` |
 | Shows up on | /admin/*, /app/billing, /admin/users/:id |
@@ -1185,8 +1187,8 @@ How many sign-up places are still free. The public sign-up page checks this befo
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 3 |
+| Rows in this copy | 1 |
+| Fields | 3 |
 | Protective code layer | yes (`DirectSignupCapacity`) |
 | Used by | `api/waitlist`, `models`, `services` |
 | Shows up on | /, /admin/waitlist |
@@ -1199,8 +1201,8 @@ Booked calls, their time slots and their status.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 21 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 8) |
+| Fields | 21 |
 | Protective code layer | yes (`DiscoveryCalls`) |
 | Used by | `api/admin`, `api/dashboard`, `api/discovery`, `models`, `privacy`, `repositories`, `services` |
 | Shows up on | /admin/*, /app/journey, /app/discovery-call, /app/profile, /privacy, /admin/privacy |
@@ -1213,8 +1215,8 @@ The same switches, set differently for one founder. This is how a new feature is
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 5 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin` |
 | Shows up on | /admin/* |
@@ -1227,8 +1229,8 @@ Switches that turn features on and off for everybody at once.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 1) |
+| Fields | 5 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin` |
 | Shows up on | /admin/* |
@@ -1241,8 +1243,8 @@ The payment provider's own plan records, matched to ours. One row per combinatio
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `payments` |
 | Shows up on | /app/billing |
@@ -1255,8 +1257,8 @@ Where the public launch has got to -- armed, counting down, launched or stopped 
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 11 |
+| Rows in this copy | 1 |
+| Fields | 11 |
 | Protective code layer | yes (`LaunchStateRow`) |
 | Used by | `launch`, `models` |
 | Shows up on | /, /admin/launch |
@@ -1269,8 +1271,8 @@ Notifications waiting for, or already sent to, a founder.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 14 |
 | Protective code layer | yes (`Notifications`) |
 | Used by | `models`, `notifications`, `privacy`, `repositories`, `services` |
 | Shows up on | /app (global), /app/profile, /privacy, /admin/privacy |
@@ -1283,8 +1285,8 @@ Payment attempts, and whether each one worked.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 20 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 20 |
 | Protective code layer | yes (`Payments`) |
 | Used by | `core`, `models`, `payments`, `schemas` |
 | Shows up on | /app/billing |
@@ -1297,8 +1299,8 @@ Calls used up against a plan's allowance.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 4 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 6) |
+| Fields | 4 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `plans` |
 | Shows up on | /app/plan, /app/billing |
@@ -1311,8 +1313,8 @@ Secret links that let a founder show their report to somebody who does not have 
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 22) |
+| Fields | 10 |
 | Protective code layer | yes (`ReportShares`) |
 | Used by | `api/reasoning`, `api/reports`, `models` |
 | Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
@@ -1325,8 +1327,8 @@ A founder's plan and where its billing stands.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 16 |
 | Protective code layer | yes (`Subscriptions`) |
 | Used by | `api/plans`, `admin`, `models`, `notifications`, `payments` |
 | Shows up on | /app/plan, /app/billing, /admin/*, /app (global) |
@@ -1339,8 +1341,8 @@ Usage that has happened but has not been charged for yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin`, `plans` |
 | Shows up on | /admin/*, /app/plan, /app/billing |
@@ -1353,8 +1355,8 @@ People on the waiting list, and whether they have been approved.
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 19 |
+| Rows in this copy | 1 |
+| Fields | 19 |
 | Protective code layer | yes (`WaitlistRegistration`) |
 | Used by | `api/admin`, `models`, `services` |
 | Shows up on | /admin/* |
@@ -1367,8 +1369,8 @@ Batches of waiting-list places opened up by an admin.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
 | Protective code layer | yes (`WaitlistSlotOpening`) |
 | Used by | `models`, `services` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1387,8 +1389,8 @@ A permanent record of what staff did in the admin panel.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 9) |
+| Fields | 13 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `admin` |
 | Shows up on | /admin/* |
@@ -1401,8 +1403,8 @@ Staff notes about a founder. Founders can never see these.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
 | Protective code layer | yes (`AdminNotes`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1415,8 +1417,8 @@ Records of how the product is being used. Stored in monthly blocks.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 10 |
 | Protective code layer | yes (`AnalyticsEvent`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1429,8 +1431,8 @@ Feedback a founder sent us, and what they were looking at when they sent it.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 4) |
+| Fields | 11 |
 | Protective code layer | yes (`FounderFeedback`) |
 | Used by | `api/feedback`, `admin`, `eval`, `models`, `privacy` |
 | Shows up on | /app/feedback, /admin/*, (offline, no screen), /app/profile, /privacy, /admin/privacy |
@@ -1443,8 +1445,8 @@ Every request we make to an AI model: which job it was for, which model answered
 
 | | |
 | --- | --- |
-| Rows (local) | 637 |
-| Columns | 13 |
+| Rows in this copy | 637 |
+| Fields | 13 |
 | Protective code layer | yes (`LLMCallLog`) |
 | Used by | `admin`, `ai_chat`, `models`, `services` |
 | Shows up on | /admin/*, /app/ally-chat |
@@ -1462,8 +1464,8 @@ Questions the help assistant could not answer, so the missing answers can be wri
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `api/admin` |
 | Shows up on | /admin/* |
@@ -1476,8 +1478,8 @@ Messages sent to us by outside services, and what we did with each one.
 
 | | |
 | --- | --- |
-| Rows (local) | 3 |
-| Columns | 13 |
+| Rows in this copy | 3 |
+| Fields | 13 |
 | Protective code layer | yes (`WebhookLogs`) |
 | Used by | `api/webhooks`, `models` |
 | Shows up on | (inbound, no screen) |
@@ -1496,8 +1498,8 @@ Every answer a founder gave, marked green, amber or red, together with the reaso
 
 | | |
 | --- | --- |
-| Rows (local) | 552 |
-| Columns | 14 |
+| Rows in this copy | 552 |
+| Fields | 14 |
 | Protective code layer | yes (`Answers`) |
 | Used by | `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
 | Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help, /admin/* |
@@ -1514,8 +1516,8 @@ Answers from the 'what's the problem right now' flow.
 
 | | |
 | --- | --- |
-| Rows (local) | 80 |
-| Columns | 6 |
+| Rows in this copy | 80 |
+| Fields | 6 |
 | Protective code layer | yes (`CurrentProblemAnswers`) |
 | Used by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
 | Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
@@ -1528,8 +1530,8 @@ The final ranked list of deeper causes for one diagnosis.
 
 | | |
 | --- | --- |
-| Rows (local) | 120 |
-| Columns | 13 |
+| Rows in this copy | 120 |
+| Fields | 13 |
 | Protective code layer | yes (`DetectedRootCauses`) |
 | Used by | `api/diagnosis`, `api/reports`, `eval`, `models`, `privacy` |
 | Shows up on | /app/diagnosis, /app/thinking, /app/report, /app/business-dna, (offline, no screen), /app/profile, /privacy, /admin/privacy |
@@ -1542,8 +1544,8 @@ Answers to the Founder DNA questions. These are what settle each of the fifteen 
 
 | | |
 | --- | --- |
-| Rows (local) | 361 |
-| Columns | 6 |
+| Rows in this copy | 361 |
+| Fields | 6 |
 | Protective code layer | yes (`FounderDnaAnswers`) |
 | Used by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
 | Shows up on | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
@@ -1556,8 +1558,8 @@ The report the founder reads: scores, verdicts, the written explanation, and the
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 22 |
+| Rows in this copy | 15 |
+| Fields | 22 |
 | Protective code layer | yes (`FounderReports`) |
 | Used by | `api/dashboard`, `api/feedback`, `api/reasoning`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy`, `quotes` |
 | Shows up on | /app/journey, /app/feedback, (server-side, feeds /app/report), /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
@@ -1574,8 +1576,8 @@ Answers to picture-based questions. Built, but not in use yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
 | Protective code layer | yes (`FounderVisualChoices`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1588,8 +1590,8 @@ A second report on the same diagnosis, for staff only. Founders cannot see it.
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 14 |
+| Rows in this copy | 15 |
+| Fields | 14 |
 | Protective code layer | yes (`InternalIntelligenceReports`) |
 | Used by | `models` |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1602,8 +1604,8 @@ Things learned during this one diagnosis only -- for example, that a question ab
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — empty is normal; only filled while a diagnosis runs |
+| Fields | 6 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | — no reference found — |
 | Shows up on | — no screen; used behind the scenes — |
@@ -1616,8 +1618,8 @@ One diagnosis. This row holds how far it has got, and it is what the engine read
 
 | | |
 | --- | --- |
-| Rows (local) | 23 |
-| Columns | 24 |
+| Rows in this copy | 23 |
+| Fields | 24 |
 | Protective code layer | yes (`Sessions`) |
 | Used by | `api/dashboard`, `api/diagnosis`, `api/feedback`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy` |
 | Shows up on | /app/journey, /app/diagnosis, /app/thinking, /app/feedback, /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
@@ -1635,8 +1637,8 @@ What stage we judged the business to be at. Earlier judgements are kept, so a re
 
 | | |
 | --- | --- |
-| Rows (local) | 6 |
-| Columns | 9 |
+| Rows in this copy | 6 |
+| Fields | 9 |
 | Protective code layer | yes (`StageAssessments`) |
 | Used by | `api/dashboard`, `models`, `privacy` |
 | Shows up on | /app/journey, /app/profile, /privacy, /admin/privacy |
@@ -1655,8 +1657,8 @@ Milestones a founder has unlocked.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 8 |
 | Protective code layer | yes (`AchievementRow`) |
 | Used by | `achievements` |
 | Shows up on | /app/achievements |
@@ -1669,8 +1671,8 @@ The 'plan your day' list -- what a founder means to do today, and whether it got
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 14 |
 | Protective code layer | yes (`DailyActions`) |
 | Used by | `api/dashboard`, `models` |
 | Shows up on | /app/journey |
@@ -1683,8 +1685,8 @@ The two lines chosen for each founder each night.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | `quotes` |
 | Shows up on | /app/journey |
@@ -1697,8 +1699,8 @@ Goals a founder set outside of a formal plan.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 7 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 7 |
 | Protective code layer | yes (`FounderGoalRow`) |
 | Used by | `founder_goals` |
 | Shows up on | /app/goals |
@@ -1711,8 +1713,8 @@ Which frameworks a founder has already used, so better ones can be suggested nex
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 4 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 4 |
 | Protective code layer | yes (`FrameworkUsageRow`) |
 | Used by | `framework_usage` |
 | Shows up on | /app/frameworks |
@@ -1725,8 +1727,8 @@ Goals inside a plan.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 32) |
+| Fields | 12 |
 | Protective code layer | yes (`GoalRow`) |
 | Used by | `notifications`, `planning`, `privacy` |
 | Shows up on | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
@@ -1739,8 +1741,8 @@ A plan a founder is working through. It can be started from their diagnosis.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 7 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 26) |
+| Fields | 7 |
 | Protective code layer | yes (`PlanRow`) |
 | Used by | `planning`, `privacy` |
 | Shows up on | /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
@@ -1753,8 +1755,8 @@ Reminders attached to a task.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
 | Protective code layer | yes (`ReminderRow`) |
 | Used by | `planning` |
 | Shows up on | /app/next-steps, /app/goals |
@@ -1767,8 +1769,8 @@ Tasks under a goal, with their status and due dates.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 35) |
+| Fields | 16 |
 | Protective code layer | yes (`TaskRow`) |
 | Used by | `notifications`, `planning`, `privacy` |
 | Shows up on | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
@@ -1781,8 +1783,8 @@ Whether a suggestion was useful, used to make later ones better.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 1) |
+| Fields | 6 |
 | Protective code layer | yes (`SuggestionFeedbackRow`) |
 | Used by | `ai_chat`, `models` |
 | Shows up on | /app/ally-chat |
@@ -1795,8 +1797,8 @@ Suggestions made to a founder, each with the reason behind it.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 18 |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 147) |
+| Fields | 18 |
 | Protective code layer | yes (`SuggestionRow`) |
 | Used by | `ai_chat`, `models`, `notifications` |
 | Shows up on | /app/ally-chat, /app (global) |
@@ -1809,8 +1811,8 @@ The finished result of that exercise, pulled together.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 5 |
 | Protective code layer | yes (`VisionSummaryRow`) |
 | Used by | `vision` |
 | Shows up on | /app/vision |
@@ -1823,8 +1825,8 @@ The separate parts of the Vision exercise.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
 | Protective code layer | yes (`VisionTerritoryRow`) |
 | Used by | `vision` |
 | Shows up on | /app/vision |
@@ -1843,8 +1845,8 @@ A single row saying which version of the database structure this copy is on. The
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 1 |
+| Rows in this copy | 1 |
+| Fields | 1 |
 | Protective code layer | **none — reached by direct database commands** |
 | Used by | — no reference found — |
 | Shows up on | — no screen; used behind the scenes — |

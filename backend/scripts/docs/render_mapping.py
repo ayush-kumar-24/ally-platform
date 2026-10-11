@@ -121,6 +121,15 @@ def main() -> int:
     w("You do not need to be technical to read it. Where a technical term is "
       "unavoidable it is explained the first time it appears.")
     w("")
+    w("**One thing to know before you start: many tables show 0 rows.** The "
+      "figures come from a test copy of the database that holds almost no "
+      "founder data, so 58 of the 105 tables are empty in it. **A 0 does not "
+      "mean a feature is unused** — chat reads 0 here and has 133 messages in "
+      "a copy with real usage. Every empty table below carries a short note "
+      "saying which of three reasons applies: in real use, not switched on "
+      "yet, or replaced by something newer. The companion document lists them "
+      "all with the real figures.")
+    w("")
 
     # ---- what changed ---------------------------------------------------
     w("## What has changed since July 2026")
@@ -155,9 +164,11 @@ def main() -> int:
         title, blurb = blurbs[part]
         rows = sum(T[n]["rows"] for n in by_part[part])
         nt = len(by_part[part])
+        n_empty = sum(1 for n in by_part[part] if T[n]["rows"] == 0)
+        extra = f" · {n_empty} empty here" if n_empty else ""
         w(f"**Group {part} — {title}** · {nt} "
           f"{'table' if nt == 1 else 'tables'} · "
-          f"{rows:,} {'row' if rows == 1 else 'rows'}")
+          f"{rows:,} {'row' if rows == 1 else 'rows'}{extra}")
         w("")
         w(blurb)
         w("")
@@ -260,8 +271,11 @@ def main() -> int:
             areas = usage["api_areas"][name] + usage["service_areas"][name]
             w("| | |")
             w("| --- | --- |")
-            w(f"| Rows (local) | {t['rows']:,} |")
-            w(f"| Columns | {len(t['columns'])} |")
+            if t["rows"] == 0:
+                w(f"| Rows in this copy | 0 — {D.empty_note(name)} |")
+            else:
+                w(f"| Rows in this copy | {t['rows']:,} |")
+            w(f"| Fields | {len(t['columns'])} |")
             w("| Protective code layer | "
               + (f"yes (`{usage['orm_classes'][name]}`)"
                  if name in usage["orm_classes"]

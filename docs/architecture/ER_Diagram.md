@@ -42,7 +42,12 @@ This is the reference for how Ally's information is stored. You do not need to b
 
 **A note on empty fields.** Throughout Ally, *optional* and empty means "we don't know", and the system is built to treat that gently — it never holds a question back or marks a founder down just because a fact is missing. That single rule explains a lot of the design you will see below.
 
-Row counts are from a test copy of the database. For the reference lists in Group A — the questions, the problems, the industries and so on — these are the real figures and match the live system. For founder data they are test entries and mean nothing.
+**Important: read the row counts carefully.** They come from a test copy of the database, and they mean two completely different things depending on the table.
+
+- **Group A, the reference lists** — the questions, problems, industries and so on. These figures are real and match the live system. 7,190 questions means 7,190 questions.
+- **Everything else** — anything about actual founders. This copy has almost no founder data in it, so these numbers tell you nothing about how much the live system holds. **58 of the 105 tables read 0 here.**
+
+A 0 therefore does *not* mean a feature is unused. Chat shows 0 in this copy and has 133 messages in a copy with real usage. **Appendix C explains every empty table, one by one, and says which of the three reasons applies** — in real use, not switched on yet, or replaced by something newer. Any table showing 0 below carries a short note pointing at it.
 
 ## What has changed since July 2026
 
@@ -332,7 +337,7 @@ Everything that is loaded in before any founder signs up, and read but never cha
 
 Links something a founder says to the follow-up worth asking, and to what it might really mean.
 
-*11 fields · 0 rows · identified by `interpretation_id`*
+*11 fields · **0 rows** — in real use; empty only in this copy (live copy holds 31) · identified by `interpretation_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -429,7 +434,7 @@ Common things founders cannot see about their own business.
 
 An older version of the six scoring areas. Replaced by readiness_pillars, and now empty.
 
-*8 fields · 0 rows · identified by `dimension_id`*
+*8 fields · **0 rows** — replaced by something newer · identified by `dimension_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -485,7 +490,7 @@ The short set of questions in the 'what's the problem right now' flow.
 
 An older way of grouping scores. Replaced, and now empty. Kept so nothing that still points at it breaks.
 
-*10 fields · 0 rows · identified by `dimension_id`*
+*10 fields · **0 rows** — replaced by something newer · identified by `dimension_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1059,7 +1064,7 @@ The answers the help assistant gives founders. Edited here, so help text can be 
 
 Picture-based questions. Built, but not in use yet.
 
-*14 fields · 0 rows · identified by `visual_question_id`*
+*14 fields · **0 rows** — feature not switched on yet · identified by `visual_question_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1116,7 +1121,7 @@ Who the founder is and everything they told us before any diagnosis ran. Every l
 
 Background about a founder's circumstances -- where they are, what support they have around them -- rather than about the business.
 
-*11 fields · 0 rows · identified by `context_id`*
+*11 fields · **0 rows** — feature not switched on yet · identified by `context_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1147,7 +1152,7 @@ Background about a founder's circumstances -- where they are, what support they 
 
 Scores from the older grouping method. Replaced, and now empty.
 
-*10 fields · 0 rows · identified by `profile_id`*
+*10 fields · **0 rows** — replaced by something newer · identified by `profile_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1226,7 +1231,7 @@ A history of how that memory changed, so any remembered fact can be traced back 
 
 A founder's own preferences in the app.
 
-*10 fields · 0 rows · identified by `founder_id`*
+*10 fields · **0 rows** — in real use; empty only in this copy (live copy holds 3) · identified by `founder_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1348,7 +1353,7 @@ The Ally Chat conversations, the messages inside them, and the running count of 
 
 One chat with Ally -- the thread itself, plus how much of the founder's allowance it has used.
 
-*16 fields · 0 rows · identified by `conversation_id`*
+*16 fields · **0 rows** — in real use; empty only in this copy (live copy holds 74) · identified by `conversation_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1380,7 +1385,7 @@ One chat with Ally -- the thread itself, plus how much of the founder's allowanc
 
 Daily totals of AI usage, used for working out what it costs us.
 
-*5 fields · 0 rows · identified by `founder_id`, `usage_date`, `source`*
+*5 fields · **0 rows** — in real use; empty only in this copy (live copy holds 13) · identified by `founder_id`, `usage_date`, `source`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1398,7 +1403,7 @@ Daily totals of AI usage, used for working out what it costs us.
 
 Files a founder has attached, and whether we have finished reading them.
 
-*21 fields · 0 rows · identified by `upload_id`*
+*21 fields · **0 rows** — in real use; empty only in this copy (live copy holds 39) · identified by `upload_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1435,7 +1440,7 @@ Files a founder has attached, and whether we have finished reading them.
 
 Every individual message in a chat, from the founder and from Ally. Stored in monthly blocks so the table stays quick as it grows.
 
-*13 fields · 0 rows · identified by `message_id`*
+*13 fields · **0 rows** — in real use; empty only in this copy (live copy holds 133 across its monthly blocks) · identified by `message_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1457,7 +1462,7 @@ Every individual message in a chat, from the founder and from Ally. Stored in mo
 
 How much chat a founder has used each day. This is what their plan's chat allowance is measured against.
 
-*10 fields · 0 rows · identified by `usage_id`*
+*10 fields · **0 rows** — feature not switched on yet · identified by `usage_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1486,7 +1491,7 @@ The documents Ally can search when it needs background, broken into small pieces
 
 Those same documents cut into small pieces. The pieces are what a search actually matches against, not the whole document.
 
-*10 fields · 0 rows · identified by `chunk_id`*
+*10 fields · **0 rows** — in real use; empty only in this copy (live copy holds 379) · identified by `chunk_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1507,7 +1512,7 @@ Those same documents cut into small pieces. The pieces are what a search actuall
 
 The documents Ally is able to look things up in.
 
-*13 fields · 0 rows · identified by `document_id`*
+*13 fields · **0 rows** — in real use; empty only in this copy (live copy holds 46) · identified by `document_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1535,7 +1540,7 @@ The documents Ally is able to look things up in.
 
 What was looked up and what came back, kept so the search can be improved.
 
-*12 fields · 0 rows · identified by `log_id`*
+*12 fields · **0 rows** — feature not switched on yet · identified by `log_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1564,7 +1569,7 @@ What a founder has agreed to, when they agreed to it, and the machinery that hon
 
 A permanent record of actions taken on founder data. Stored in monthly blocks.
 
-*9 fields · 0 rows · identified by `log_id`*
+*9 fields · **0 rows** — in real use; empty only in this copy (live copy holds 8 across its monthly blocks) · identified by `log_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1582,7 +1587,7 @@ A permanent record of actions taken on founder data. Stored in monthly blocks.
 
 Every change to those agreements, never deleted. Withdrawing permission does not erase the record that it was once given.
 
-*10 fields · 0 rows · identified by `history_id`*
+*10 fields · **0 rows** — in real use; empty only in this copy (live copy holds 7) · identified by `history_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1605,7 +1610,7 @@ Every change to those agreements, never deleted. Withdrawing permission does not
 
 What a founder has agreed to right now.
 
-*14 fields · 0 rows · identified by `consent_id`*
+*14 fields · **0 rows** — in real use; empty only in this copy (live copy holds 7) · identified by `consent_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1630,7 +1635,7 @@ What a founder has agreed to right now.
 
 Cookie choices.
 
-*12 fields · 0 rows · identified by `preference_id`*
+*12 fields · **0 rows** — feature not switched on yet · identified by `preference_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1655,7 +1660,7 @@ Cookie choices.
 
 Requests to delete an account, and where each one is: waiting for a code, inside its cooling-off period, being processed, finished, or cancelled.
 
-*12 fields · 0 rows · identified by `deletion_id`*
+*12 fields · **0 rows** — feature not switched on yet · identified by `deletion_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1700,7 +1705,7 @@ The permission records the diagnosis actually checks before it will start: terms
 
 Requests from founders to see, correct or export their data, and how far each one has got.
 
-*12 fields · 0 rows · identified by `request_id`*
+*12 fields · **0 rows** — in real use; empty only in this copy (live copy holds 42) · identified by `request_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1734,7 +1739,7 @@ Plans and payments, notifications, bookings, discount codes, feature switches an
 
 Who has read which broadcast.
 
-*3 fields · 0 rows · identified by `broadcast_id`, `founder_id`*
+*3 fields · **0 rows** — feature not switched on yet · identified by `broadcast_id`, `founder_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1746,7 +1751,7 @@ Who has read which broadcast.
 
 Messages sent to many founders at once.
 
-*11 fields · 0 rows · identified by `broadcast_id`*
+*11 fields · **0 rows** — feature not switched on yet · identified by `broadcast_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1771,7 +1776,7 @@ Messages sent to many founders at once.
 
 Outside calendars a founder has connected to Ally.
 
-*11 fields · 0 rows · identified by `connection_id`*
+*11 fields · **0 rows** — feature not switched on yet · identified by `connection_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1793,7 +1798,7 @@ Outside calendars a founder has connected to Ally.
 
 Who used which discount code, and when.
 
-*8 fields · 0 rows · identified by `redemption_id`*
+*8 fields · **0 rows** — feature not switched on yet · identified by `redemption_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1816,7 +1821,7 @@ Who used which discount code, and when.
 
 Discount codes and the rules attached to them.
 
-*15 fields · 0 rows · identified by `coupon_id`*
+*15 fields · **0 rows** — feature not switched on yet · identified by `coupon_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1849,7 +1854,7 @@ Discount codes and the rules attached to them.
 
 A running list of every credit added, spent or adjusted. It means a balance can be explained, not just shown.
 
-*10 fields · 0 rows · identified by `id`*
+*10 fields · **0 rows** — in real use; empty only in this copy (live copy holds 60) · identified by `id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1891,7 +1896,7 @@ How many sign-up places are still free. The public sign-up page checks this befo
 
 Booked calls, their time slots and their status.
 
-*21 fields · 0 rows · identified by `call_id`*
+*21 fields · **0 rows** — in real use; empty only in this copy (live copy holds 8) · identified by `call_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1925,7 +1930,7 @@ Booked calls, their time slots and their status.
 
 The same switches, set differently for one founder. This is how a new feature is tried on a few people first.
 
-*5 fields · 0 rows · identified by `key`, `founder_id`*
+*5 fields · **0 rows** — feature not switched on yet · identified by `key`, `founder_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1939,7 +1944,7 @@ The same switches, set differently for one founder. This is how a new feature is
 
 Switches that turn features on and off for everybody at once.
 
-*5 fields · 0 rows · identified by `key`*
+*5 fields · **0 rows** — in real use; empty only in this copy (live copy holds 1) · identified by `key`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1953,7 +1958,7 @@ Switches that turn features on and off for everybody at once.
 
 The payment provider's own plan records, matched to ours. One row per combination of provider, plan and price, so a recurring payment is set up against the right one instead of creating a duplicate every time.
 
-*6 fields · 0 rows · identified by `gateway_plan_id`*
+*6 fields · **0 rows** — feature not switched on yet · identified by `gateway_plan_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -1999,7 +2004,7 @@ Where the public launch has got to -- armed, counting down, launched or stopped 
 
 Notifications waiting for, or already sent to, a founder.
 
-*14 fields · 0 rows · identified by `notification_id`*
+*14 fields · **0 rows** — in real use; empty only in this copy (live copy holds 7) · identified by `notification_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2026,7 +2031,7 @@ Notifications waiting for, or already sent to, a founder.
 
 Payment attempts, and whether each one worked.
 
-*20 fields · 0 rows · identified by `payment_id`*
+*20 fields · **0 rows** — feature not switched on yet · identified by `payment_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2059,7 +2064,7 @@ Payment attempts, and whether each one worked.
 
 Calls used up against a plan's allowance.
 
-*4 fields · 0 rows · identified by `founder_id`, `period`*
+*4 fields · **0 rows** — in real use; empty only in this copy (live copy holds 6) · identified by `founder_id`, `period`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2076,7 +2081,7 @@ Calls used up against a plan's allowance.
 
 Secret links that let a founder show their report to somebody who does not have an account.
 
-*10 fields · 0 rows · identified by `share_id`*
+*10 fields · **0 rows** — in real use; empty only in this copy (live copy holds 22) · identified by `share_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2097,7 +2102,7 @@ Secret links that let a founder show their report to somebody who does not have 
 
 A founder's plan and where its billing stands.
 
-*16 fields · 0 rows · identified by `subscription_id`*
+*16 fields · **0 rows** — feature not switched on yet · identified by `subscription_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2128,7 +2133,7 @@ A founder's plan and where its billing stands.
 
 Usage that has happened but has not been charged for yet.
 
-*9 fields · 0 rows · identified by `id`*
+*9 fields · **0 rows** — feature not switched on yet · identified by `id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2178,7 +2183,7 @@ People on the waiting list, and whether they have been approved.
 
 Batches of waiting-list places opened up by an admin.
 
-*6 fields · 0 rows · identified by `opening_id`*
+*6 fields · **0 rows** — feature not switched on yet · identified by `opening_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2206,7 +2211,7 @@ Records only staff can see, and the measurements behind the admin panel. No foun
 
 A permanent record of what staff did in the admin panel.
 
-*13 fields · 0 rows · identified by `event_id`*
+*13 fields · **0 rows** — in real use; empty only in this copy (live copy holds 9) · identified by `event_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2228,7 +2233,7 @@ A permanent record of what staff did in the admin panel.
 
 Staff notes about a founder. Founders can never see these.
 
-*9 fields · 0 rows · identified by `note_id`*
+*9 fields · **0 rows** — feature not switched on yet · identified by `note_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2250,7 +2255,7 @@ Staff notes about a founder. Founders can never see these.
 
 Records of how the product is being used. Stored in monthly blocks.
 
-*10 fields · 0 rows · identified by `event_id`*
+*10 fields · **0 rows** — feature not switched on yet · identified by `event_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2269,7 +2274,7 @@ Records of how the product is being used. Stored in monthly blocks.
 
 Feedback a founder sent us, and what they were looking at when they sent it.
 
-*11 fields · 0 rows · identified by `feedback_id`*
+*11 fields · **0 rows** — in real use; empty only in this copy (live copy holds 4) · identified by `feedback_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2316,7 +2321,7 @@ Every request we make to an AI model: which job it was for, which model answered
 
 Questions the help assistant could not answer, so the missing answers can be written.
 
-*6 fields · 0 rows · identified by `miss_id`*
+*6 fields · **0 rows** — feature not switched on yet · identified by `miss_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2488,7 +2493,7 @@ The report the founder reads: scores, verdicts, the written explanation, and the
 
 Answers to picture-based questions. Built, but not in use yet.
 
-*6 fields · 0 rows · identified by `choice_id`*
+*6 fields · **0 rows** — feature not switched on yet · identified by `choice_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2534,7 +2539,7 @@ A second report on the same diagnosis, for staff only. Founders cannot see it.
 
 Things learned during this one diagnosis only -- for example, that a question about staff does not apply to this founder. Deliberately never saved onto their profile: it changes the rest of this diagnosis and nothing beyond it.
 
-*6 fields · 0 rows · identified by `id`*
+*6 fields · **0 rows** — empty is normal; only filled while a diagnosis runs · identified by `id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2616,7 +2621,7 @@ What happens after the report: plans, goals, tasks, reminders, daily actions and
 
 Milestones a founder has unlocked.
 
-*8 fields · 0 rows · identified by `achievement_id`*
+*8 fields · **0 rows** — feature not switched on yet · identified by `achievement_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2633,7 +2638,7 @@ Milestones a founder has unlocked.
 
 The 'plan your day' list -- what a founder means to do today, and whether it got done.
 
-*14 fields · 0 rows · identified by `action_id`*
+*14 fields · **0 rows** — feature not switched on yet · identified by `action_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2661,7 +2666,7 @@ The 'plan your day' list -- what a founder means to do today, and whether it got
 
 The two lines chosen for each founder each night.
 
-*6 fields · 0 rows · identified by `founder_id`, `quote_date`, `surface`*
+*6 fields · **0 rows** — feature not switched on yet · identified by `founder_id`, `quote_date`, `surface`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2680,7 +2685,7 @@ The two lines chosen for each founder each night.
 
 Goals a founder set outside of a formal plan.
 
-*7 fields · 0 rows · identified by `goal_id`*
+*7 fields · **0 rows** — feature not switched on yet · identified by `goal_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2696,7 +2701,7 @@ Goals a founder set outside of a formal plan.
 
 Which frameworks a founder has already used, so better ones can be suggested next time.
 
-*4 fields · 0 rows · identified by `founder_id`, `framework_id`*
+*4 fields · **0 rows** — feature not switched on yet · identified by `founder_id`, `framework_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2709,7 +2714,7 @@ Which frameworks a founder has already used, so better ones can be suggested nex
 
 Goals inside a plan.
 
-*12 fields · 0 rows · identified by `goal_id`*
+*12 fields · **0 rows** — in real use; empty only in this copy (live copy holds 32) · identified by `goal_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2730,7 +2735,7 @@ Goals inside a plan.
 
 A plan a founder is working through. It can be started from their diagnosis.
 
-*7 fields · 0 rows · identified by `plan_id`*
+*7 fields · **0 rows** — in real use; empty only in this copy (live copy holds 26) · identified by `plan_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2746,7 +2751,7 @@ A plan a founder is working through. It can be started from their diagnosis.
 
 Reminders attached to a task.
 
-*12 fields · 0 rows · identified by `reminder_id`*
+*12 fields · **0 rows** — feature not switched on yet · identified by `reminder_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2767,7 +2772,7 @@ Reminders attached to a task.
 
 Tasks under a goal, with their status and due dates.
 
-*16 fields · 0 rows · identified by `task_id`*
+*16 fields · **0 rows** — in real use; empty only in this copy (live copy holds 35) · identified by `task_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2792,7 +2797,7 @@ Tasks under a goal, with their status and due dates.
 
 Whether a suggestion was useful, used to make later ones better.
 
-*6 fields · 0 rows · identified by `feedback_id`*
+*6 fields · **0 rows** — in real use; empty only in this copy (live copy holds 1) · identified by `feedback_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2811,7 +2816,7 @@ Whether a suggestion was useful, used to make later ones better.
 
 Suggestions made to a founder, each with the reason behind it.
 
-*18 fields · 0 rows · identified by `suggestion_id`*
+*18 fields · **0 rows** — in real use; empty only in this copy (live copy holds 147) · identified by `suggestion_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2846,7 +2851,7 @@ Suggestions made to a founder, each with the reason behind it.
 
 The finished result of that exercise, pulled together.
 
-*5 fields · 0 rows · identified by `founder_id`*
+*5 fields · **0 rows** — feature not switched on yet · identified by `founder_id`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2860,7 +2865,7 @@ The finished result of that exercise, pulled together.
 
 The separate parts of the Vision exercise.
 
-*9 fields · 0 rows · identified by `founder_id`, `territory`*
+*9 fields · **0 rows** — feature not switched on yet · identified by `founder_id`, `territory`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |
@@ -2941,13 +2946,65 @@ Most tables are reached through a layer of code that describes their shape, whic
 
 That is not automatically wrong — a list read once when the app starts does not need the extra layer. But it is worth knowing, because a change to one of these will not be flagged automatically if something elsewhere still expects the old shape. `question_industry_mapping` is the one to look at first: 3,630 rows, central to choosing industry questions, and no protective layer.
 
-## Appendix C — Tables that are currently empty
+## Appendix C — Why 58 tables show no rows
 
-Empty in this copy. Some are features not switched on yet, three have been replaced by newer ones, and most are simply unused because this is a test copy. Listed so nobody mistakes an empty table for a missing one.
+This is the question these documents get asked most, so it is worth answering properly. **58 of the 105 tables are empty in the copy used to write this document.** That is not a sign of a half-built product. There are three different reasons, and they mean very different things.
 
-`achievements`, `admin_audit_log`, `admin_notes`, `agent_interpretations`, `analytics_events`, `audit_logs`, `broadcast_reads`, `broadcasts`, `business_dimensions`, `calendar_connections`, `consent_history`, `consents`, `conversations`, `cookie_preferences`, `coupon_redemptions`, `coupons`, `credit_transactions`, `daily_actions`, `daily_token_usage`, `data_deletion_requests`, `discovery_calls`, `feature_flag_overrides`, `feature_flags`, `file_uploads`, `founder_context`, `founder_daily_quotes`, `founder_dimension_profile`, `founder_dimensions`, `founder_feedback`, `founder_goals`, `founder_settings`, `founder_visual_choices`, `framework_usage`, `gateway_plans`, `messages`, `notifications`, `payments`, `plan_call_usage`, `planning_goals`, `planning_plans`, `planning_reminders`, `planning_tasks`, `privacy_requests`, `rag_chunks`, `rag_documents`, `rag_retrieval_log`, `report_shares`, `session_context_facts`, `subscriptions`, `suggestion_feedback`, `suggestions`, `support_bot_misses`, `unbilled_usage`, `user_token_usage`, `vision_summary`, `vision_territories`, `visual_question_bank`, `waitlist_slot_openings`
+The figures in brackets below are from the Supabase copy, measured on 3 October 2026. That is also a test environment, but it has real usage in it — so if a table has rows there, the feature genuinely works.
 
-*58 of 105 tables.* The three that have been replaced rather than left unused are `business_dimensions`, `founder_dimensions` and `founder_dimension_profile`.
+### 1. In real use — empty only here (25 tables)
+
+These work, and are used. They are empty in this copy simply because it holds almost no founder data — nobody has had a chat, booked a call or built a plan in it.
+
+| Table | What it does | Rows in the copy with real usage |
+| --- | --- | --: |
+| `admin_audit_log` | A permanent record of what staff did in the admin panel | 9 |
+| `agent_interpretations` | Links something a founder says to the follow-up worth asking, and t... | 31 |
+| `audit_logs` | A permanent record of actions taken on founder data | 8 across its monthly blocks |
+| `consent_history` | Every change to those agreements, never deleted | 7 |
+| `consents` | What a founder has agreed to right now | 7 |
+| `conversations` | One chat with Ally -- the thread itself, plus how much of the found... | 74 |
+| `credit_transactions` | A running list of every credit added, spent or adjusted | 60 |
+| `daily_token_usage` | Daily totals of AI usage, used for working out what it costs us | 13 |
+| `discovery_calls` | Booked calls, their time slots and their status | 8 |
+| `feature_flags` | Switches that turn features on and off for everybody at once | 1 |
+| `file_uploads` | Files a founder has attached, and whether we have finished reading ... | 39 |
+| `founder_feedback` | Feedback a founder sent us, and what they were looking at when they... | 4 |
+| `founder_settings` | A founder's own preferences in the app | 3 |
+| `messages` | Every individual message in a chat, from the founder and from Ally | 133 across its monthly blocks |
+| `notifications` | Notifications waiting for, or already sent to, a founder | 7 |
+| `plan_call_usage` | Calls used up against a plan's allowance | 6 |
+| `planning_goals` | Goals inside a plan | 32 |
+| `planning_plans` | A plan a founder is working through | 26 |
+| `planning_tasks` | Tasks under a goal, with their status and due dates | 35 |
+| `privacy_requests` | Requests from founders to see, correct or export their data, and ho... | 42 |
+| `rag_chunks` | Those same documents cut into small pieces | 379 |
+| `rag_documents` | The documents Ally is able to look things up in | 46 |
+| `report_shares` | Secret links that let a founder show their report to somebody who d... | 22 |
+| `suggestion_feedback` | Whether a suggestion was useful, used to make later ones better | 1 |
+| `suggestions` | Suggestions made to a founder, each with the reason behind it | 147 |
+
+### 2. Not switched on yet (29 tables)
+
+Built, and waiting. Either the feature has not been turned on for founders, or nobody has done the thing that would create a row — nobody has paid, so there are no payments; nobody has asked to be deleted, so there are no deletion requests. These are empty in every copy of the database, including the live one.
+
+`achievements`, `admin_notes`, `analytics_events`, `broadcast_reads`, `broadcasts`, `calendar_connections`, `cookie_preferences`, `coupon_redemptions`, `coupons`, `daily_actions`, `data_deletion_requests`, `feature_flag_overrides`, `founder_context`, `founder_daily_quotes`, `founder_goals`, `founder_visual_choices`, `framework_usage`, `gateway_plans`, `payments`, `planning_reminders`, `rag_retrieval_log`, `subscriptions`, `support_bot_misses`, `unbilled_usage`, `user_token_usage`, `vision_summary`, `vision_territories`, `visual_question_bank`, `waitlist_slot_openings`
+
+### 3. Replaced by something newer (3 tables)
+
+Empty on purpose. An older way of doing something, kept in place so nothing that still points at it breaks. These should eventually be removed.
+
+- `business_dimensions` — An older version of the six scoring areas. Replaced by readiness_pillars, and now empty.
+- `founder_dimension_profile` — Scores from the older grouping method. Replaced, and now empty.
+- `founder_dimensions` — An older way of grouping scores. Replaced, and now empty. Kept so nothing that still points at it breaks.
+
+### 4. Empty is the normal state (1 table)
+
+- `session_context_facts` — Things learned during this one diagnosis only -- for example, that a question about staff does not apply to this founder. Deliberately never saved onto their profile: it changes the rest of this diagnosis and nothing beyond it. It only holds rows while a diagnosis is actually running, and is deliberately not kept afterwards, so empty is what you should expect to see.
+
+### What this means if you are reading these documents
+
+Trust the Group A counts, which are real. For everything else, treat the row count as "how much is in this one test copy" and nothing more. If you need to know how much the live system actually holds, that has to be read from the live database — and the honest position is that nobody has done so for this document.
 
 ## Appendix D — How this document is made, and how to refresh it
 

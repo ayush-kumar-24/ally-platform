@@ -311,3 +311,84 @@ def plain_check(definition: str) -> str:
                 "<": "less than"}[m.group(2)]
         return f"`{m.group(1)}` must be {word} {m.group(3)}"
     return f"`{d}`"
+
+
+#: Why a table is empty in the copy of the database these documents are
+#: generated from. Three genuinely different reasons, and printing a bare "0"
+#: for all of them was misleading -- a reader could not tell the chat feature,
+#: which is in daily use, from the picture questions, which have never been
+#: switched on.
+#:
+#: The "live" figures are from the Supabase copy, measured 3 October 2026. It
+#: is a test environment too, but it has real usage in it, which is what makes
+#: it useful here: if a table has rows there, the feature works.
+EMPTY_REASON: dict[str, str] = {}
+
+
+def _reason(kind: str, tables: dict[str, str] | list[str]) -> None:
+    if isinstance(tables, list):
+        for t in tables:
+            EMPTY_REASON[t] = kind
+    else:
+        for t, extra in tables.items():
+            EMPTY_REASON[t] = f"{kind}|{extra}"
+
+
+# 1. In real use. Empty here only because this copy has almost no founder
+#    data in it. The number is what the Supabase copy held on 3 Oct 2026.
+_reason("in_use", {
+    "conversations": "74", "messages": "133 across its monthly blocks",
+    "file_uploads": "39", "rag_documents": "46", "rag_chunks": "379",
+    "consents": "7", "consent_history": "7", "privacy_requests": "42",
+    "notifications": "7", "discovery_calls": "8", "report_shares": "22",
+    "planning_plans": "26", "planning_goals": "32", "planning_tasks": "35",
+    "founder_feedback": "4", "suggestions": "147", "suggestion_feedback": "1",
+    "credit_transactions": "60", "admin_audit_log": "9", "feature_flags": "1",
+    "daily_token_usage": "13", "plan_call_usage": "6", "founder_settings": "3",
+    "agent_interpretations": "31",
+    "audit_logs": "8 across its monthly blocks",
+})
+
+# 2. Not switched on, or nobody has done the thing yet. Empty in every copy.
+_reason("not_live", [
+    "achievements", "vision_territories", "vision_summary", "framework_usage",
+    "founder_goals", "daily_actions", "planning_reminders",
+    "calendar_connections", "subscriptions", "payments", "coupons",
+    "coupon_redemptions", "unbilled_usage", "gateway_plans", "broadcasts",
+    "broadcast_reads", "feature_flag_overrides", "cookie_preferences",
+    "data_deletion_requests", "support_bot_misses", "user_token_usage",
+    "visual_question_bank", "founder_visual_choices", "analytics_events",
+    "admin_notes", "rag_retrieval_log", "founder_context",
+    # Nightly job has not run in this copy; the waitlist has never needed a
+    # batch of places opened.
+    "founder_daily_quotes", "waitlist_slot_openings",
+])
+
+# 3. Replaced by something newer. Empty on purpose, kept so nothing that
+#    still points at them breaks.
+_reason("superseded", [
+    "business_dimensions", "founder_dimensions", "founder_dimension_profile",
+])
+
+# 4. Empty is the normal state. This one only holds rows while a diagnosis is
+#    actually in progress, and is deliberately never kept afterwards.
+_reason("transient", ["session_context_facts"])
+
+EMPTY_LABEL = {
+    "in_use": "in real use; empty only in this copy",
+    "not_live": "feature not switched on yet",
+    "superseded": "replaced by something newer",
+    "transient": "empty is normal; only filled while a diagnosis runs",
+}
+
+
+def empty_note(table: str) -> str:
+    """One short phrase explaining why a table has no rows."""
+    raw = EMPTY_REASON.get(table)
+    if not raw:
+        return "reason not yet recorded"
+    kind, _, extra = raw.partition("|")
+    label = EMPTY_LABEL[kind]
+    if extra:
+        return f"{label} (live copy holds {extra})"
+    return label
