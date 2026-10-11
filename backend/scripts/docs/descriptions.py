@@ -1,204 +1,313 @@
-"""Hand-written descriptions for the schema documents.
+"""Plain-English descriptions for the two schema documents.
 
-Only 2 of 104 tables and 3 of 1,185 columns carry a COMMENT in the database,
-so nothing machine-readable says what any of this is FOR. Types, keys and
-relationships come out of the database exactly; meaning has to be written, and
-this is where it lives. Both documents read from here, so a purpose written
-once is correct in both.
+WRITTEN FOR SOMEBODY WHO DOES NOT WORK ON THE DATABASE. The first version of
+these documents was written for an engineer and read like it: "stage-adjusted
+probability multipliers", "the surrogate keys have diverged", "derived from the
+answer rows". All true, all useless to anyone outside the backend team, and
+these documents exist so the whole team can read them.
 
-A table whose purpose is unknown gets "" rather than a guess. The renderer
-prints "-- not yet described --" for those, which is honest and shows up as a
-gap to close instead of reading as documentation.
+So the rule here is: short sentences, everyday words, and no term used before
+it is explained. A technical reader loses nothing, because the exact types,
+keys and constraints are printed beside every description straight from the
+database.
 
-If these ever move into the database as real COMMENT ON statements, delete
-this file and let the extractor pick them up -- a description that lives in
-the schema cannot drift from it.
+Only 2 of 105 tables and 3 of 1,194 columns carry a COMMENT in the database,
+so nothing machine-readable says what any of this is for. That is why these
+are written by hand. A table with no description renders as
+"-- not yet described --" rather than getting a guess.
 """
 
+import re
+
+#: Database types, in words. The exact type is printed next to this, so
+#: precision is not lost -- this is only so a reader who does not know what
+#: VARCHAR or JSONB mean is not stopped by the first column.
+TYPE_PLAIN: dict[str, str] = {
+    "TEXT": "long text",
+    "INTEGER": "whole number",
+    "BIGINT": "whole number",
+    "SMALLINT": "whole number",
+    "BOOLEAN": "yes or no",
+    "TIMESTAMPTZ": "date and time",
+    "TIMESTAMP": "date and time",
+    "DATE": "date",
+    "JSONB": "structured data",
+    "JSON": "structured data",
+    "UUID": "unique id",
+    "DOUBLE": "decimal number",
+    "ARRAY": "list of values",
+    "VARCHAR": "short text",
+}
+
+
+def plain_type(type_name: str, column_name: str) -> str:
+    """A words-first version of a database type."""
+    if type_name.startswith("VARCHAR(") and type_name.endswith(")"):
+        return f"short text, up to {type_name[8:-1]} characters"
+    if type_name.startswith("DECIMAL"):
+        return "decimal number"
+    if type_name == "USER-DEFINED":
+        # In this schema the only user-defined type is pgvector's `vector`,
+        # used for the AI similarity search.
+        if "embedding" in column_name:
+            return "AI fingerprint, used for similarity search"
+        return "special type"
+    return TYPE_PLAIN.get(type_name, type_name.lower())
+
+
 TABLES: dict[str, str] = {
-    # ---- Part A: pre-filled intelligence -------------------------------
-    "founder_stages": "The eight lifecycle stages, in order, each with its entry and exit criteria, typical operational problems and psychological challenges, and the question budget a diagnosis at that stage is allowed to spend.",
-    "readiness_pillars": "The six scoring dimensions of the Business Health Score. Weightages sum to 100 and are the weights for that score.",
-    "problems": "The pain-point library. Each row is one problem a founder can have, categorised and embedded for semantic retrieval.",
-    "problem_stage_mapping": "Which problems are plausible at which stage. Keeps a stage-0 founder from being matched to a scaling problem.",
-    "root_causes": "The root-cause library: what sits underneath a problem, with a confidence weight and an embedding.",
-    "root_cause_weights": "Stage-adjusted probability multipliers. The same root cause is more or less likely depending on the founder's stage, and this is where that is expressed.",
-    "questions": "The diagnosis question bank. One row per question, carrying its pillar, stage group, priority, distress tag, and the six scope columns that decide which founders may be asked it.",
-    "question_tags": "Tag vocabulary for categorising questions.",
-    "question_tag_mapping": "Many-to-many link between questions and tags.",
-    "question_industry_mapping": "Links a question to an industry and stage. A question with no row here is universal. `applicability_type` separates a defining question for an industry from one that is merely relevant.",
-    "behaviour_patterns": "Founder behaviour and communication patterns, embedded, used to characterise how someone is operating rather than what they are doing.",
-    "blind_spots": "Blind-spot patterns -- the things founders systematically cannot see about their own business.",
-    "industries": "The thirty industry verticals, each with diagnostic weights and benchmarks.",
-    "industry_stage_thresholds": "Revenue thresholds (INR) per stage per industry. What counts as early traction in textiles is not what counts in SaaS.",
-    "agent_interpretations": "Maps a founder's own statement to the probe worth asking and the root cause it may indicate.",
-    "scoring_rules": "Configurable scoring thresholds, weights and multipliers, held as data so grading can be retuned without a deploy.",
-    "interventions": "Frameworks and next steps per pain point -- the raw material the report's recommendations are built from.",
-    "frameworks": "Validated frameworks, linked to stage, industry and root cause.",
-    "archetypes": "The founder archetypes a session can resolve to.",
-    "prompt_library": "LLM prompts held as data rather than in code, so wording can be changed without a deploy.",
-    "psychological_state_signals": "The signals that indicate a founder's psychological state, used to decide whether a wellbeing claim has evidence behind it.",
-    "session_state_bands": "The bands a whole session's state can fall into, and the caveat each band carries into the report.",
-    "chronic_state_inference": "Rules for inferring a chronic (rather than momentary) state from a session.",
-    "stage_diagnosis_logic": "Stage-specific diagnosis logic held as data.",
-    "model_task_routing": "Which LLM provider and model serves each of the twelve named tasks. Changing a model is a row update, not a deploy.",
-    "notification_types": "The catalogue of notification kinds the platform can send.",
-    "support_bot_answers": "Founder-facing help content for the support bot, one row per question. Edited here rather than in code -- no deploy needed.",
-    "visual_question_bank": "Image-based questions. Defined and not yet in use.",
-    "founder_dna_questions": "The Founder DNA question bank: narrative questions grouped by dimension and stage group, with arc position and closing flags.",
-    "current_problem_questions": "The short question set for the Current Problem flow.",
-    "founder_dimensions": "Legacy dimension definitions, superseded. Retained in the schema, holds no rows.",
-    "business_dimensions": "Superseded by `readiness_pillars`, which the comment on that table records. Retained in the schema, holds no rows.",
+    # ---- Part A: the reference library ---------------------------------
+    "founder_stages": "The eight stages a business can be at, from 'just an idea' to 'selling up'. Each stage records what is normal at that point and how many questions a diagnosis should ask.",
+    "readiness_pillars": "The six areas we score a business on. Their weights add up to 100, so together they produce the overall Business Health Score.",
+    "problems": "A library of problems a founder might have. One row per problem.",
+    "problem_stage_mapping": "Says which problems make sense at which stage, so someone with an idea is never matched to a problem only a large company could have.",
+    "root_causes": "A library of the deeper reasons behind those problems -- the cause under the symptom.",
+    "root_cause_weights": "How likely each deeper reason is at each stage. The same cause can be common early on and rare later, and this is where that difference is kept.",
+    "questions": "Every question the diagnosis can ask. Each row holds the question itself, which of the six areas it scores, which stage it suits, and the rules about who should and should not be asked it.",
+    "question_tags": "Short labels used to group questions.",
+    "question_tag_mapping": "Joins questions to their labels. One question can carry several.",
+    "question_industry_mapping": "Says which questions belong to which industry and stage. A question with no row here is asked of everybody.",
+    "behaviour_patterns": "Patterns in how founders behave and communicate -- how somebody is working, rather than what they are working on.",
+    "blind_spots": "Common things founders cannot see about their own business.",
+    "industries": "The thirty industries a founder can choose from, each with its own benchmarks.",
+    "industry_stage_thresholds": "What counts as small, medium or large revenue in each industry at each stage, in rupees. Early traction in textiles is not the same figure as in software.",
+    "agent_interpretations": "Links something a founder says to the follow-up worth asking, and to what it might really mean.",
+    "scoring_rules": "The numbers used when marking answers -- cut-offs, weights, multipliers. Kept as data so they can be adjusted without a code release.",
+    "interventions": "Suggested actions and frameworks for each problem. The report's recommendations are built from these.",
+    "frameworks": "Proven frameworks, labelled by stage, industry and underlying cause.",
+    "archetypes": "The founder types a diagnosis can conclude somebody is.",
+    "prompt_library": "The instructions we give the AI, kept as data so the wording can be improved without a code release.",
+    "psychological_state_signals": "The signs that tell us how a founder is coping. The report is only allowed to mention stress or burnout when one of these is actually present.",
+    "session_state_bands": "The overall verdicts a finished diagnosis can land in, and the caution each one carries into the report.",
+    "chronic_state_inference": "Rules for telling a long-running problem apart from one bad week.",
+    "stage_diagnosis_logic": "Extra rules that apply only at particular stages.",
+    "model_task_routing": "Which AI model does which job. Switching a model means editing a row here, not releasing code.",
+    "notification_types": "The list of notifications the product is able to send.",
+    "support_bot_answers": "The answers the help assistant gives founders. Edited here, so help text can be improved without a code release.",
+    "visual_question_bank": "Picture-based questions. Built, but not in use yet.",
+    "founder_dna_questions": "The Founder DNA questions -- the open-ended ones asked before the diagnosis begins.",
+    "current_problem_questions": "The short set of questions in the 'what's the problem right now' flow.",
+    "founder_dimensions": "An older way of grouping scores. Replaced, and now empty. Kept so nothing that still points at it breaks.",
+    "business_dimensions": "An older version of the six scoring areas. Replaced by readiness_pillars, and now empty.",
 
-    # ---- Part B: authentication ----------------------------------------
-    "revoked_tokens": "Session tokens that have been explicitly revoked, so a logout or a forced sign-out cannot be undone by replaying an old token.",
+    # ---- Part B: sign-in ------------------------------------------------
+    "revoked_tokens": "Sign-ins that have been cancelled. Checking this list is what stops an old sign-in being reused after somebody logs out.",
 
-    # ---- Part C: profile and onboarding --------------------------------
-    "founders": "The founder. One row per account, holding identity, the full onboarding profile, plan and credit state, consent and retention timestamps, and the phase-completion markers the journey reads to decide what comes next. The widest table in the schema at 69 columns.",
-    "founder_context": "Inferred geographic, economic and network context per founder -- the circumstances around the business rather than the business itself.",
-    "founder_settings": "Per-founder application settings.",
-    "founder_memory": "Durable facts Ally has learned about a founder, carried across conversations.",
-    "founder_memory_events": "The append-only log of how that memory changed, so a remembered fact can be traced to where it came from.",
-    "founder_dimension_profile": "Legacy per-founder dimension scores, superseded. Retained in the schema, holds no rows.",
+    # ---- Part C: the founder and their profile --------------------------
+    "founders": "The founder. One row per person who signs up, holding their details, everything they told us during onboarding, their plan, and markers for which parts of the journey they have finished. The widest table we have, at 69 columns.",
+    "founder_context": "Background about a founder's circumstances -- where they are, what support they have around them -- rather than about the business.",
+    "founder_settings": "A founder's own preferences in the app.",
+    "founder_memory": "Things Ally has learned about a founder and should still know next time they talk.",
+    "founder_memory_events": "A history of how that memory changed, so any remembered fact can be traced back to where it came from.",
+    "founder_dimension_profile": "Scores from the older grouping method. Replaced, and now empty.",
 
-    # ---- Part D: chat --------------------------------------------------
-    "conversations": "An Ally Chat conversation: its container, token accounting and lock state.",
-    "messages": "Individual messages within a conversation, founder and assistant alike, with the AI's reasoning and confidence held as their own columns. Monthly partitioned.",
-    "user_token_usage": "Per-founder daily chat token usage, which is what the plan's chat allowance is measured against.",
-    "daily_token_usage": "Daily token totals used for cost reporting.",
-    "file_uploads": "Files a founder has attached, and the processing state of each.",
+    # ---- Part D: chat ---------------------------------------------------
+    "conversations": "One chat with Ally -- the thread itself, plus how much of the founder's allowance it has used.",
+    "messages": "Every individual message in a chat, from the founder and from Ally. Stored in monthly blocks so the table stays quick as it grows.",
+    "user_token_usage": "How much chat a founder has used each day. This is what their plan's chat allowance is measured against.",
+    "daily_token_usage": "Daily totals of AI usage, used for working out what it costs us.",
+    "file_uploads": "Files a founder has attached, and whether we have finished reading them.",
 
-    # ---- Part E: retrieval ---------------------------------------------
-    "rag_documents": "The document corpus Ally retrieves from.",
-    "rag_chunks": "Chunk-level embeddings of those documents -- the unit retrieval actually matches against.",
-    "rag_retrieval_log": "What was retrieved for which query, kept so retrieval quality can be tuned against real traffic.",
+    # ---- Part E: looking things up --------------------------------------
+    "rag_documents": "The documents Ally is able to look things up in.",
+    "rag_chunks": "Those same documents cut into small pieces. The pieces are what a search actually matches against, not the whole document.",
+    "rag_retrieval_log": "What was looked up and what came back, kept so the search can be improved.",
 
-    # ---- Part F: consent and data protection ---------------------------
-    "consents": "The founder's current consent state.",
-    "consent_history": "Every consent change, append-only. A withdrawal does not erase the record that consent was once given.",
-    "founder_consents": "The consent records the diagnosis gate actually reads: terms and privacy versions, the diagnosis opt-in, and age confirmation, timestamped per grant.",
-    "cookie_preferences": "Cookie choices per founder or visitor.",
-    "privacy_requests": "DPDP rights requests -- access, correction, export -- and their handling state.",
-    "data_deletion_requests": "Deletion requests and where each one is in its lifecycle: pending OTP, grace period, processing, completed or cancelled.",
-    "audit_logs": "Append-only audit trail of actions taken on founder data. Monthly partitioned.",
+    # ---- Part F: permission and privacy ---------------------------------
+    "consents": "What a founder has agreed to right now.",
+    "consent_history": "Every change to those agreements, never deleted. Withdrawing permission does not erase the record that it was once given.",
+    "founder_consents": "The permission records the diagnosis actually checks before it will start: terms, privacy, the separate permission to run a diagnosis, and age confirmation.",
+    "cookie_preferences": "Cookie choices.",
+    "privacy_requests": "Requests from founders to see, correct or export their data, and how far each one has got.",
+    "data_deletion_requests": "Requests to delete an account, and where each one is: waiting for a code, inside its cooling-off period, being processed, finished, or cancelled.",
+    "audit_logs": "A permanent record of actions taken on founder data. Stored in monthly blocks.",
 
-    # ---- Part G: platform ----------------------------------------------
-    "notifications": "Notifications queued for or delivered to a founder.",
-    "subscriptions": "A founder's plan subscription and its billing state.",
-    "payments": "Payment attempts and their outcomes.",
-    "discovery_calls": "Discovery call bookings, their slots and their status.",
-    "report_shares": "Share tokens for a report, so a founder can send their report to someone without that person having an account.",
-    "coupons": "Discount coupons and their constraints.",
-    "coupon_redemptions": "Which founder redeemed which coupon, and when.",
-    "credit_transactions": "The credit ledger -- every grant, spend and adjustment, so a balance can be explained rather than just read.",
-    "gateway_plans": "The payment gateway's own plan objects, mapped to our tiers. One row per (gateway, tier, amount, period) so an autopay subscription can be created against the right gateway plan without creating a duplicate each time. Added with autopay subscriptions in 5b8e2f4a7c19.",
-    "plan_call_usage": "Calls consumed against a plan's allowance.",
-    "unbilled_usage": "Usage recorded but not yet billed.",
-    "calendar_connections": "Connected external calendars per founder.",
-    "feature_flags": "Global feature flags.",
-    "feature_flag_overrides": "Per-founder overrides of those flags, for staged rollout.",
+    # ---- Part G: the business around the product ------------------------
+    "notifications": "Notifications waiting for, or already sent to, a founder.",
+    "subscriptions": "A founder's plan and where its billing stands.",
+    "payments": "Payment attempts, and whether each one worked.",
+    "discovery_calls": "Booked calls, their time slots and their status.",
+    "report_shares": "Secret links that let a founder show their report to somebody who does not have an account.",
+    "coupons": "Discount codes and the rules attached to them.",
+    "coupon_redemptions": "Who used which discount code, and when.",
+    "credit_transactions": "A running list of every credit added, spent or adjusted. It means a balance can be explained, not just shown.",
+    "plan_call_usage": "Calls used up against a plan's allowance.",
+    "unbilled_usage": "Usage that has happened but has not been charged for yet.",
+    "calendar_connections": "Outside calendars a founder has connected to Ally.",
+    "feature_flags": "Switches that turn features on and off for everybody at once.",
+    "feature_flag_overrides": "The same switches, set differently for one founder. This is how a new feature is tried on a few people first.",
     "broadcasts": "Messages sent to many founders at once.",
-    "broadcast_reads": "Which founder has read which broadcast.",
-    "launch_state": "The launch state machine -- armed, counting down, launched, aborted -- plus how many launches have run and how many are allowed.",
-    "direct_signup_capacity": "How many direct signups remain available, which is what the public signup gate reads.",
-    "waitlist_registrations": "Waitlist entries and their approval state.",
-    "waitlist_slot_openings": "Batches of waitlist slots opened by an admin.",
+    "broadcast_reads": "Who has read which broadcast.",
+    "launch_state": "Where the public launch has got to -- armed, counting down, launched or stopped -- and how many launches have happened.",
+    "direct_signup_capacity": "How many sign-up places are still free. The public sign-up page checks this before letting somebody in.",
+    "waitlist_registrations": "People on the waiting list, and whether they have been approved.",
+    "waitlist_slot_openings": "Batches of waiting-list places opened up by an admin.",
+    "gateway_plans": "The payment provider's own plan records, matched to ours. One row per combination of provider, plan and price, so a recurring payment is set up against the right one instead of creating a duplicate every time.",
 
-    # ---- Part H: admin and operations ----------------------------------
-    "admin_notes": "Staff notes on a founder. Never founder-readable.",
-    "admin_audit_log": "What staff did in the admin panel, append-only.",
-    "analytics_events": "Product analytics events. Monthly partitioned.",
-    "webhook_logs": "Inbound webhook deliveries and how each was handled.",
-    "llm_call_log": "Every LLM call: its task, model, token counts, measured latency and estimated cost. The only place real per-task latency and spend can be read.",
-    "founder_feedback": "Feedback founders submitted, with what they were looking at when they sent it.",
-    "support_bot_misses": "Questions the support bot could not answer, so the gap can be filled in `support_bot_answers`.",
+    # ---- Part H: staff and monitoring -----------------------------------
+    "admin_notes": "Staff notes about a founder. Founders can never see these.",
+    "admin_audit_log": "A permanent record of what staff did in the admin panel.",
+    "analytics_events": "Records of how the product is being used. Stored in monthly blocks.",
+    "webhook_logs": "Messages sent to us by outside services, and what we did with each one.",
+    "llm_call_log": "Every request we make to an AI model: which job it was for, which model answered, how much text was involved, how long it took and what it cost. This is the only place real speed and spend figures can be read.",
+    "founder_feedback": "Feedback a founder sent us, and what they were looking at when they sent it.",
+    "support_bot_misses": "Questions the help assistant could not answer, so the missing answers can be written.",
 
-    # ---- Part I: diagnosis engine --------------------------------------
-    "sessions": "One diagnosis session: its state, stage, progress and answered count. The row the engine reads to decide what to ask next.",
-    "answers": "Every answer a founder gave within a session, graded green, amber or red, with the interpretation behind the grade.",
-    "session_context_facts": "Things learned about a founder DURING this session only -- for example that a team question does not apply to them. Deliberately never written back to `founders`: it affects question selection for this session and nothing beyond it.",
-    "stage_assessments": "Stage classification for a session, with history, so a re-assessment does not erase the earlier reading.",
-    "detected_root_causes": "The final weighted root-cause ranking for a session.",
-    "founder_reports": "The founder-facing Clarity Report: scores, bands, narrative and the actions it recommends.",
-    "internal_intelligence_reports": "The staff-only diagnostic layer for the same session. Locked from founders by design.",
-    "founder_dna_answers": "Answers to the Founder DNA questions, which is what resolves each of the fifteen dimensions.",
-    "current_problem_answers": "Answers to the Current Problem flow.",
-    "founder_visual_choices": "Answers to image-based questions. Defined and not yet in use.",
+    # ---- Part I: the diagnosis itself -----------------------------------
+    "sessions": "One diagnosis. This row holds how far it has got, and it is what the engine reads to work out the next question to ask.",
+    "answers": "Every answer a founder gave, marked green, amber or red, together with the reasoning behind the mark.",
+    "session_context_facts": "Things learned during this one diagnosis only -- for example, that a question about staff does not apply to this founder. Deliberately never saved onto their profile: it changes the rest of this diagnosis and nothing beyond it.",
+    "stage_assessments": "What stage we judged the business to be at. Earlier judgements are kept, so a re-assessment does not erase what we thought before.",
+    "detected_root_causes": "The final ranked list of deeper causes for one diagnosis.",
+    "founder_reports": "The report the founder reads: scores, verdicts, the written explanation, and the actions it suggests.",
+    "internal_intelligence_reports": "A second report on the same diagnosis, for staff only. Founders cannot see it.",
+    "founder_dna_answers": "Answers to the Founder DNA questions. These are what settle each of the fifteen traits.",
+    "current_problem_answers": "Answers from the 'what's the problem right now' flow.",
+    "founder_visual_choices": "Answers to picture-based questions. Built, but not in use yet.",
 
-    # ---- Part J: planning, goals and vision ----------------------------
-    "planning_plans": "A plan a founder is working to. Can be seeded from a diagnosis.",
-    "planning_goals": "Goals within a plan.",
+    # ---- Part J: what the founder does next -----------------------------
+    "planning_plans": "A plan a founder is working through. It can be started from their diagnosis.",
+    "planning_goals": "Goals inside a plan.",
     "planning_tasks": "Tasks under a goal, with their status and due dates.",
     "planning_reminders": "Reminders attached to a task.",
-    "daily_actions": "Plan Your Day: the daily action list, its priorities, due dates and completion.",
-    "founder_goals": "Founder-level goals held outside the plan structure.",
-    "achievements": "Achievements a founder has unlocked.",
-    "vision_territories": "The territories of the Vision exercise.",
-    "vision_summary": "The synthesised output of that exercise.",
-    "framework_usage": "Which frameworks a founder has used, for relevance ranking.",
-    "founder_daily_quotes": "The two pre-written lines picked for a founder each night.",
-    "suggestions": "Suggestions generated for a founder, with the reasoning behind each.",
-    "suggestion_feedback": "Whether a suggestion landed, used to improve later ones.",
+    "daily_actions": "The 'plan your day' list -- what a founder means to do today, and whether it got done.",
+    "founder_goals": "Goals a founder set outside of a formal plan.",
+    "achievements": "Milestones a founder has unlocked.",
+    "vision_territories": "The separate parts of the Vision exercise.",
+    "vision_summary": "The finished result of that exercise, pulled together.",
+    "framework_usage": "Which frameworks a founder has already used, so better ones can be suggested next time.",
+    "founder_daily_quotes": "The two lines chosen for each founder each night.",
+    "suggestions": "Suggestions made to a founder, each with the reason behind it.",
+    "suggestion_feedback": "Whether a suggestion was useful, used to make later ones better.",
 
-    # ---- Part K: schema management -------------------------------------
-    "alembic_version": "The single row naming the migration revision this database is at. The first thing to compare when two environments disagree.",
+    # ---- Part K: housekeeping -------------------------------------------
+    "alembic_version": "A single row saying which version of the database structure this copy is on. The first thing to compare when two copies of the database disagree.",
 }
 
-#: Column descriptions, for the tables where column-level meaning carries real
-#: weight: the question bank and its scopes, the founder profile, and the
-#: session and report rows. Elsewhere the column name plus its type, key and
-#: nullability is the documentation, and inventing prose for `created_at`
-#: would pad the document without informing anybody.
+#: Notes on individual columns, for the tables where the detail really
+#: matters. Everywhere else the column name, its type and whether it is
+#: required is enough -- writing a sentence about `created_at` would pad the
+#: document without telling anybody anything.
 COLUMNS: dict[str, dict[str, str]] = {
     "questions": {
-        "question_code": "Stable business key, e.g. IVA-061 or S0-HLT-004. This, not question_id, is how a question is referred to across environments -- the surrogate ids have diverged between databases.",
-        "category": "The pillar this question scores.",
-        "primary_stage_group": "Which bank the question belongs to: Stage 0, Stage 0->1, Stage 1->10+, or Exit. Exit is additive -- an Exit founder draws from it as well as Stage 1->10+.",
-        "difficulty_level": "How demanding the question is to answer, used in ordering.",
-        "priority": "Selection priority within its pillar.",
-        "is_distress_tagged": "Whether this question is actually asking about wellbeing. The report may only claim distress on evidence from a question tagged here -- not from an operational question that happens to sound bleak.",
-        "red_flag_pattern": "What a concerning answer looks like.",
+        "question_code": "The question's permanent name, such as IVA-061. Always use this to refer to a question, never the id number -- the id numbers are different in each copy of the database, but the code is the same everywhere.",
+        "category": "Which of the six scoring areas this question counts towards.",
+        "primary_stage_group": "Which set of questions this belongs to: idea stage, building stage, growing stage, or selling up. The selling-up set is extra rather than separate -- a founder preparing to sell gets those questions as well as the growing-stage ones.",
+        "difficulty_level": "How hard the question is to answer. Used to decide what order to ask things in.",
+        "priority": "How important this question is within its area.",
+        "is_distress_tagged": "Marks a question that is genuinely asking how the founder is coping. The report may only say somebody is stressed or burnt out on the strength of a question marked here -- not on an ordinary business question that happens to sound bleak.",
+        "red_flag_pattern": "What a worrying answer looks like.",
         "green_flag_pattern": "What a healthy answer looks like.",
-        "follow_up_question_id": "The question to ask next if this one lands.",
-        "industry_relevance": "Which industries this applies to. `[\"all\"]` means universal.",
-        "min_team_size": "Team-size floor. NULL means no floor -- the permissive value.",
-        "max_team_size": "Team-size ceiling, used for questions written for a founder who has not hired yet. NULL means no ceiling.",
-        "requires_trading": "True if the question presumes the founder has already sold something. Withheld from founders who have not.",
-        "requires_operating_role": "True if the question presumes the founder operates the business rather than supplying it. Separates someone running a clinic from someone selling software to clinics.",
-        "requires_multiple_locations": "True if the question presumes more than one site.",
-        "embedding": "Vector embedding for semantic matching.",
+        "follow_up_question_id": "Which question to ask next if this one strikes a nerve.",
+        "industry_relevance": "Which industries this question suits. A value of \"all\" means everybody.",
+        "min_team_size": "The smallest team this question makes sense for. Empty means no limit, which is the permissive setting -- we only hold a question back when we know it would not apply.",
+        "max_team_size": "The largest team this question makes sense for. Used for questions written specifically for a founder who has not hired anybody yet. Empty means no limit.",
+        "requires_trading": "Marks a question that assumes the founder has already sold something. Held back from founders who have not yet made a sale.",
+        "requires_operating_role": "Marks a question that assumes the founder runs the business day to day, rather than selling something to businesses like it. This is what separates somebody running a clinic from somebody selling software to clinics.",
+        "requires_multiple_locations": "Marks a question that assumes more than one site or branch.",
+        "embedding": "A numerical fingerprint of the question's wording, used to find similar questions.",
     },
     "sessions": {
-        "questions_answered_count": "Derived from the answer rows when an answer is submitted. The opening block reads this to decide how long to reserve questions for under-covered pillars.",
-        "session_state_at_generation": "The session's state when the report was built, frozen so a later change cannot silently rewrite what the report was based on.",
+        "questions_answered_count": "How many questions have been answered so far. Worked out from the answers themselves rather than counted separately, so the two can never disagree.",
+        "session_state_at_generation": "What state the diagnosis was in at the moment the report was written. Frozen on purpose, so later activity cannot quietly change what the report was based on.",
     },
     "answers": {
-        "grade": "Green, amber or red. Set by the interpretation engine, not by the founder.",
+        "grade": "Green, amber or red. Decided by the system after reading the answer, not chosen by the founder.",
     },
     "founders": {
-        "user_id": "The identity-provider subject. Carries the link to auth; the application never stores a password.",
-        "stage_id": "The founder's stage, which selects the question bank the diagnosis draws from.",
-        "team_size": "Banded team size from onboarding. Deliberately NOT required for profile completion: every founder who onboarded before the question existed has it NULL, and whatever reads it must treat NULL as 'not known' regardless.",
-        "current_revenue": "Banded monthly revenue. Only asked from stage order 3 upward -- a Validation founder has none to report, so onboarding stops asking and completion stops requiring it.",
-        "product_description": "What the founder says the business is. Read by the business-model scope to infer supplier versus operator.",
+        "user_id": "Links this founder to their sign-in. We never store a password ourselves.",
+        "stage_id": "Which stage the founder is at. This decides which set of questions their diagnosis draws from.",
+        "team_size": "Team size, as a band rather than an exact number. Deliberately not required to finish onboarding: everybody who signed up before we started asking has this empty, and anything reading it has to cope with 'we don't know' anyway.",
+        "current_revenue": "Monthly revenue, as a band. Only asked of founders far enough along to have any -- somebody still testing an idea has none to report, so we stop asking and stop requiring it.",
+        "product_description": "What the founder says the business is, in their own words. The system reads this to work out whether they run the business or supply it.",
         "founder_reality_signals": "The five yes/no answers about the founder themselves.",
-        "business_reality_signals": "The five yes/no answers about the business. Path 2 only -- there is no business to assess at stage 0.",
-        "invisible_gaps": "Which of the named gaps the founder said resonated.",
-        "profile_completed": "Whether onboarding is finished. Computed from the required field set for this founder's path and stage, never set by hand.",
-        "processing_restricted_at": "Set when the founder restricts AI processing. While set, no route that calls an LLM on their behalf will run.",
-        "data_retention_expires_at": "When this founder's data becomes eligible for deletion under the retention policy.",
-        "deletion_requested_at": "When a deletion was asked for.",
-        "deletion_scheduled_at": "When it becomes eligible to execute, after the grace period.",
-        "deletion_executed_at": "When it actually ran. Kept separate from scheduled so 'due' and 'done' cannot be confused.",
+        "business_reality_signals": "The five yes/no answers about the business. Only asked once there is a business -- there is nothing to assess at idea stage.",
+        "invisible_gaps": "Which of the listed blind spots the founder said rang true.",
+        "profile_completed": "Whether onboarding is finished. Worked out from which answers this particular founder was required to give, never set by hand.",
+        "processing_restricted_at": "Filled in when a founder asks us to stop processing their data with AI. While it is set, nothing that would call an AI on their behalf will run.",
+        "data_retention_expires_at": "When this founder's data becomes due for deletion under our retention policy.",
+        "deletion_requested_at": "When deletion was asked for.",
+        "deletion_scheduled_at": "When it becomes due, after the cooling-off period.",
+        "deletion_executed_at": "When it actually happened. Kept apart from the date above so 'due' and 'done' can never be confused.",
         "diagnosis_locked_at": "When the diagnosis was locked, after which answers can no longer be changed.",
-        "founder_dna_completed_at": "When the Founder DNA phase finished. The diagnosis will not start until this is set.",
-        "founder_dna_resolved_dimensions": "Which of the fifteen dimensions have been resolved.",
+        "founder_dna_completed_at": "When the Founder DNA stage was finished. The diagnosis will not start until this is filled in.",
+        "founder_dna_resolved_dimensions": "Which of the fifteen traits have been settled so far.",
     },
     "founder_reports": {
-        "not_assessed_reason": "Why a pillar has no score: solo, stage, or thin evidence. Added so an unscored pillar shows the founder a reason instead of a blank card. NULL on reports generated before it existed, which falls back to the generic line rather than guessing.",
+        "not_assessed_reason": "Why one of the six areas has no score: the founder works alone, they are too early for it to apply, or they did not answer enough questions about it. Added so an unscored area tells the founder why, instead of showing a blank box. Empty on reports written before we started recording it, which show a general line rather than a made-up reason.",
     },
     "llm_call_log": {
-        "latency_ms": "Measured call latency. The source for any real latency figure in the API and LLM documents.",
-        "estimated_cost_usd": "Estimated cost of the call, summed for per-founder and per-task spend.",
+        "latency_ms": "How long the AI took to answer, in thousandths of a second. Any real figure we quote about speed comes from here.",
+        "estimated_cost_usd": "What that one request cost, in dollars. Added up to give cost per founder and per job.",
     },
 }
+
+
+def plain_default(raw: str) -> str:
+    """A database default, without the SQL noise around it."""
+    v = raw.strip()
+    if v in ("now()", "CURRENT_TIMESTAMP"):
+        return "the current date and time"
+    # 'not_tested'::character varying  ->  not_tested
+    m = re.match(r"^'(.*)'::.*$", v, re.S)
+    if m:
+        inner = m.group(1)
+        return "an empty list" if inner in ("[]", "{}") else f"`{inner}`"
+    if v in ("true", "false"):
+        return f"`{v}`"
+    if re.match(r"^\d+$", v):
+        return f"`{v}`"
+    if v.startswith("nextval"):
+        return ""
+    return f"`{v}`"
+
+
+def plain_check(definition: str) -> str:
+    """A CHECK constraint as a sentence, where the shape is recognisable.
+
+    These are almost all "this column must be one of these values", which is
+    genuinely useful to a reader -- it is the real list of allowed values, and
+    the database refuses anything else. But the raw SQL says it like this:
+
+        CHECK (((confirmation_status)::text = ANY (ARRAY[('confirmed'
+        ::character varying)::text, ('unconfirmed'::character varying)::text])))
+
+    which tells a non-technical reader nothing at all. Anything whose shape is
+    not recognised is returned unchanged rather than mangled.
+    """
+    d = " ".join(definition.split())
+    col = re.search(r"\(\(?([a-z_]+)\)?(?:::text)?\s*=\s*ANY", d)
+    if not col:
+        col = re.search(r"\(\(?([a-z_]+)\)?\s*=\s*ANY", d)
+    if col:
+        values = re.findall(r"'([^']+)'", d)
+        if not values:
+            values = [v for v in re.findall(r"\((\d+)\)::numeric", d)]
+        if values:
+            seen = list(dict.fromkeys(values))
+            optional = "IS NULL" in d
+            lead = f"`{col.group(1)}` must be "
+            lead += "empty, or " if optional else ""
+            return lead + "one of: " + ", ".join(f"**{v}**" for v in seen)
+    # A list drawn from a fixed set, held as structured data:
+    #   jsonb_typeof(x) = 'array' AND x <@ '["a","b"]'::jsonb
+    jb = re.search(r"jsonb_typeof\(([a-z_]+)\)\s*=\s*'array'", d)
+    if jb:
+        allowed = re.findall(r'"([^"]+)"', d)
+        if allowed:
+            seen = list(dict.fromkeys(allowed))
+            return (f"`{jb.group(1)}` must be a list, and may only contain: "
+                    + ", ".join(f"**{v}**" for v in seen))
+    # Bare numbers, uncast:  stage_weight = ANY (ARRAY[0.5, 1.0, 1.5])
+    bare = re.search(r"\(?([a-z_]+)\)?\s*=\s*ANY \(ARRAY\[([0-9.,\s]+)\]", d)
+    if bare:
+        nums = [n.strip() for n in bare.group(2).split(",") if n.strip()]
+        if nums:
+            return (f"`{bare.group(1)}` must be one of: "
+                    + ", ".join(f"**{n}**" for n in nums))
+    m = re.search(r"\(\(?([a-z_]+)\)?\s*(>=|<=|>|<)\s*(\d+)", d)
+    if m:
+        word = {">=": "at least", "<=": "at most", ">": "more than",
+                "<": "less than"}[m.group(2)]
+        return f"`{m.group(1)}` must be {word} {m.group(3)}"
+    return f"`{d}`"

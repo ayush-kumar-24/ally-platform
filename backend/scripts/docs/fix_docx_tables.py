@@ -32,15 +32,21 @@ A4_PORTRAIT_USABLE = 11906 - 1440 - 1440  # page width less 1in margins = 9026
 #: Percentages must sum to 100; asserted below, because a profile that sums to
 #: 90 silently shrinks the table and that is the bug this file exists to fix.
 PROFILES: dict[tuple[str, ...], tuple[int, ...]] = {
-    ("field", "type", "req", "key", "notes"): (20, 12, 6, 17, 45),
-    ("#", "table", "part", "cols", "rows", "purpose"): (4, 20, 6, 6, 7, 57),
-    ("#", "entity", "part", "purpose", "owned by", "reaches"): (4, 16, 5, 32, 21, 22),
-    ("child table", "column(s)", "parent table", "on delete"): (30, 26, 30, 14),
-    ("table", "july 2026", "now", "change"): (34, 16, 14, 36),
-    ("marker", "meaning"): (26, 74),
-    ("table", "referenced by"): (60, 40),
-    ("", "count"): (70, 30),
-    ("", "july 2026", "now", "change"): (34, 16, 14, 36),
+    # The field tables -- 105 of them, the bulk of the ER document.
+    ("field", "what goes in it", "required", "role", "notes"):
+        (17, 17, 10, 15, 41),
+    ("#", "table", "group", "fields", "rows", "what it holds"):
+        (4, 20, 6, 6, 7, 57),
+    ("#", "table", "group", "what it holds", "looked after by", "shows up on"):
+        (4, 16, 5, 30, 22, 23),
+    ("table", "through field", "points at", "if the other row is deleted"):
+        (28, 22, 28, 22),
+    ("table", "how many tables point at it"): (55, 45),
+    ("list", "july 2026", "now", "change"): (28, 15, 13, 44),
+    ("", "july 2026", "now", "change"): (28, 15, 13, 44),
+    ("word", "what it means"): (18, 82),
+    ("column heading", "what it tells you"): (22, 78),
+    ("", "count"): (68, 32),
     ("", ""): (30, 70),
 }
 

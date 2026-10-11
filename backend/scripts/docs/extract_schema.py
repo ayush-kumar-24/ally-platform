@@ -50,10 +50,11 @@ def _part(key: str, title: str, blurb: str, tables: list[str]) -> None:
 
 _PART_BLURB: dict[str, tuple[str, str]] = {}
 
-_part("A", "Pre-filled Intelligence",
-      "Populated before any founder signs up. Read-only during a live session. "
-      "This is the content the engine reasons over -- the question bank, the "
-      "problem and root-cause library, the industry and scoring reference data.",
+_part("A", "The reference library",
+      "Everything that is loaded in before any founder signs up, and read but "
+      "never changed while a diagnosis runs. This is the material the engine "
+      "reasons with: the questions it can ask, the problems and causes it "
+      "knows about, and the benchmarks it compares a business against.",
       ["founder_stages", "readiness_pillars", "problems", "problem_stage_mapping",
        "root_causes", "root_cause_weights", "questions", "question_tags",
        "question_tag_mapping", "question_industry_mapping", "behaviour_patterns",
@@ -65,37 +66,39 @@ _part("A", "Pre-filled Intelligence",
        "founder_dimensions", "business_dimensions", "model_task_routing",
        "notification_types", "support_bot_answers"])
 
-_part("B", "Authentication",
-      "Identity. Managed by the configured auth provider; the application "
-      "stores only the link to it.",
+_part("B", "Signing in",
+      "Who somebody is. Handled by an outside sign-in service; we only keep the "
+      "link to it, never a password.",
       ["revoked_tokens"])
 
-_part("C", "Profile and Onboarding",
-      "Who the founder is and what they told us before any diagnosis ran. "
-      "Every later phase reads from here.",
+_part("C", "The founder and their profile",
+      "Who the founder is and everything they told us before any diagnosis ran. "
+      "Every later stage reads from here.",
       ["founders", "founder_context", "founder_settings", "founder_memory",
        "founder_memory_events", "founder_dimension_profile"])
 
-_part("D", "Chat and Conversation",
-      "Ally Chat: the conversation container, the messages in it, and the "
-      "token accounting that bounds it.",
+_part("D", "Chat with Ally",
+      "The Ally Chat conversations, the messages inside them, and the running "
+      "count of how much of a founder's allowance they have used.",
       ["conversations", "messages", "user_token_usage", "file_uploads",
        "daily_token_usage"])
 
-_part("E", "Retrieval (RAG)",
-      "The document corpus Ally retrieves from, its chunk-level embeddings, "
-      "and the retrieval audit trail.",
+_part("E", "Looking things up",
+      "The documents Ally can search when it needs background, broken into "
+      "small pieces so a search can find the right passage rather than the "
+      "whole file.",
       ["rag_documents", "rag_chunks", "rag_retrieval_log"])
 
-_part("F", "Consent and Data Protection (DPDP)",
-      "What the founder agreed to, when, and the machinery that honours a "
-      "withdrawal or a deletion request.",
+_part("F", "Permission and privacy",
+      "What a founder has agreed to, when they agreed to it, and the machinery "
+      "that honours it if they change their mind or ask to be deleted.",
       ["consents", "consent_history", "founder_consents", "cookie_preferences",
        "privacy_requests", "data_deletion_requests", "audit_logs"])
 
-_part("G", "Platform",
-      "Notifications, commerce and scheduling -- everything around the "
-      "product rather than inside it.",
+_part("G", "The business around the product",
+      "Plans and payments, notifications, bookings, discount codes, feature "
+      "switches and the launch controls. Everything that surrounds the "
+      "product rather than sitting inside it.",
       ["notifications", "subscriptions", "payments", "discovery_calls",
        "report_shares", "coupons", "coupon_redemptions", "credit_transactions",
        "plan_call_usage", "unbilled_usage", "calendar_connections",
@@ -103,32 +106,32 @@ _part("G", "Platform",
        "launch_state", "direct_signup_capacity", "gateway_plans",
        "waitlist_registrations", "waitlist_slot_openings"])
 
-_part("H", "Admin and Operations",
-      "Staff-facing records and the operational telemetry behind the admin "
-      "panel. Not founder-readable.",
+_part("H", "Staff tools and monitoring",
+      "Records only staff can see, and the measurements behind the admin "
+      "panel. No founder can reach anything in this group.",
       ["admin_notes", "admin_audit_log", "analytics_events", "webhook_logs",
        "llm_call_log", "support_bot_misses", "founder_feedback"])
 
-_part("I", "Diagnosis Engine",
-      "The live session and everything it produces. This is the USP: the "
-      "session state, every graded answer, the reasoning output and the two "
-      "reports built from it.",
+_part("I", "The diagnosis itself",
+      "The live diagnosis and everything it produces. This is the heart of the "
+      "product: how far a diagnosis has got, every answer and its mark, the "
+      "conclusions drawn, and the two reports written from them.",
       ["sessions", "answers", "session_context_facts", "stage_assessments",
        "detected_root_causes", "founder_reports", "internal_intelligence_reports",
        "founder_dna_answers", "current_problem_answers", "founder_visual_choices"])
 
-_part("J", "Planning, Goals and Vision",
-      "What the founder does with the report: plans, goals, tasks, reminders "
-      "and the longer-range vision work.",
+_part("J", "What the founder does next",
+      "What happens after the report: plans, goals, tasks, reminders, daily "
+      "actions and the longer-term vision work.",
       ["planning_plans", "planning_goals", "planning_tasks", "planning_reminders",
        "daily_actions", "founder_goals", "achievements", "vision_territories",
        "vision_summary", "framework_usage", "founder_daily_quotes",
        "suggestions", "suggestion_feedback"])
 
-_part("K", "Schema Management",
-      "Not application data. Listed for completeness because it exists in "
-      "every environment and is the first thing to check when two databases "
-      "disagree.",
+_part("K", "Housekeeping",
+      "Not information about founders or the product. One row recording which "
+      "version of the structure this copy of the database is on -- the first "
+      "thing to check when two copies disagree.",
       ["alembic_version"])
 
 
