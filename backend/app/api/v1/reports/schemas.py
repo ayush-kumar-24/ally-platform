@@ -39,6 +39,42 @@ class InsightsView(BaseModel):
     sections: list[SectionOut]
 
 
+class PlanFramework(BaseModel):
+    """One way to carry out a step. `brief` is a one-line explanation, None
+    only when there is none to give.
+
+    `source` says where it came from and the page labels it: "library" is a
+    reviewed method off the intervention row, "ally" is generated for a step
+    the library has no method for. A founder deciding how much weight to put on
+    a suggestion needs to know which they are reading, and the two are
+    deliberately not made to look alike.
+    """
+
+    name: str
+    brief: str | None = None
+    source: str = "library"
+
+
+class PlanStep(BaseModel):
+    """One of the founder's next steps, with how to get there attached.
+
+    `step` is verbatim the line the Next-steps page shows -- the two views are
+    meant to line up item for item, so this is the join key as far as the UI is
+    concerned, not a paraphrase of it.
+    """
+
+    step: str
+    type: str                      # "confirm" (isolate it) | "solve" (change it)
+    priority: int | None = None
+    focus: str | None = None       # the intervention's capability_domain
+    frameworks: list[PlanFramework] = []
+
+
+class ActionPlanView(BaseModel):
+    report_id: int
+    steps: list[PlanStep]
+
+
 class SharedSection(BaseModel):
     heading: str
     prose: str

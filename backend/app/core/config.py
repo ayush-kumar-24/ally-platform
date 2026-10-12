@@ -229,6 +229,21 @@ class Settings(BaseSettings):
     # is the point rather than a side effect.
     FOUNDER_DNA_READS_LLM: bool = False
 
+    # Let a model suggest HOW to carry out a next step the intervention library
+    # has no method for -- the gap filler behind the Recommendations page's
+    # "Ally recommends" list. Off => those steps show the honest empty line
+    # ("no curated method attached to this one"), which is today's behaviour.
+    #
+    # It never displaces a curated method: a step whose intervention carries
+    # recommended_frameworks is not sent, so reviewed content always wins. What
+    # it produces is marked source="ally" and the page labels it, so a founder
+    # can tell a reviewed method from a suggested one.
+    #
+    # ONE call per report, not per step and not per view: the result is cached
+    # on founder_reports.action_methods (see reports/action_plan.py), and the
+    # call runs after the response rather than in front of it.
+    ACTION_PLAN_METHODS_LLM: bool = False
+
     # Let a model choose each founder's two dashboard lines from the shortlist
     # the catalogue and their profile produce. Off => the deterministic pick,
     # which is still per-founder and still stage-filtered -- the model is

@@ -1,0 +1,194 @@
+"""How to carry out a next step, for steps the intervention library cannot say.
+
+WHY THIS EXISTS. Every next step a founder is given comes from an intervention,
+and a curated intervention row carries `recommended_frameworks` -- named
+methods with a one-line brief -- which the Recommendations page shows as "Ally
+recommends". That is the good case. Three ways a step arrives without one:
+
+  * The intervention exists but its `recommended_frameworks` is empty.
+  * The step was written by the action-plan balancer to fill the other half of
+    the 3+3 plan, so there is no intervention behind it at all
+    (intervention_id None).
+  * The step came from the LLM recommendation fallback, because no curated
+    intervention covered the root cause (intervention_id 0).
+
+417 interventions do not cover every business, and the library is the smaller
+half of this product. Without this, those steps render as "Ally has no curated
+method attached to this one" -- honest, and useless to the founder reading it.
+
+WHAT IT MAY AND MAY NOT DO.
+
+  * It fills gaps only. A step whose intervention carries curated frameworks
+    never reaches this module; a reviewed method always beats a generated one,
+    and the caller decides that before asking.
+  * It does not invent the founder's business. It is given the step, whether it
+    is a confirm or a solve, and the capability area -- nothing else, no answers,
+    no root causes. The step is already specific; the method does not need to be.
+  * Everything it produces is marked `source="ally"` and the page labels it, so
+    a founder can tell a reviewed method from a generated suggestion. That
+    marker is the point, exactly as `intervention_id=0` is in
+    recommendation_llm.py.
+
+ONE CALL FOR THE WHOLE PLAN, not one per step: six steps is six round trips and
+six times the fixed prompt overhead for work the model does in one pass.
+reports/action_plan.py then stores the result on the report, so the cost is once
+per report and never once per page view.
+
+FAILS TO NOTHING. Any provider error, timeout, malformed reply or unrecognised
+key returns an empty dict and the page shows the honest empty line it showed
+before. A missing method costs the founder a suggestion; a wrong one costs them
+a week.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from app.core.logger import logger
+from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
+from app.services.llm.text import run_sync
+
+_SYSTEM = (
+    "You advise startup founders. You are given numbered next steps from one "
+    "founder's diagnosis. For EACH step, name 2 or 3 ways to actually carry it "
+    "out -- a recognised method, framework or technique where one fits, "
+    "otherwise a short named approach. "
+    "`name` is at most 5 words and is the name of the method, never a sentence "
+    "and never a restatement of the step. "
+    "`brief` is ONE sentence under 20 words saying what doing it looks like, in "
+    "plain words a founder uses, with no jargon you do not explain. "
+    "Never invent any fact about this founder's business, customers, numbers or "
+    "team -- you have not been told any. Never repeat the step back. Never "
+    "write a step for a number that is not in the input. "
+    'Reply with JSON only: {"<number>": [{"name": "...", "brief": "..."}, ...], ...}'
+)
+
+#: Per step. Matches the cap the curated frameworks are shown under, so a
+#: generated card and a reviewed one are the same size on the page.
+_MAX_METHODS = 3
+
+#: The whole plan is six lines at most (the 3+3 cap), and this is the ceiling on
+#: what one call will be asked to cover even if that ever grows.
+_MAX_STEPS = 8
+
+_MAX_NAME_CHARS = 60
+_MAX_BRIEF_CHARS = 160
+
+#: The step text is already a sentence or two; anything past this is a step that
+#: went wrong upstream, not context worth paying for.
+_MAX_STEP_CHARS = 400
+
+_LEADING_BULLET = re.compile(r"^\s*[-*•·]+\s*")
+
+
+def _prompt(steps: list[dict]) -> str:
+    parts = []
+    for i, step in enumerate(steps[:_MAX_STEPS], start=1):
+        text = str(step.get("step") or "").strip()[:_MAX_STEP_CHARS]
+        if not text:
+            continue
+        # "confirm" and "solve" change what a good method is: one is a way to
+        # find out, the other is a way to change something. Spelled out rather
+        # than passed as the engine's own vocabulary, which means nothing to a
+        # model that has not read the pipeline.
+        kind = ("a check to run before acting"
+                if step.get("type") == "confirm" else "a change to make")
+        line = f"{i}. [{kind}] {text}"
+        focus = str(step.get("focus") or "").strip()
+        if focus:
+            line += f" (area: {focus})"
+        parts.append(line)
+    return "\n".join(parts)
+
+
+def _clean(value, limit: int) -> str:
+    return _LEADING_BULLET.sub("", str(value)).strip()[:limit]
+
+
+def _parse(reply: str, allowed: set[str]) -> dict[str, list[dict]]:
+    """`{"<number>": [{"name", "brief"}, ...]}`, dropping everything else.
+
+    Permissive about the envelope -- models wrap JSON in prose or a code fence
+    often enough that refusing those would throw away good answers -- and strict
+    about the content: a number not in the input is never accepted, which is the
+    shape a method for a step nobody asked about arrives in. An entry with no
+    `name` is dropped; a brief with nothing to attach it to is not a method.
+    """
+    start, end = reply.find("{"), reply.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(reply[start : end + 1])
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+
+    out: dict[str, list[dict]] = {}
+    for key, methods in data.items():
+        key = str(key).strip()
+        if key not in allowed or not isinstance(methods, list):
+            continue
+        cleaned = []
+        for m in methods:
+            if isinstance(m, dict):
+                name = _clean(m.get("name") or "", _MAX_NAME_CHARS)
+                brief = _clean(m.get("brief") or "", _MAX_BRIEF_CHARS)
+            elif isinstance(m, str):
+                name, brief = _clean(m, _MAX_NAME_CHARS), ""
+            else:
+                continue
+            if not name:
+                continue
+            cleaned.append({"name": name, "brief": brief or None, "source": "ally"})
+            if len(cleaned) >= _MAX_METHODS:
+                break
+        if cleaned:
+            out[key] = cleaned
+    return out
+
+
+def methods_for_steps(provider, steps: list[dict],
+                      *, timeout_seconds: float = 25.0) -> dict[int, list[dict]]:
+    """`{step_index: [{name, brief, source}, ...]}` for whatever came back usable.
+
+    `steps` is `[{"step", "type", "focus"}]` in the order the founder sees them;
+    the returned keys are indexes into that list. Best-effort by contract:
+    returns `{}` rather than raising for any failure, because the caller renders
+    an honest empty line when a step is missing here.
+    """
+    body = _prompt(steps)
+    if not body:
+        return {}
+    allowed = {str(i) for i in range(1, min(len(steps), _MAX_STEPS) + 1)}
+
+    request = LLMRequest(
+        messages=(
+            LLMMessage(role=LLMRole.SYSTEM, content=_SYSTEM),
+            LLMMessage(role=LLMRole.USER, content=body),
+        ),
+        # Just off zero: this is prose a human reads, and identical wording for
+        # every founder who hits the same gap reads as canned -- the same reason
+        # recommendation_llm.py does not run at 0.0 either.
+        temperature=0.2,
+        max_tokens=900,
+    )
+    try:
+        reply = run_sync(_generate(provider, request, timeout_seconds))
+    except (LLMError, TimeoutError, OSError) as exc:
+        logger.warning("action-plan methods failed: %s", exc)
+        return {}
+    except Exception as exc:  # noqa: BLE001 -- never worth failing a page over
+        logger.warning("action-plan methods failed unexpectedly: %s", exc)
+        return {}
+
+    parsed = _parse(reply or "", allowed)
+    # Back to zero-based indexes into `steps`, which is what the caller holds.
+    return {int(key) - 1: methods for key, methods in parsed.items()}
+
+
+async def _generate(provider, request: LLMRequest, timeout_seconds: float) -> str:
+    result = await asyncio.wait_for(provider.generate(request), timeout=timeout_seconds)
+    return result.text
