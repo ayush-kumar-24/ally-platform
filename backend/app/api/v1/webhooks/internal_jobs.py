@@ -429,6 +429,12 @@ def autopay_lifecycle(
 
     service = container.subscription_service(db)
     rescued = service.reconcile_unsettled_trials()
+    # ORDER MATTERS. `renewed` extends a founder Razorpay has just charged;
+    # `expired` reads expires_at and moves founders past it back to Free. Run
+    # the other way round and a founder whose ₹999 went through overnight is
+    # downgraded on their stale date and re-upgraded moments later -- having
+    # been billed and demoted in the same sweep.
+    renewed = service.reconcile_renewals()
     expired = service.expire_ended()
 
     def _bell(founder_id, *, title, body, dedup_key):
@@ -439,6 +445,7 @@ def autopay_lifecycle(
         lambda to, subject, body: send_email(to, subject, body), notify=_bell)
     logger.info("internal job: autopay lifecycle",
                 extra={**expired, **reminders,
-                       **{f"reconcile_{k}": v for k, v in rescued.items()}})
-    return {**expired, **reminders, "reconciled": rescued,
+                       **{f"reconcile_{k}": v for k, v in rescued.items()},
+                       **{f"renewal_{k}": v for k, v in renewed.items()}})
+    return {**expired, **reminders, "reconciled": rescued, "renewals": renewed,
             "email_configured": settings.email_enabled}

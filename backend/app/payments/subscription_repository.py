@@ -285,6 +285,37 @@ class SubscriptionRepository:
         ).mappings().all()
         return [_to_sub(r) for r in rows]
 
+    def renewals_due(self, *, due_before: datetime, limit: int = 50) -> list[AutopaySubscription]:
+        """Live subscriptions whose paid-for period is at or past its end.
+
+        These are the founders whose next charge has either just happened or
+        is about to, and whose local row has not moved -- so either Razorpay
+        charged them and we were never told, or the charge failed and we were
+        never told that either. Both arrive as webhooks and only as webhooks,
+        and `subscription.charged` has never once been delivered to this app.
+
+        Deliberately the same shape as `ended_access`, which runs in the same
+        sweep and decides who LOSES access. This one runs first and decides
+        who should have KEPT it: a founder whose ₹999 went through is extended
+        here before the other query can read their stale `expires_at` and move
+        them to Free. Ordering the two the other way round would bill someone
+        and downgrade them in the same pass.
+
+        `due_before` carries the same grace as `ended_access` uses, because a
+        UPI AutoPay debit is announced 24h ahead and can land a day late.
+        """
+        rows = self.db.execute(
+            text(f"""SELECT {_SUB_COLUMNS} FROM subscriptions
+                     WHERE gateway_subscription_id IS NOT NULL
+                       AND expires_at IS NOT NULL
+                       AND status IN ('trial', 'active')
+                       AND expires_at <= :due
+                     ORDER BY expires_at
+                     LIMIT :limit"""),
+            {"due": due_before, "limit": limit},
+        ).mappings().all()
+        return [_to_sub(r) for r in rows]
+
     def other_live_access(self, founder_id: int, *, excluding: int, now: datetime) -> bool:
         """Does the founder hold the plan through anything else -- another
         autopay subscription, or a one-time purchase still inside its month?"""
