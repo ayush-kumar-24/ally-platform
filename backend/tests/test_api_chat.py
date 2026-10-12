@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 from app.main import app
 from app.api.v1.chat import dependencies as deps
+from app.api.v1.plans.dependencies import ChatGate, chat_gate
 from app.api.v1.privacy.dependencies import require_ai_processing_allowed_for_id
 from app.ai_chat import build_conversation_service
 from app.ai_chat.attachments import build_attachment_service
@@ -139,6 +140,21 @@ def world():
         deps.get_link_extractor: lambda: links,
         deps.get_chat_service: lambda: chat,
         deps.get_streaming_service: lambda: stream,
+        # Same reasoning as require_ai_processing_allowed_for_id below, for
+        # the entitlement gate. PLAN_ENFORCEMENT_ENABLED defaults to True
+        # (config.py, changed 2026-08-16 so a deploy that forgets the env var
+        # still gets the gate), so without this override every message here
+        # goes through the REAL plan check against whatever founder_id=1 is in
+        # the database -- which, in a suite with no database, is nothing with
+        # no credits. All seven tests in this file returned 402 Payment
+        # Required instead of their expected 200.
+        #
+        # The sibling suite test_api_chat_e2e.py has always overridden this;
+        # this file was written when the default was False and never caught
+        # up. Plan enforcement has its own tests (test_plans.py,
+        # test_plan_enforcement_gaps.py) -- this file is transport only.
+        chat_gate: lambda: ChatGate(founder_id=founder["id"], tier="free",
+                                    service=None, enforced=False),
         # This suite is deliberately offline (see module docstring) -- the
         # real gate resolves a DB-backed PrivacyService, which this fixture
         # has nothing to back. Overridden to a no-op, same as every other
