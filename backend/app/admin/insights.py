@@ -207,7 +207,8 @@ class SqlAlchemyInsightsRepository(InsightsRepository):
 
         for r in rows("conversations", """select created_at, conversation_id, founder_id, title,
                                        title_enc from conversations
-                                where founder_id = :fid order by created_at desc limit 50"""):
+                                where founder_id = :fid and status = 'active'
+                                order by created_at desc limit 50"""):
             title = open_text(self.db, CONVERSATION_TITLE, r["founder_id"],
                               r.get("title"), r.get("title_enc"))
             events.append(TimelineEvent(at=r["created_at"], kind="chat",

@@ -36,6 +36,9 @@ from app.launch.service import LaunchStateRow  # noqa: F401
 # proposes to drop.
 from app.core.crypto.models import FounderDataKeyRow  # noqa: F401
 
+# Day 4 lifecycle: the stored-object deletion retry queue.
+from app.lifecycle.models import ErasedIdentityRow, PendingObjectDeletionRow  # noqa: F401
+
 # Existing code (api/deps.py, profile routes) refers to `Founder`.
 Founder = Founders
 

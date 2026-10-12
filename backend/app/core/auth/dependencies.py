@@ -6,7 +6,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.auth.base import AccountSuspendedError, AuthError, AuthUser
+from app.core.auth.base import (
+    AccountDeletionPendingError,
+    AccountErasedError,
+    AccountSuspendedError,
+    AuthError,
+    AuthUser,
+)
 from app.core.auth.dev_provider import DEV_FOUNDER_EMAIL, DEV_FOUNDER_ID
 from app.core.auth.factory import get_auth_provider
 from app.core.auth.tokens import ACCESS, decode_token, identity_from_claims
@@ -17,6 +23,21 @@ from app.db.session import get_db, set_founder_rls_context
 _bearer = HTTPBearer(auto_error=False, description="Bearer token")
 
 _SUSPENDED_STATUSES = {"suspended", "banned"}
+
+# Account states (D-91). Only ACTIVE is unrestricted.
+STATE_ACTIVE = "active"
+STATE_SUSPENDED = "suspended"
+STATE_ERASED = "erased"
+STATE_DELETION_PENDING = "deletion_pending"
+
+# What a founder inside the deletion grace window may still reach: signing in
+# and out, and the privacy routes -- status (DeletionPendingGate), export (a
+# copy of their data before they go), and cancel. Matched against the full
+# request path, which routing has already matched to a route: Starlette does
+# not normalise `..` or `//`, so a path under these prefixes can only have been
+# served by a route under them. (scope["route"].path is router-relative here,
+# e.g. "/privacy/status", so it is not used.)
+_DELETION_PENDING_ROUTE_PREFIXES = ("/api/v1/auth/", "/api/v1/privacy/")
 
 # How often a founder's last-seen stamp actually writes. A busy chat session
 # alone can fire dozens of requests a minute, and none of the three dashboard
@@ -55,37 +76,93 @@ def _bind_founder_rls(db: Session, user_id: str) -> None:
         logger.warning("Could not bind founder RLS context", extra={"founder_id": user_id})
 
 
-def is_account_active(db: Session, user_id: str) -> bool:
-    """False only when the founder row says `suspended` or `banned`.
+def account_state(db: Session, user_id: str) -> str:
+    """The founder's access state for this token subject.
 
-    This is the Admin Panel proposal's Gap #1 fix: suspending a founder wrote
-    `founders.status` but nothing ever read it back, so the founder's existing
-    token kept working until it naturally expired -- suspend was not actually
-    revoke. Called on every authenticated request (see `get_current_founder`
-    below), so the founder's very next call after being suspended is refused,
-    not their next login.
+    `suspended` for a `suspended`/`banned` row; `erased` for a row already
+    stamped erased or -- after erasure has replaced founders.user_id -- for a
+    subject tombstoned in erased_identities; `deletion_pending` inside the
+    grace window; `active` otherwise.
 
-    Fails OPEN, deliberately and only for "we could not check" -- a `founders`
-    row that does not exist yet (no founder ever provisioned for this token),
-    a `status` column missing on a database this migration has not reached yet
-    (see `add_admin_panel_tables`), or a transient DB error. None of those mean
-    "this account is fine"; they mean this check has no answer, and refusing
-    every authenticated request in the app because of that would be a much
-    louder failure than the suspension check silently sitting out one request.
-    A real `suspended`/`banned` row, once the query succeeds, always wins.
+    Fails OPEN (`active`), deliberately and only for "we could not check" -- a
+    `founders` row that does not exist yet (no founder ever provisioned for
+    this token), a column or table missing on a database a migration has not
+    reached yet, or a transient DB error. None of those mean "this account is
+    fine"; they mean this check has no answer, and refusing every authenticated
+    request in the app because of that would be a much louder failure than the
+    check silently sitting out one request. A real state, once the query
+    succeeds, always wins.
     """
     _bind_founder_rls(db, user_id)
     try:
         row = db.execute(
-            text("SELECT status FROM founders WHERE user_id = :uid"),
+            text("SELECT status, deletion_requested_at, deletion_executed_at "
+                 "FROM founders WHERE user_id = :uid"),
             {"uid": user_id},
-        ).scalar()
+        ).mappings().first()
     except Exception:
         db.rollback()
         logger.warning("Could not check account status; failing open",
                        extra={"founder_id": user_id})
-        return True
-    return row not in _SUSPENDED_STATUSES
+        return STATE_ACTIVE
+    if row is None:
+        from app.lifecycle import erased_identities
+        try:
+            return STATE_ERASED if erased_identities.is_erased(db, user_id) else STATE_ACTIVE
+        except Exception:
+            db.rollback()
+            logger.warning("Could not check erased identities; failing open",
+                           extra={"founder_id": user_id})
+            return STATE_ACTIVE
+    if row["deletion_executed_at"] is not None:
+        return STATE_ERASED
+    if row["status"] in _SUSPENDED_STATUSES:
+        return STATE_SUSPENDED
+    if row["deletion_requested_at"] is not None:
+        return STATE_DELETION_PENDING
+    return STATE_ACTIVE
+
+
+def identity_is_erased(db: Session, subject: str | None) -> bool:
+    """Whether an upstream identity belongs to an erased account. Checked by
+    /auth/session BEFORE provisioning, so a token minted before the IdP user was
+    deleted cannot re-create a founder row for it. Fails open like
+    `account_state`."""
+    from app.lifecycle import erased_identities
+    try:
+        return erased_identities.is_erased(db, subject)
+    except Exception:
+        db.rollback()
+        logger.warning("Could not check erased identities; failing open")
+        return False
+
+
+def is_account_active(db: Session, user_id: str) -> bool:
+    """False when the account is suspended, banned or erased.
+
+    This is the Admin Panel proposal's Gap #1 fix: suspending a founder wrote
+    `founders.status` but nothing ever read it back, so the founder's existing
+    token kept working until it naturally expired -- suspend was not actually
+    revoke. Since Day 4 an erased account is refused the same way (D-91).
+
+    A founder in the deletion grace window IS active here: they must be able
+    to sign in and refresh to reach the cancel screen. What they may call once
+    signed in is decided by `require_account_access`.
+    """
+    return account_state(db, user_id) not in (STATE_SUSPENDED, STATE_ERASED)
+
+
+def require_account_access(db: Session, user_id: str, request: Request | None = None) -> None:
+    """Raise unless this subject may use the route being served (D-91)."""
+    state = account_state(db, user_id)
+    if state == STATE_ERASED:
+        raise AccountErasedError()
+    if state == STATE_SUSPENDED:
+        raise AccountSuspendedError()
+    if state == STATE_DELETION_PENDING:
+        path = request.scope.get("path", "") if request is not None else ""
+        if not path.startswith(_DELETION_PENDING_ROUTE_PREFIXES):
+            raise AccountDeletionPendingError()
 
 
 def record_last_active(db: Session, user_id: str, *, now: datetime | None = None) -> None:
@@ -175,8 +252,10 @@ def get_current_founder(
     authenticated every unauthenticated request on every protected route as the
     dev founder while /auth/session correctly refused to start a session.
 
-    Also checks the founder is not suspended/banned -- see `is_account_active`
-    -- and records this as their last-seen activity -- see `record_last_active`.
+    Also checks the founder may use this route -- not suspended, banned or
+    erased, and not inside the deletion grace window unless the route is a
+    privacy or auth route (see `require_account_access`, D-91) -- and records
+    this as their last-seen activity -- see `record_last_active`.
     Both deliberately after the dev shortcut, not before it: the dev founder
     is a fixture, not a real row, and there is nothing to suspend or track
     activity against.
@@ -191,8 +270,7 @@ def get_current_founder(
     claims = decode_token(token, ACCESS)
     founder = identity_from_claims(claims)
 
-    if not is_account_active(db, founder.id):
-        raise AccountSuspendedError()
+    require_account_access(db, founder.id, request)
     record_last_active(db, founder.id)
 
     # Picked up by the JSON logger's founder_id field.

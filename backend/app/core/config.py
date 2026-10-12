@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import ENV_FILE
@@ -830,6 +831,37 @@ class Settings(BaseSettings):
     # In-process cache of unwrapped data keys (bounded, time-limited).
     ALLY_DEK_CACHE_TTL_SECONDS: int = 300
     ALLY_DEK_CACHE_MAX: int = 2048
+
+    # --- Data retention (app/lifecycle/retention.py, Day 4) ---
+    # Design: docs/security/RETENTION_AND_ERASURE_POLICY.md section 2. Every
+    # period is a [PRODUCT/LEGAL DECISION] (P-1, P-3), so NONE has a default:
+    # unset means the matching purge job does nothing and says why. 0 means
+    # "never purge"; for raw chat that is refused when ENVIRONMENT=production
+    # (DATA_LIFECYCLE.md RC-1). Engineering proposals, for whoever decides:
+    #   RAW_CHAT_RETENTION_DAYS        90   since a conversation's last message
+    #   TELEMETRY_RETENTION_DAYS       90   llm_call_log, rag_retrieval_log,
+    #                                       analytics_events
+    #   USAGE_COUNTER_RETENTION_DAYS   395  daily_token_usage, plan_call_usage,
+    #                                       user_token_usage (13 months, billing)
+    #   WEBHOOK_LOG_RETENTION_DAYS     90
+    RAW_CHAT_RETENTION_DAYS: int | None = None
+    TELEMETRY_RETENTION_DAYS: int | None = None
+    USAGE_COUNTER_RETENTION_DAYS: int | None = None
+    WEBHOOK_LOG_RETENTION_DAYS: int | None = None
+    # Memory lifecycle periods are set by MEMORY_CONTRACT.md (a DECISION, not a
+    # product question): archived memories are deleted 30 days after archiving.
+    MEMORY_ARCHIVED_RETENTION_DAYS: int = 30
+
+    @field_validator("RAW_CHAT_RETENTION_DAYS", "TELEMETRY_RETENTION_DAYS",
+                     "USAGE_COUNTER_RETENTION_DAYS", "WEBHOOK_LOG_RETENTION_DAYS",
+                     mode="before")
+    @classmethod
+    def _blank_period_is_unset(cls, value):
+        """`RAW_CHAT_RETENTION_DAYS=` in an env file means "not decided yet",
+        not a startup failure."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     # How long a synced task event occupies on the calendar. Short on purpose:
     # a task is a prompt, not a meeting, and hour-long blocks for every to-do
     # would make a founder's calendar unreadable.

@@ -70,6 +70,8 @@ This is the index and decision register for the Ally 5-day "Encryption, Privacy 
 
 ## H. Logging contract `[DECISION D-62…D-66]`
 
+**Day 4 status:** `hide_parameters`, route-template request logs (D-64), the `httpx` level, value redaction and the forbidden-key list are implemented. The strict allowlist is deferred. See [RETENTION_AND_ERASURE_POLICY.md](RETENTION_AND_ERASURE_POLICY.md) §6.2.
+
 **Current state** `[CODE]`:
 
 - `app/core/logger.py:JSONFormatter` emits every `extra` key.

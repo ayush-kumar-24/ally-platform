@@ -1,0 +1,179 @@
+"""Logging contract (DAY1_SECURITY_DECISIONS.md §H, D-62 / D-63 / D-64).
+
+Every log line passes through JSONFormatter, so these tests drive real log
+calls -- the formatter directly, the request-logging middleware through the
+real app, the email sender, and a real PostgreSQL error when a throwaway
+database is available -- under a capturing handler, and assert that none of
+the content, emails, tokens or ciphertext submitted appears in any record.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+
+import pytest
+from app.core.logger import JSONFormatter, logger
+
+EMAIL = "Priya.Founder+ally@example.com"
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl"
+ENVELOPE = "ally1.chat.3.QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo"
+FERNET = "gAAAAABlZ2V0dGVyc0FyZU5vdFRva2VuczEyMzQ1Njc4OTA"
+CONTENT = "We have six weeks of runway and my co-founder does not know."
+SHARE_TOKEN = "s3cr3t-share-token-0123456789abcdef"
+FORBIDDEN = (EMAIL, EMAIL.lower(), JWT, ENVELOPE, FERNET, CONTENT, SHARE_TOKEN)
+
+
+@pytest.fixture
+def captured():
+    """A JSONFormatter handler on the root logger, with the suite-wide
+    logging.disable(CRITICAL) from conftest lifted for the test."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JSONFormatter())
+    root = logging.getLogger()
+    previous_disable = logging.root.manager.disable
+    previous_level = root.level
+    logging.disable(logging.NOTSET)
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    try:
+        yield stream
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous_level)
+        logging.disable(previous_disable)
+
+
+def _lines(stream) -> list[dict]:
+    return [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+
+
+def _assert_clean(stream):
+    text = stream.getvalue()
+    assert text, "nothing was logged -- the test would pass vacuously"
+    for secret in FORBIDDEN:
+        assert secret not in text, f"leaked: {secret[:12]}..."
+
+
+# =============================================================================
+# the formatter
+# =============================================================================
+
+def test_forbidden_keys_are_dropped_and_named(captured):
+    logger.warning("something happened", extra={
+        "email": EMAIL, "content": CONTENT, "share_token": SHARE_TOKEN, "access_token": JWT,
+        "founder_id": 7, "conversation_id": "c-1", "error_type": "ValueError", "sent_count": 3})
+    (line,) = _lines(captured)
+    _assert_clean(captured)
+    assert line["redacted_keys"] == ["access_token", "content", "email", "share_token"]
+    assert (line["founder_id"], line["conversation_id"], line["error_type"], line["sent_count"]) \
+        == (7, "c-1", "ValueError", 3)
+
+
+def test_secret_shaped_values_are_scrubbed_wherever_they_appear(captured):
+    logger.error(f"failed for {EMAIL} with Bearer {JWT}", extra={
+        "error": f"psycopg error near {ENVELOPE} and {FERNET}",
+        "path": f"to={EMAIL}",
+        "nested": {"rows": [{"email": EMAIL, "ok": True}], "detail": f"user {EMAIL}"}})
+    (line,) = _lines(captured)
+    _assert_clean(captured)
+    assert "[email]" in line["message"] and "Bearer [redacted]" in line["message"]
+    assert "[ciphertext]" in line["error"]
+    assert line["nested"]["rows"][0] == {"email": "[redacted]", "ok": True}
+
+
+def test_exception_text_is_scrubbed(captured):
+    try:
+        raise ValueError(f"could not decrypt {ENVELOPE} for {EMAIL}")
+    except ValueError:
+        logger.exception("decrypt failed")
+    (line,) = _lines(captured)
+    _assert_clean(captured)
+    assert "ValueError" in line["exception"]
+
+
+def test_ids_counts_and_error_types_survive():
+    record = logging.getLogger("x").makeRecord(
+        "ally", logging.INFO, __file__, 0, "job done", (), None,
+        extra={"job": "purge-raw-chat", "deleted_count": 4, "founder_id": 9,
+               "error_type": "ObjectStorageError"})
+    payload = json.loads(JSONFormatter().format(record))
+    assert payload["job"] == "purge-raw-chat" and payload["deleted_count"] == 4
+    assert "redacted_keys" not in payload
+
+
+# =============================================================================
+# request logging (D-64): the route template, never the concrete path
+# =============================================================================
+
+def test_request_log_carries_the_route_template_not_the_path(captured):
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app, raise_server_exceptions=False)
+    client.get(f"/api/v1/vision/image/123/{SHARE_TOKEN}.png")
+    client.get(f"/no/such/route/{SHARE_TOKEN}")
+    paths = [line.get("path") for line in _lines(captured) if line["message"] == "Request handled"]
+    assert "/api/v1/vision/image/{founder_id}/{filename}" in paths
+    assert "unmatched" in paths
+    _assert_clean(captured)
+
+
+def test_route_template_for_a_share_link():
+    from app.middleware.request_logging import route_template
+    from starlette.requests import Request
+
+    scope = {"type": "http", "method": "GET", "path": f"/api/v1/reports/shared/{SHARE_TOKEN}/view",
+             "query_string": b"", "headers": [], "endpoint": object(),
+             "path_params": {"token": SHARE_TOKEN}}
+    assert route_template(Request(scope)) == "/api/v1/reports/shared/{token}/view"
+
+
+# =============================================================================
+# call sites
+# =============================================================================
+
+def test_email_sender_never_logs_the_recipient_or_subject(captured, monkeypatch):
+    from app.core.config import settings
+    from app.services import email
+
+    monkeypatch.setattr(type(settings), "email_enabled", property(lambda self: False))
+    email.send_email(EMAIL, f"About: {CONTENT}", CONTENT)
+    _assert_clean(captured)
+
+
+def test_httpx_request_urls_are_not_logged_at_info():
+    from app.core.logger import configure_logging
+    configure_logging()
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+# =============================================================================
+# SQL errors (D-62): bound parameters never reach an exception's text
+# =============================================================================
+
+def test_the_app_engine_hides_bound_parameters():
+    from app.db.session import engine
+    assert engine.hide_parameters is True
+
+
+@pytest.mark.skipif(not os.environ.get("ALLY_DAY4_PG_DSN"), reason="needs a throwaway Postgres")
+def test_a_real_integrity_error_carries_no_parameters(captured):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import DBAPIError
+
+    eng = create_engine(os.environ["ALLY_DAY4_PG_DSN"], hide_parameters=True)
+    try:
+        with eng.begin() as c:
+            c.execute(text("CREATE TEMP TABLE t_redact (id int PRIMARY KEY, body text NOT NULL)"))
+            c.execute(text("INSERT INTO t_redact VALUES (1, :b)"), {"b": CONTENT})
+            with pytest.raises(DBAPIError) as info:
+                c.execute(text("INSERT INTO t_redact VALUES (1, :b)"), {"b": CONTENT})
+            logger.error("insert failed", extra={"error": str(info.value)}, exc_info=info.value)
+    finally:
+        eng.dispose()
+    assert CONTENT not in str(info.value)
+    _assert_clean(captured)

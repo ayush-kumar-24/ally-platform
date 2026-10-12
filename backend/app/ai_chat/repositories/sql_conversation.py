@@ -171,13 +171,16 @@ class SqlConversationRepository(ConversationRepository):
         return int(self.db.execute(stmt).scalar_one())
 
     def purge_conversation(self, conversation_id: str) -> bool:
+        """Hard delete through app/lifecycle/raw_chat.py: messages, attachments
+        (rows + stored objects, via the pending_object_deletions queue),
+        suggestions and retrieval-log rows, in one transaction. A plain ORM
+        delete could not do this: file_uploads -> conversations has no
+        ondelete, so any conversation with an attachment failed to delete."""
         row = self._get_row(conversation_id)
         if row is None:
             return False
-        self.db.delete(row)  # ON DELETE CASCADE removes its messages
-        self._persist()
-        with _SUMMARY_LOCK:
-            self._summaries.pop(conversation_id, None)
+        from app.lifecycle.raw_chat import hard_delete_conversation
+        hard_delete_conversation(self.db, founder_id=row.founder_id, external_id=conversation_id)
         return True
 
     # --- messages ------------------------------------------------------

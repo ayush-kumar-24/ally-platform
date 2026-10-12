@@ -161,14 +161,19 @@ def test_archive_hidden_by_default():
     assert s.get_attachment(a.attachment_id).status == AttachmentStatus.ARCHIVED
 
 
-def test_delete_soft_and_restore():
+def test_delete_is_hard_and_cannot_be_restored():
+    """RC-6 / D-25: delete removes the attachment and its bytes; only archive
+    is reversible."""
     s = svc()
     a = add(s)
-    s.delete_attachment(a.attachment_id)
-    assert s.get_attachment(a.attachment_id).is_deleted
-    assert s.list_attachments("c1") == ()
-    restored = s.restore_attachment(a.attachment_id)
-    assert restored.is_active and restored.deleted_at is None
+    gone = s.delete_attachment(a.attachment_id)
+    assert gone.is_deleted and gone.deleted_at is not None
+    assert s.list_attachments("c1", include_archived=True, include_deleted=True) == ()
+    assert s.get_content(a.attachment_id) is None
+    with pytest.raises(AttachmentNotFoundError):
+        s.get_attachment(a.attachment_id)
+    with pytest.raises(AttachmentNotFoundError):
+        s.restore_attachment(a.attachment_id)
 
 
 def test_archive_sets_timestamp_then_restore_clears():

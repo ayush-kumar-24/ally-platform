@@ -16,10 +16,18 @@ Two token worlds live here, kept deliberately separate:
 Import from the package, not the modules.
 """
 
-from app.core.auth.base import AccountSuspendedError, AuthError, AuthProvider, AuthUser
+from app.core.auth.base import (
+    AccountDeletionPendingError,
+    AccountErasedError,
+    AccountSuspendedError,
+    AuthError,
+    AuthProvider,
+    AuthUser,
+)
 from app.core.auth.dependencies import (
     get_current_founder,
     get_upstream_identity,
+    identity_is_erased,
     is_account_active,
     record_last_active,
 )
@@ -35,6 +43,8 @@ from app.core.auth.tokens import (
 )
 
 __all__ = [
+    "AccountDeletionPendingError",
+    "AccountErasedError",
     "AccountSuspendedError",
     "AuthError",
     "AuthProvider",
@@ -43,6 +53,7 @@ __all__ = [
     "get_current_founder",
     "get_upstream_identity",
     "get_session_store",
+    "identity_is_erased",
     "is_account_active",
     "record_last_active",
     "ACCESS",

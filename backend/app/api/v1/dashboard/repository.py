@@ -84,6 +84,10 @@ class DashboardRepository:
             text(
                 "select conversation_id, title, title_enc, conversation_type, message_count, "
                 "last_message_at from conversations where founder_id=:f "
+                # RC-7 (D-26): only conversations the founder can still open.
+                # Archived ones live in the chat sidebar's archive, and a legacy
+                # soft-deleted row must not resurface here.
+                "and status = 'active' "
                 "order by coalesce(last_message_at, created_at) desc limit :n"
             ),
             {"f": fid, "n": limit},

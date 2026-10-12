@@ -118,3 +118,153 @@ Target order, all inside `AccountDeletionExecutor`, one founder at a time:
 2. **Erasure replay.** `data_deletion_requests` (now retained) is the replay list. Any restore of production data to any environment must run `process-deletions` for every founder with `deletion_executed_at` set **before** the restored DB serves traffic. Day 5 adds this to `backend/docs/RESTORE.md`.
 3. Manual snapshots, cross-region copies and S3 versioning are each `[UNKNOWN]`. If any exist, each needs an expiry no longer than the backup window, or a documented reason.
 4. **Production data copies.** Copying production data to staging or local is forbidden `[DECISION]`. Reference-data dumps (`scripts/dump_reference_data.py`) stay restricted to their allowlist (`[CODE]` already).
+
+## 6. Day 4 implementation notes
+
+Day 4 implemented the lifecycle and security-testing parts of this policy. Nothing was deployed, no AWS resource was configured, no plaintext column was dropped, and no backfill was run.
+
+### 6.1 What is implemented
+
+**Account erasure (D-90, D-92).** The code is `app/privacy/deletion_executor.py`. External calls are in `app/privacy/erasure_external.py`.
+
+| Step | Code |
+|---|---|
+| External revocation, before any DB change | Calendar events deleted (best effort). Google grant revoked: 200 or 400 is final; transport error, 5xx or an unavailable key provider aborts the run. Supabase Auth user deleted via `supabase_admin.delete_auth_user`: 200, 204 or 404 is final; anything else aborts. |
+| Object locations | Queued in the new `pending_object_deletions` table **in the same transaction** as the row deletes. This covers row-named keys (`file_uploads.storage_path`, `avatar_storage_path`, `vision_territories.image_storage_path`, `pdf_storage_key`), the founder-scoped S3 prefixes, and local upload globs. |
+| DB delete, scrub, anonymise | One transaction. The policy lists cover every table in §3. `founders` anonymisation is now **default-deny**: every column not in the keep set (`founder_id`, `plan_type`, `stage_id`, `industry`, `status`, `*_at`, `deletion_*`) is nulled, or reset to its default when NOT NULL. A NOT NULL column with no default aborts the run until someone classifies it. |
+| Crypto-shred | `destroy_founder_keys(actor="system:erasure")`. If no provider is configured, the repository is used directly, so erasure never depends on encryption being switched on. |
+| Completeness check | Before commit. Every DELETE table counts 0 for the founder. The founder row has no identifying value left. No live wrapped key remains. Webhook payloads and audit IPs are scrubbed. |
+| Identity tombstone | SHA-256 of `user_id` and `cognito_sub` in the new `erased_identities` table (D-91). |
+| Stamp | Only when the founder's object queue is empty: `deletion_executed_at`, `data_deletion_requests.status = completed`, and one `audit_logs` row with counts only. |
+
+- If a storage call fails, the result is `pending_storage`. The founder stays due, and the next sweep re-runs (every step is idempotent) and re-drains.
+- **Any** error aborts that founder's run. The sweep reports `error_type` only, never the exception text.
+
+**Table-policy changes against the earlier code:**
+
+- Added to DELETE: `user_token_usage`, `founder_goals`, `achievements`, `framework_usage`, `vision_territories`, `vision_summary`, `founder_dimension_profile`, `founder_daily_quotes`, `founder_settings`, `feature_flag_overrides`, `broadcast_reads`, `calendar_connections` (after revoke), `support_bot_misses`, and `waitlist_registrations` (matched by the original email or identity).
+- `session_context_facts` rows are deleted via the founder's sessions.
+- `data_deletion_requests` is now RETAIN.
+- `founder_feedback` is now deleted before `founder_reports` and `sessions`; it references both. The new ordering test found this.
+- Scrubs added: `founder_consents.ip_address`, `privacy_requests` free text, `subscriptions.cancellation_reason`, `credit_transactions.reason`, `webhook_logs.payload`, `audit_logs.action_details.email`, and email values in `admin_audit_log`.
+- `tests/test_erasure_policy.py` fails CI if any founder-scoped table (ORM or RLS migration list) has no erasure action, has two, or is deleted before a table that references it.
+
+**Login block (D-91)** is in `app/core/auth/dependencies.py:account_state`:
+
+- Erased account: every route, `/auth/refresh`, `/auth/resume` and `/auth/session` answer 403. The session check comes before provisioning, so an erased identity cannot re-create a founder.
+- Account in the deletion grace window: only `/api/v1/auth/*` and `/api/v1/privacy/*` work (status, export, cancel). Every other route answers 403 with a "scheduled for deletion" message. The frontend's `DeletionPendingGate` already covers this.
+
+**Raw chat (RC-2, RC-4, RC-6, RC-7, RC-10).** The code is `app/lifecycle/raw_chat.py`.
+
+- **Conversation delete is hard.** These are removed in one transaction, and the API answers after commit:
+  - messages
+  - attachments (rows, plus objects via the queue)
+  - suggestions
+  - `rag_retrieval_log` rows; their FK is SET NULL, which would otherwise keep the query text
+  - one content-free `audit_logs` row is written
+- **Restore** works only from archived. A deleted conversation is gone; a legacy soft-deleted row answers 409.
+- **Attachments:** `?mode=delete` is a hard delete. A soft-deleted attachment cannot be restored.
+- **Listings:** the dashboard and the admin timeline list `active` conversations only. The admin chat list and view hide `deleted` rows.
+
+**Retention jobs.** The code is `app/lifecycle/retention.py`; the endpoints are `/api/v1/internal/jobs/…`.
+
+| Job | Purges | Period setting |
+|---|---|---|
+| `purge-raw-chat` | Conversations idle past the period; legacy soft-deleted chat only with `?include_legacy_deleted=true` | `RAW_CHAT_RETENTION_DAYS` |
+| `drain-object-deletions` | Queued object deletions | none |
+| `purge-memory` | Expired memories; archived memories past the period | `MEMORY_ARCHIVED_RETENTION_DAYS` (30, a MEMORY_CONTRACT decision) |
+| `purge-legacy-memory` | M1: WORKING/SESSION memory rows. A dry run unless `?confirm=true` | none |
+| `purge-telemetry` | Telemetry and usage counters past their periods | `TELEMETRY_RETENTION_DAYS`, `USAGE_COUNTER_RETENTION_DAYS` |
+| `purge-webhook-logs` | Webhook logs past the period | `WEBHOOK_LOG_RETENTION_DAYS` |
+
+- Every product/legal period (P-1, P-3) is unset by default, so each such job answers `not_configured` and deletes nothing.
+- `RAW_CHAT_RETENTION_DAYS=0` (never purge) is refused in production with a 409.
+- Each job logs one `retention job completed` line with `job` and counts. That line is the heartbeat for an absence alarm.
+
+**Security fixes made while testing:**
+
+| Decision | Fix |
+|---|---|
+| D-100 | `reports/routes.py:_owned_report` returns 404, not 403, for another founder's report. |
+| D-101 | Internal-jobs and Supabase webhook secrets are compared with `hmac.compare_digest`. The Supabase `user.deleted` webhook sets the admin RLS context after its secret check; before this it could not see the founder as `ally_app`. |
+| D-62 | `create_engine(hide_parameters=True)`. The `httpx` logger is set to WARNING. Email recipients and subjects are no longer logged (`services/email.py`, `services/waitlist.py`). |
+| D-64 | The request log records the route template (`/api/v1/reports/shared/{token}/view`), or `unmatched`, never the concrete path. |
+| RLS gap | `founder_daily_quotes` had no RLS at all. Migration `e2b7c4d9a161` adds the founder-isolation policy. |
+| Grant gap | `support_bot_misses` lacked a DELETE grant for `ally_app`; migration `e2b7c4d9a161` adds it. |
+| Background RLS | `_fill_dna_summaries` (background task) now runs under the founder's own RLS context. On RDS it previously read nothing (ENCRYPTION_BOUNDARY §5). |
+
+**Tests and CI.**
+
+- The new Postgres harness (`tests/day4_pg_harness.py`) builds the ORM schema and runs the **real** RLS migrations (`d91c6e4b72aa`, `4aa14aee3a4e`, `8f6c2a1d9b7e`, `c9f41b8e3a07`, `e2b7c4d9a161`).
+- Every Postgres test runs as the `ally_app` role:
+
+| Test file | Covers |
+|---|---|
+| `test_erasure_pg.py` | Erasure |
+| `test_account_lifecycle_pg.py` | D-91 |
+| `test_raw_chat_lifecycle_pg.py` | RC-2/4/6/7/10 |
+| `test_retention_pg.py` | Retention jobs |
+| `test_cross_founder_pg.py` | D-104 |
+
+- `test_cross_founder_pg.py` checks:
+  - Every founder table has RLS and an `ally_app` policy.
+  - Founder B reads, changes and forges none of A's rows.
+  - B's token gets 404 on all 48 parameterised founder routes with A's ids.
+  - A non-admin token gets 401 or 403 on all 55 admin operations, through the real `PanelRegistry`.
+- No-database tests:
+  - `test_erasure_policy.py`
+  - `test_erasure_external.py`
+  - `test_log_redaction.py` (D-63)
+- CI runs them in `backend-safety` and `crypto-postgres`.
+
+### 6.2 Deviations from the design, and why
+
+| Design | Implemented | Reason |
+|---|---|---|
+| D-62: strict allowlist of `extra` log keys | Keys that name content, contact details or credentials are dropped and listed in `redacted_keys`. Emails, bearer tokens, JWTs, ally1 envelopes and Fernet tokens are scrubbed from every message, extra value and traceback. | The formatter moved **off** an allowlist because it silently dropped diagnostic fields, and CloudWatch alarms read several extra keys. Moving call sites from `"error": str(exc)` to `error_type` is still to do (§6.4). |
+| §1 order: object storage before the DB delete | Object locations are queued inside the DB transaction; deletion runs after commit; stamping waits for the queue to empty. | Deleting objects first and then failing the transaction would lose data that the rows still claim exists. The queue makes the location durable before the rows go. |
+| D-71: delete `founder_data_keys` rows | Rows are kept as `destroyed` tombstones (no key material, `destroyed_by=system:erasure`). | This is the Day 2 design: tombstones block re-creating keys for an erased founder. |
+| RC-2: answer 204 | 200 with the conversation as it was, marked `deleted`. Sent only after commit. | Frontend compatibility (`services/chat.js` reads the body). |
+| RC-6: DELETE is hard by default; archive moves to `?mode=archive` | DELETE still archives by default; `?mode=delete` is hard. | The composer's optimistic remove rolls back through `/restore`. Flipping the default needs that frontend change first. |
+| RC-2: delete the conversation's `proposed` memories | Not done. | No memory row links to a conversation until M2 adds `source_conversation_id`. Chat no longer writes memory (Day 3), and M1 removes the legacy copies. |
+| §1: Cognito `AdminDeleteUser`; cancel the discovery-call team-calendar event | Not done. | There is no live Cognito path, and `services/calendar.py` has no cancel API. |
+
+### 6.3 Deploy prerequisites `[UNKNOWN]` (verify before enabling the sweep)
+
+1. **Supabase admin key.** Where `AUTH_PROVIDER=supabase`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_URL` must be set. Otherwise every erasure aborts with `ExternalErasureError`: fail-closed, and visible as `failed_count` (J-13).
+2. **S3 permissions.** The ECS task role needs:
+   - `s3:ListBucket` on the `attachments/` and `reports/` prefixes
+   - `s3:DeleteObject` on both prefixes
+
+   Without them, founders stay `pending_storage` and `drain-object-deletions` reports `remaining_count > 0` (J-6).
+3. **`ally_app` grants.** `ally_app` needs DELETE (and UPDATE for scrubs) on every DELETE and SCRUB table. Most legacy grants came from infrastructure, not migrations (J-2). The test harness grants everything, so it cannot see a missing grant. A missing grant aborts erasure; it does not skip the table.
+4. **Migration first.** Run migration `e2b7c4d9a161` before deploying the code:
+   - The sweep needs `pending_object_deletions`.
+   - Auth fails open, with a warning, while `erased_identities` is missing.
+5. **Schedules.** None of the new jobs is scheduled (J-14). `purge-raw-chat` and `purge-legacy-memory` with their opt-in flags are one-off operations, to be run deliberately after review. They are not part of any schedule.
+6. **Alarms.** Add alarms on:
+   - absence of `retention job completed` for each scheduled job
+   - `pending_storage_count` on the deletion sweep
+
+### 6.4 Still open after Day 4
+
+| Area | Open item | Decision |
+|---|---|---|
+| Media | Signed or authenticated avatar and vision serving; needs a frontend change | D-35 |
+| Memory | Post-hoc message "forget" endpoint | RC-9 |
+| Memory | Account-level `memory_enabled` | — |
+| Memory | M2 memory schema | — |
+| Admin | Audit of admin reads | D-105 |
+| Admin | Admin identity by `user_id` | D-60 |
+| Sharing | Share tokens stored as hashes | D-31 |
+| Auth | Dev provider gated to local/test | D-61 |
+| Network | Client IP handling | D-108 |
+| Logging | Sentry scrubber | D-65 |
+| Logging | Moving every `"error": str(exc)` call site to `error_type`, then the strict D-62 allowlist | D-62 |
+| Restore | Replay note in `backend/docs/RESTORE.md` | §5 |
+
+**Pre-existing bugs found on Day 4, not fixed (out of scope):**
+
+- `webhook_logs.source` has a CHECK that does not allow `'supabase'`. The Supabase webhook's log insert therefore fails, and the failure is swallowed.
+- `supabase_admin.last_sign_in_at` returns the user's **email** field, not the sign-in time.
+- `session_context_facts` has no `founder_id` and no RLS.

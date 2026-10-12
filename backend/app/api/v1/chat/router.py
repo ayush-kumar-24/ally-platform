@@ -337,10 +337,11 @@ def archive_conversation(
     on the same resource, and because `mode` defaulting to archive keeps every
     existing caller doing exactly what it did before.
 
-    Both are recoverable server-side -- delete sets status=DELETED, it does not
-    drop rows (purge is a separate repository call nothing here exposes). From
-    the founder's side delete is still final: nothing in the UI restores a
-    deleted conversation, and that is the promise the word makes.
+    Archive is reversible (`/restore`). Delete is a HARD delete (RC-2, D-21):
+    the messages, attachments (rows and stored objects), suggestions and
+    retrieval-log rows go in one transaction, and this answers only after it
+    has committed. The response is the conversation as it was, marked deleted;
+    afterwards it is 404 everywhere, `/restore` included.
     """
     owned_conversation(service, conversation_id, founder_id)
     conversation = (service.delete_conversation(conversation_id) if mode == "delete"
@@ -410,14 +411,26 @@ def list_conversation_attachments(
 
 
 @router.delete("/attachments/{attachment_id}", response_model=AttachmentResponse,
-               summary="Archive an attachment")
+               summary="Archive or delete an attachment")
 def archive_attachment(
     attachment_id: str,
+    mode: str = Query(default="archive", pattern="^(archive|delete)$"),
     founder_id: int = Depends(get_current_founder_id),
     service=Depends(get_attachment_service),
 ) -> AttachmentResponse:
+    """Archive by default (reversible: the composer's optimistic remove rolls
+    back through `/restore`); `?mode=delete` hard-deletes the row and its
+    stored object (RC-6, D-25).
+
+    DATA_LIFECYCLE.md RC-6 makes delete the default and moves archive behind
+    `?mode=archive`. That flip waits for the frontend composer to stop relying
+    on DELETE being undoable; until then the default stays archive so nothing
+    the founder sees changes underneath them.
+    """
     owned_attachment(service, attachment_id, founder_id)
-    return AttachmentResponse.from_domain(service.archive_attachment(attachment_id))
+    attachment = (service.delete_attachment(attachment_id) if mode == "delete"
+                  else service.archive_attachment(attachment_id))
+    return AttachmentResponse.from_domain(attachment)
 
 
 @router.post("/attachments/{attachment_id}/link", response_model=AttachmentResponse,

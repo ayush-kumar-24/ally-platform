@@ -28,6 +28,12 @@ Part of the Day 1 security design package. Tags `[CODE]`, `[DECISION]`, `[UNKNOW
 | RC-11 | **Memory write on chat** | `[DECISION D-30]` A chat turn never writes raw message text to `founder_memory`. The only path from chat to memory is extraction under [MEMORY_CONTRACT.md](MEMORY_CONTRACT.md) §6. | `[CODE]` Every turn writes WORKING memory (`chat_execution.py:215-226`). |
 | RC-12 | **Processing restriction** | `[DECISION D-32]` `require_ai_processing_allowed_for_id` also guards `POST /chat/attachments` and the extraction job. | `[CODE]` It guards only `/chat/message` and `/chat/stream`. |
 
+**Day 4 status:**
+
+- Implemented: RC-1 (mechanism only; the period is unset until P-1 is decided), RC-2, RC-4, RC-7, and the RC-10 "deleted means gone" rule.
+- RC-6 hard delete is available as `?mode=delete`. Making it the default waits for a frontend change.
+- Details and deviations: [RETENTION_AND_ERASURE_POLICY.md](RETENTION_AND_ERASURE_POLICY.md) §6.
+
 ### RC-9 "Don't Remember This"
 
 Two scopes. Both are founder-controlled and both are reversible only by turning them off going forward.

@@ -200,5 +200,5 @@ Each field is an `<column>_enc` sibling, with dual-read.
 ### Behaviour that differs from Day 1
 
 - **D-15 layout.** `_enc` siblings are implemented as designed. The plaintext columns hold a placeholder, not a copy.
-- **RLS for background tasks.** Decryption needs a founder or admin RLS context, the same as the row read itself. `reports/routes.py:_fill_dna_summaries` sets none. **This is pre-existing:** on RDS it already reads no rows. Tracked for Day 4.
-- **Public media.** `/uploads` now mounts only `avatars/` and `vision/`. Authenticated or signed media serving (D-35) is Day 4, because it needs a frontend change.
+- **RLS for background tasks.** Decryption needs a founder or admin RLS context, the same as the row read itself. `reports/routes.py:_fill_dna_summaries` set none. **This was pre-existing:** on RDS it read no rows. **Fixed on Day 4:** it now runs under the founder's own RLS context.
+- **Public media.** `/uploads` now mounts only `avatars/` and `vision/`. Authenticated or signed media serving (D-35) needs a frontend change. It is still open after Day 4 ([RETENTION_AND_ERASURE_POLICY.md](RETENTION_AND_ERASURE_POLICY.md) §6.4).

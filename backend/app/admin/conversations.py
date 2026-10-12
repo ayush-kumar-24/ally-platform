@@ -75,7 +75,11 @@ class SqlAlchemyConversationReadRepository(ConversationReadRepository):
 
     def list_for_founder(self, founder_id, *, limit=50, offset=0):
         total_rows = self._rows(
-            "select count(*) as n from conversations where founder_id = :fid",
+            # RC-10: a deleted conversation does not exist, for admins too. Hard
+            # delete removes new ones; this hides legacy soft-deleted rows until
+            # the purge-raw-chat job removes them.
+            "select count(*) as n from conversations where founder_id = :fid "
+            "and status <> 'deleted'",
             {"fid": founder_id})
         total = int(total_rows[0]["n"]) if total_rows else 0
         rows = self._rows("""
@@ -83,7 +87,7 @@ class SqlAlchemyConversationReadRepository(ConversationReadRepository):
                    (select count(*) from messages m
                      where m.conversation_id = c.conversation_id) as message_count
               from conversations c
-             where c.founder_id = :fid
+             where c.founder_id = :fid and c.status <> 'deleted'
              order by c.created_at desc
              limit :lim offset :off""",
             {"fid": founder_id, "lim": limit, "off": offset})
@@ -94,7 +98,8 @@ class SqlAlchemyConversationReadRepository(ConversationReadRepository):
 
     def get_with_messages(self, conversation_id):
         head = self._rows("""select conversation_id, founder_id, title, title_enc, created_at
-                               from conversations where conversation_id = :cid""",
+                               from conversations where conversation_id = :cid
+                                and status <> 'deleted'""",
                           {"cid": conversation_id})
         if not head:
             return None

@@ -70,6 +70,19 @@ jobs:
           tests/test_calendar_sync.py
           tests/test_chat_memory_boundary.py
 
+      # Day 4 lifecycle and security checks that need no database: the erasure
+      # table-policy coverage guard, external erasure outcomes (Supabase,
+      # Google), and the logging contract (D-62/D-63/D-64). Their Postgres
+      # halves run in the crypto-postgres job.
+      - name: Run Day 4 lifecycle and logging tests
+        run: >-
+          pytest -q
+          tests/test_erasure_policy.py
+          tests/test_erasure_external.py
+          tests/test_log_redaction.py
+          tests/test_account_suspension.py
+          tests/test_internal_jobs_deletion_logging.py
+
       - name: Verify Alembic migration graph
         run: |
           python - <<'PY'
@@ -114,7 +127,7 @@ jobs:
     # transaction semantics. The backend-safety job has no database, so this is
     # the only place those run in CI. It uses a throwaway database with a stub
     # `founders` table -- it does NOT verify the production RDS role/policies.
-    name: Crypto key store (Postgres)
+    name: Crypto, lifecycle and isolation (Postgres)
     runs-on: ubuntu-latest
 
     defaults:
@@ -175,3 +188,22 @@ jobs:
         env:
           ALLY_DAY3_PG_DSN: postgresql+psycopg://ci:ci@localhost:5432/day3_ci_test
         run: pytest tests/test_day3_encryption_pg.py -q -rs
+
+      # Day 4: erasure, account lifecycle, raw-chat hard delete, retention jobs
+      # and cross-founder isolation, all as the ally_app runtime role against
+      # the REAL RLS migrations (tests/day4_pg_harness.py). Own throwaway
+      # database: every module drops and rebuilds its schema.
+      - name: Create Day 4 lifecycle database
+        run: PGPASSWORD=ci psql -h localhost -U ci -d crypto_ci_test -c "CREATE DATABASE day4_ci_test"
+
+      - name: Run Day 4 lifecycle and cross-founder tests
+        env:
+          ALLY_DAY4_PG_DSN: postgresql+psycopg://ci:ci@localhost:5432/day4_ci_test
+        run: >-
+          pytest -q -rs
+          tests/test_erasure_pg.py
+          tests/test_account_lifecycle_pg.py
+          tests/test_raw_chat_lifecycle_pg.py
+          tests/test_retention_pg.py
+          tests/test_cross_founder_pg.py
+          tests/test_log_redaction.py

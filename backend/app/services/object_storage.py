@@ -81,6 +81,25 @@ class S3ObjectStorage:
         except Exception as exc:  # noqa: BLE001
             raise ObjectStorageError(f"s3: delete failed for {key!r}: {exc}") from exc
 
+    def list_keys(self, prefix: str) -> list[str]:
+        """Every key under `prefix`. Used by erasure to find objects no database
+        row names any more (e.g. an avatar replaced while S3 was failing).
+
+        Needs s3:ListBucket on the bucket for this prefix -- [UNKNOWN] whether the
+        ECS task role has it (J-6). A refusal raises, and the caller keeps the
+        prefix queued rather than treating "could not look" as "nothing there".
+        """
+        if not prefix or not prefix.endswith("/"):
+            raise ObjectStorageError("s3: refusing to list a prefix that is not a directory")
+        try:
+            keys: list[str] = []
+            for page in self._client.get_paginator("list_objects_v2").paginate(
+                    Bucket=self.bucket, Prefix=prefix):
+                keys.extend(obj["Key"] for obj in page.get("Contents", []) or [])
+            return keys
+        except Exception as exc:  # noqa: BLE001 -- boto raises many shapes
+            raise ObjectStorageError(f"s3: list failed ({type(exc).__name__})") from exc
+
     def ping(self) -> None:
         """Cheap reachability + auth probe for the Health page -- confirms the
         bucket is there and the configured credentials can see it, without

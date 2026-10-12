@@ -40,7 +40,12 @@ from app.api.v1.reports.schemas import (
     SharedReportView, SharedSection,
 )
 from app.core.logger import logger
-from app.db.session import SessionLocal, get_db, set_admin_rls_context
+from app.db.session import (
+    SessionLocal,
+    get_db,
+    set_admin_rls_context,
+    set_founder_rls_context,
+)
 from app.models import Founder, FounderReport
 
 
@@ -130,10 +135,10 @@ public_router = APIRouter(prefix="/reports", tags=["reports"])
 # --- helpers ----------------------------------------------------------------
 def _owned_report(db: Session, founder: Founder, report_id: int) -> FounderReport:
     report = db.get(FounderReport, report_id)
-    if report is None:
+    # Missing and foreign answer identically (D-100): a 403 told the caller the
+    # id exists and belongs to somebody else.
+    if report is None or report.founder_id != founder.founder_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found.")
-    if report.founder_id != founder.founder_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This report belongs to another founder.")
     return report
 
 
@@ -376,14 +381,20 @@ def full_report(
     )
 
 
-def _fill_dna_summaries(report_id: int) -> None:
+def _fill_dna_summaries(report_id: int, founder_uuid: str) -> None:
     """Generate this report's card previews, after its response has been sent.
 
     Its own session: the request's is closed by the time a background task runs.
     Never raises -- ensure_dna_summaries swallows everything already, and a
     failure here must not reach the founder, who has their page.
+
+    The founder's own RLS context, set on the new session: without it, as
+    ally_app, the report row is invisible and this task silently did nothing
+    (and the encrypted DNA could not be read or written back). The founder's,
+    not the admin context -- least privilege for a task acting for one founder.
     """
     db = SessionLocal()
+    set_founder_rls_context(db, founder_uuid)
     try:
         report = db.get(FounderReport, report_id)
         if report is not None:
@@ -446,7 +457,7 @@ def founder_dna(report_id: int, background: BackgroundTasks,
         section = SectionOut(key=section.key, heading=section.heading,
                              prose=section.prose, facts=facts)
     if pending_dimensions(report) or pending_reads(report):
-        background.add_task(_fill_dna_summaries, report.report_id)
+        background.add_task(_fill_dna_summaries, report.report_id, str(founder.user_id))
     return SectionSlice(report_id=report_id, section=section)
 
 

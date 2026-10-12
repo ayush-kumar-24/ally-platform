@@ -162,22 +162,16 @@ class SqlAttachmentRepository(AttachmentRepository):
         return tuple(found)
 
     def purge(self, attachment_id: str) -> bool:
+        """Hard delete through app/lifecycle/raw_chat.py. The object's key is
+        queued in the same transaction as the row delete and removed right after
+        commit; a storage failure leaves it queued for the drain job instead of
+        either orphaning the object or keeping the row."""
         row = self._get_row(attachment_id)
         if row is None:
             return False
-        # Remove the object first: if this fails the row stays, which is
-        # recoverable -- deleting the row first would orphan the object with
-        # nothing left pointing at it.
-        if row.storage_path and self.storage is not None:
-            try:
-                self.storage.delete(row.storage_path)
-            except ObjectStorageError as exc:
-                logger.error("attachments: S3 delete failed; row kept",
-                             extra={"stage": "s3_delete", "attachment_id": attachment_id,
-                                    "error": str(exc)})
-                raise
-        self.db.delete(row)
-        self.db.commit()
+        from app.lifecycle.raw_chat import hard_delete_attachment
+        hard_delete_attachment(self.db, founder_id=row.founder_id, external_id=attachment_id,
+                               storage=self.storage)
         return True
 
     def add_content(self, attachment_id: str, content: bytes) -> None:
