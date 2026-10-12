@@ -7,6 +7,8 @@ CONTAINER_NAME="${3:-ally-backend-test}"
 AWS_REGION="${AWS_REGION:-ap-south-1}"
 STATE_DIR="/var/lib/ally-deploy"
 STATE_FILE="$STATE_DIR/last_rollback"
+BASE_ENV_FILE="${ALLY_ENV_FILE:-/root/ally-backend-test.env}"
+FLAGS_FILE="${ALLY_FLAGS_FILE:-/etc/ally/production-runtime-flags.conf}"
 
 health_wait() {
   local url="$1"
@@ -20,6 +22,113 @@ health_wait() {
     sleep "$delay"
   done
   return 1
+}
+
+prepare_runtime_env() {
+  local output_file="$1"
+  local applied=0
+
+  if [[ ! -r "$BASE_ENV_FILE" ]]; then
+    echo "Canonical production env file is missing or unreadable: $BASE_ENV_FILE"
+    exit 1
+  fi
+
+  if [[ ! -r "$FLAGS_FILE" ]]; then
+    echo "Deploy-controlled production flags file is missing or unreadable: $FLAGS_FILE"
+    exit 1
+  fi
+
+  cp "$BASE_ENV_FILE" "$output_file"
+  chmod 600 "$output_file"
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+
+    [[ -z "$line" ]] && continue
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+
+    if [[ "$line" != *=* ]]; then
+      echo "Invalid production flag line."
+      exit 1
+    fi
+
+    local name value
+    name="${line%%=*}"
+    value="${line#*=}"
+
+    if [[ ! "$name" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+      echo "Invalid production flag name: $name"
+      exit 1
+    fi
+
+    sed -i "/^${name}=/d" "$output_file"
+    printf '%s=%s\n' "$name" "$value" >> "$output_file"
+    applied=$((applied + 1))
+  done < "$FLAGS_FILE"
+
+  if [[ "$applied" -eq 0 ]]; then
+    echo "No production flags were found in $FLAGS_FILE"
+    exit 1
+  fi
+
+  echo "Prepared production environment with $applied deploy-controlled flags."
+}
+
+verify_runtime() {
+  if [[ -z "$IMAGE_URI" ]]; then
+    echo "Image URI is required for verification."
+    exit 2
+  fi
+
+  if ! docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    echo "Production container not found: $CONTAINER_NAME"
+    exit 1
+  fi
+
+  local expected_image_id running_image_id configured_image port_binding host_ip host_port
+  expected_image_id="$(docker image inspect -f '{{.Id}}' "$IMAGE_URI" 2>/dev/null || true)"
+  running_image_id="$(docker inspect -f '{{.Image}}' "$CONTAINER_NAME")"
+  configured_image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER_NAME")"
+
+  if [[ -z "$expected_image_id" ]]; then
+    echo "Expected image is not present locally: $IMAGE_URI"
+    exit 1
+  fi
+
+  if [[ "$configured_image" != "$IMAGE_URI" ]]; then
+    echo "Running container image reference does not match the deployed Git SHA image."
+    exit 1
+  fi
+
+  if [[ "$running_image_id" != "$expected_image_id" ]]; then
+    echo "Running container image ID does not match the expected image ID."
+    exit 1
+  fi
+
+  if [[ -s "$STATE_DIR/current_image" ]]; then
+    local recorded_image
+    recorded_image="$(cat "$STATE_DIR/current_image")"
+    if [[ "$recorded_image" != "$IMAGE_URI" ]]; then
+      echo "Recorded deployed image does not match the expected image."
+      exit 1
+    fi
+  fi
+
+  port_binding="$(docker port "$CONTAINER_NAME" 8000/tcp | head -n 1)"
+  if [[ -z "$port_binding" ]]; then
+    echo "Could not determine production host binding for container port 8000."
+    exit 1
+  fi
+
+  host_port="${port_binding##*:}"
+  host_ip="${port_binding%:*}"
+
+  if ! health_wait "http://${host_ip}:${host_port}/api/v1/health" 12 5; then
+    echo "Production container image matches, but local health check failed."
+    exit 1
+  fi
+
+  echo "Verified production EC2 runtime image: $IMAGE_URI"
 }
 
 rollback_runtime() {
@@ -57,7 +166,11 @@ rollback_runtime() {
     exit 1
   fi
 
+  docker inspect -f '{{.Config.Image}}' "$CONTAINER_NAME" > "$STATE_DIR/current_image"
+  docker inspect -f '{{.Image}}' "$CONTAINER_NAME" > "$STATE_DIR/current_image_id"
+  chmod 600 "$STATE_DIR/current_image" "$STATE_DIR/current_image_id"
   rm -f "$STATE_FILE"
+
   echo "EC2 rollback completed successfully."
 }
 
@@ -102,11 +215,14 @@ deploy_runtime() {
   chmod 600 "$env_file"
   trap 'rm -f "$env_file"' EXIT
 
-  # Preserve the live runtime environment without printing secret values.
-  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER_NAME" > "$env_file"
+  # Secrets and host-specific settings stay only on EC2 in the canonical env
+  # file. Non-secret deploy-controlled flags are overlaid from the checked-in
+  # flags file delivered by the workflow.
+  prepare_runtime_env "$env_file"
 
   registry="${IMAGE_URI%%/*}"
-  aws ecr get-login-password --region "$AWS_REGION"     | docker login --username AWS --password-stdin "$registry" >/dev/null
+  aws ecr get-login-password --region "$AWS_REGION" \
+    | docker login --username AWS --password-stdin "$registry" >/dev/null
 
   # Pull and boot-test the exact image before touching the live container.
   docker pull "$IMAGE_URI" >/dev/null
@@ -115,7 +231,13 @@ deploy_runtime() {
   candidate_name="${CONTAINER_NAME}-candidate"
   docker rm -f "$candidate_name" >/dev/null 2>&1 || true
 
-  docker run -d     --name "$candidate_name"     --network "$network"     --env-file "$env_file"     -p 127.0.0.1:18000:8000     "$IMAGE_URI"     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
+  docker run -d \
+    --name "$candidate_name" \
+    --network "$network" \
+    --env-file "$env_file" \
+    -p 127.0.0.1:18000:8000 \
+    "$IMAGE_URI" \
+    uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
 
   if ! health_wait "http://127.0.0.1:18000/api/v1/health" 24 5; then
     echo "Candidate image failed its local health check. Live container was not changed."
@@ -142,7 +264,14 @@ deploy_runtime() {
   docker stop "$CONTAINER_NAME" >/dev/null
   docker rename "$CONTAINER_NAME" "$rollback_name"
 
-  if ! docker run -d       --name "$CONTAINER_NAME"       --restart "$restart_policy"       --network "$network"       --env-file "$env_file"       -p "${host_ip}:${host_port}:8000"       "$IMAGE_URI"       uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null; then
+  if ! docker run -d \
+    --name "$CONTAINER_NAME" \
+    --restart "$restart_policy" \
+    --network "$network" \
+    --env-file "$env_file" \
+    -p "${host_ip}:${host_port}:8000" \
+    "$IMAGE_URI" \
+    uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null; then
     echo "New production container could not start. Restoring previous container."
     docker rename "$rollback_name" "$CONTAINER_NAME"
     docker start "$CONTAINER_NAME" >/dev/null
@@ -161,6 +290,10 @@ deploy_runtime() {
 
   printf '%s\n' "$rollback_name" > "$STATE_FILE"
   printf '%s\n' "$IMAGE_URI" > "$STATE_DIR/current_image"
+  docker inspect -f '{{.Image}}' "$CONTAINER_NAME" > "$STATE_DIR/current_image_id"
+  chmod 600 "$STATE_FILE" "$STATE_DIR/current_image" "$STATE_DIR/current_image_id"
+
+  verify_runtime
   echo "EC2 runtime deployment completed successfully."
 }
 
@@ -168,11 +301,14 @@ case "$ACTION" in
   deploy)
     deploy_runtime
     ;;
+  verify)
+    verify_runtime
+    ;;
   rollback)
     rollback_runtime
     ;;
   *)
-    echo "Usage: $0 {deploy <image-uri> [container-name]|rollback '' [container-name]}"
+    echo "Usage: $0 {deploy <image-uri> [container-name]|verify <image-uri> [container-name]|rollback '' [container-name]}"
     exit 2
     ;;
 esac
