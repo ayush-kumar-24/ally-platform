@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getLatestReport, getRecommendations } from '../services/reports';
+import { compareActions, getLatestReport, getRecommendations } from '../services/reports';
 import { DnaError, DnaLoading, DnaNoReport } from '../components/DnaState';
 import { useNavigate } from 'react-router-dom';
 
@@ -125,17 +125,21 @@ function NextStepsView({ actions }) {
  * `items` at the top level; neither has ever existed, so it always produced an
  * empty array and the page silently showed its hardcoded demo list instead.
  *
- * `solve_actions` first: a solve is something to change, a confirm is something
- * to verify, and the sequencing copy above ("the first move unlocks the second")
- * only reads true if the doing comes before the checking. Within each group the
- * server's `priority` is respected.
+ * Ordering is `compareActions` from services/reports.js, shared with the
+ * Recommendations page rather than written here. That page explains how to
+ * reach each of THESE lines, step by step and numbered -- so the two must sort
+ * identically or its "02" stops being this page's "2". The rule itself is
+ * unchanged: priority first, solve ahead of confirm on a tie, because a solve
+ * is something to change and a confirm something to verify, and "the first move
+ * unlocks the second" only reads true if the doing leads.
  */
 function toActions(recs) {
   const facts = recs?.section?.facts;
   if (!facts) return [];
-  const groups = [...(facts.solve_actions ?? []), ...(facts.confirm_actions ?? [])]
-    .slice()
-    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
+  const groups = [
+    ...(facts.solve_actions ?? []).map((g) => ({ ...g, type: 'solve' })),
+    ...(facts.confirm_actions ?? []).map((g) => ({ ...g, type: 'confirm' })),
+  ].sort(compareActions);
   return groups.flatMap((g) => g.next_actions ?? []).map((text) => ({ text }));
 }
 

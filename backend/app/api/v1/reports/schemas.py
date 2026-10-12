@@ -39,6 +39,34 @@ class InsightsView(BaseModel):
     sections: list[SectionOut]
 
 
+class PlanFramework(BaseModel):
+    """One curated method, straight off the intervention. `brief` is the
+    seeded one-line explanation and is None only when the row has none."""
+
+    name: str
+    brief: str | None = None
+
+
+class PlanStep(BaseModel):
+    """One of the founder's next steps, with how to get there attached.
+
+    `step` is verbatim the line the Next-steps page shows -- the two views are
+    meant to line up item for item, so this is the join key as far as the UI is
+    concerned, not a paraphrase of it.
+    """
+
+    step: str
+    type: str                      # "confirm" (isolate it) | "solve" (change it)
+    priority: int | None = None
+    focus: str | None = None       # the intervention's capability_domain
+    frameworks: list[PlanFramework] = []
+
+
+class ActionPlanView(BaseModel):
+    report_id: int
+    steps: list[PlanStep]
+
+
 class SharedSection(BaseModel):
     heading: str
     prose: str

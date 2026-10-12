@@ -101,6 +101,43 @@ export function getRecommendations(reportId) {
 }
 
 /**
+ * How to reach each of the founder's next steps.
+ *
+ * The companion to getRecommendations, not a replacement: that endpoint returns
+ * WHAT to do (the report's 3+3 action lines, which the Next-steps page shows),
+ * this one returns HOW — for each of those same lines, the curated method
+ * behind it. Before this existed the Next-steps and Recommendations pages both
+ * rendered the first list, so the two sidebar entries showed one list twice.
+ *
+ * Shape: `{ report_id, steps: [{ step, type, priority, focus, frameworks:[{name, brief}] }] }`.
+ */
+export function getActionPlan(reportId) {
+  return get(`/reports/${reportId}/action-plan`);
+}
+
+/**
+ * The order both pages list the founder's actions in.
+ *
+ * Exported and shared rather than written twice, because the two pages are now
+ * two views of ONE list: Next steps numbers the moves, Recommendations explains
+ * move 1, move 2, move 3. If they sorted separately, "3" on one page would
+ * eventually stop being "3" on the other, which is worse than the duplication
+ * this split was made to fix.
+ *
+ * Priority ascending — the ranking the engine already produced — with solve
+ * ahead of confirm on a tie: a solve is something to change and a confirm is
+ * something to verify, and the sequencing copy ("the first move unlocks the
+ * second") only reads true if the doing leads. Array.prototype.sort is stable
+ * in every supported browser, so items within one group keep the engine's order.
+ */
+export function compareActions(a, b) {
+  const byPriority = (a?.priority ?? 99) - (b?.priority ?? 99);
+  if (byPriority !== 0) return byPriority;
+  const rank = (x) => (x?.type === 'solve' ? 0 : 1);
+  return rank(a) - rank(b);
+}
+
+/**
  * Load one DNA section, resolving the latest report first.
  *
  * Returns `{ status, report, section }` where status is:

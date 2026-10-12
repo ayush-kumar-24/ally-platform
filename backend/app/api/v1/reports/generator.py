@@ -58,6 +58,41 @@ _HEADINGS = {
 #: more is the paid tier's "multiple problems ranked by priority".
 _ACTION_LINES_PER_SIDE = 3
 
+
+def capped_action_lines(items) -> list[dict]:
+    """One side of the 3+3 plan: the action lines the report actually shows.
+
+    The doc's free tier is "a 3+3 action plan (3 lines to confirm/isolate the
+    problem further, 3 lines to solve it)" -- three LINES per side, not three
+    interventions. next_actions is a list per intervention, so the cap has to be
+    applied to the flattened lines; capping the interventions instead let a
+    single intervention carrying five steps render a five-line "3 lines of
+    action". Ordering is already priority-sorted upstream, so the first three
+    are the three that matter most.
+
+    Module-level, not a closure inside the priority_actions branch, because the
+    action-plan view (action_plan.py) has to land on the SAME lines this returns.
+    "Next steps" shows these lines and "Recommendations" explains how to reach
+    them; if the two computed the cap separately they would drift apart and the
+    second page would start explaining steps the first one never showed.
+
+    Each entry keeps its `intervention_id` so a line can be traced back to the
+    intervention that produced it. The founder-facing facts drop that key -- see
+    the priority_actions branch below.
+    """
+    lines, out = 0, []
+    for a in items:
+        if lines >= _ACTION_LINES_PER_SIDE:
+            break
+        take = list(a.next_actions)[: _ACTION_LINES_PER_SIDE - lines]
+        if not take:
+            continue
+        lines += len(take)
+        out.append({"next_actions": take, "priority": a.priority,
+                    "intervention_id": a.intervention_id})
+    return out
+
+
 # Frontend sections with NO backend source -- surfaced empty, never fabricated.
 #
 # Only "expected_impact" is genuinely sourceless: it covers the two frontend
@@ -692,25 +727,14 @@ class ReportNarrativeGenerator:
             return {"categories": names}, {"categories": names}
 
         if key == "priority_actions":
-            # The doc's free tier is "a 3+3 action plan (3 lines to
-            # confirm/isolate the problem further, 3 lines to solve it)" --
-            # three LINES per side, not three interventions. next_actions is a
-            # list per intervention, so the cap has to be applied to the
-            # flattened lines; capping the interventions instead let a single
-            # intervention carrying five steps render a five-line "3 lines of
-            # action". Ordering is already priority-sorted upstream, so the
-            # first three are the three that matter most.
+            # The cap itself lives in capped_action_lines() -- action_plan.py
+            # has to produce the same lines, see its docstring. Here the
+            # per-line intervention_id is dropped: these facts are rendered to
+            # the founder as label/value rows, and an intervention id is
+            # reasoning bookkeeping, not a finding about their business.
             def _capped(items):
-                lines, out = 0, []
-                for a in items:
-                    if lines >= _ACTION_LINES_PER_SIDE:
-                        break
-                    take = list(a.next_actions)[: _ACTION_LINES_PER_SIDE - lines]
-                    if not take:
-                        continue
-                    lines += len(take)
-                    out.append({"next_actions": take, "priority": a.priority})
-                return out
+                return [{"next_actions": g["next_actions"], "priority": g["priority"]}
+                        for g in capped_action_lines(items)]
 
             confirm = _capped(p.confirm_actions)
             solve = _capped(p.solve_actions)

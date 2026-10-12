@@ -21,6 +21,7 @@ from dataclasses import replace
 from app.api.v1.entitlement_gates import require_recommendations, require_reports
 from app.core.container import container
 from app.plans.catalog import Feature
+from app.api.v1.reports.action_plan import build_action_plan
 from app.api.v1.reports.document import build_report_document
 from app.api.v1.reports.dna_summaries import (
     current_reads, current_summaries, ensure_dna_reads, ensure_dna_summaries,
@@ -36,8 +37,8 @@ from app.api.v1.reports.pdf_delivery import (
 from app.api.v1.reports.repository import reports_repository
 from app.core.config import settings
 from app.api.v1.reports.schemas import (
-    InsightsView, ReportView, SectionOut, SectionSlice, ShareCreated, ShareOut,
-    SharedReportView, SharedSection,
+    ActionPlanView, InsightsView, ReportView, SectionOut, SectionSlice,
+    ShareCreated, ShareOut, SharedReportView, SharedSection,
 )
 from app.core.logger import logger
 from app.db.session import SessionLocal, get_db, set_admin_rls_context
@@ -475,6 +476,25 @@ def recommendations(report_id: int, founder: Founder = Depends(get_founder_recor
     would return a success that means failure."""
     n = _build_narrative(db, _owned_report(db, founder, report_id))
     return SectionSlice(report_id=report_id, section=_section(n, "priority_actions"))
+
+
+@router.get("/{report_id}/action-plan", response_model=ActionPlanView,
+            dependencies=[Depends(require_recommendations)])
+def action_plan(report_id: int, founder: Founder = Depends(get_founder_record),
+                db: Session = Depends(get_db)) -> ActionPlanView:
+    """How to reach each of the founder's next steps.
+
+    Same entitlement as `/recommendations` and for the same reason: the next
+    steps themselves are the diagnosis talking, but being told the method to
+    carry one out is Feature.RECOMMENDATIONS. Gating one and not the other
+    would make this the other door into the same thing.
+
+    Reads the report row directly rather than the narrative: the plan needs the
+    stored action lists and the interventions behind them, and nothing the
+    narrator produces.
+    """
+    report = _owned_report(db, founder, report_id)
+    return ActionPlanView(report_id=report_id, steps=build_action_plan(db, report))
 
 
 @router.get("/{report_id}/document", response_class=HTMLResponse)
