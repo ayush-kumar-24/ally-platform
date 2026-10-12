@@ -1685,6 +1685,11 @@ class FounderReports(Base):
     # Full ReportNarrative.as_dict() output, cached on first build. Lazily
     # populated -- see _build_narrative in app/api/v1/reports/routes.py.
     narrative_snapshot: Mapped[Optional[dict]] = mapped_column(JSONB)
+    #: Generated "how to do this" methods, keyed by the next-step text they
+    #: belong to. A cache, filled once per report after a Recommendations view
+    #: and only for steps the intervention library has no method for -- see
+    #: app/api/v1/reports/action_plan.py. Never founder-authored content.
+    action_methods: Mapped[Optional[dict]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     #: Where this report's rendered PDF lives in object storage, once one has
     #: been made. Null means it has never been rendered -- see
     #: app/api/v1/reports/pdf_delivery.py.

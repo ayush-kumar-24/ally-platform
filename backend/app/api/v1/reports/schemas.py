@@ -40,11 +40,19 @@ class InsightsView(BaseModel):
 
 
 class PlanFramework(BaseModel):
-    """One curated method, straight off the intervention. `brief` is the
-    seeded one-line explanation and is None only when the row has none."""
+    """One way to carry out a step. `brief` is a one-line explanation, None
+    only when there is none to give.
+
+    `source` says where it came from and the page labels it: "library" is a
+    reviewed method off the intervention row, "ally" is generated for a step
+    the library has no method for. A founder deciding how much weight to put on
+    a suggestion needs to know which they are reading, and the two are
+    deliberately not made to look alike.
+    """
 
     name: str
     brief: str | None = None
+    source: str = "library"
 
 
 class PlanStep(BaseModel):

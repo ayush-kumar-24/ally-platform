@@ -21,7 +21,9 @@ from dataclasses import replace
 from app.api.v1.entitlement_gates import require_recommendations, require_reports
 from app.core.container import container
 from app.plans.catalog import Feature
-from app.api.v1.reports.action_plan import build_action_plan
+from app.api.v1.reports.action_plan import (
+    build_action_plan, ensure_action_methods, uncovered_steps,
+)
 from app.api.v1.reports.document import build_report_document
 from app.api.v1.reports.dna_summaries import (
     current_reads, current_summaries, ensure_dna_reads, ensure_dna_summaries,
@@ -478,9 +480,28 @@ def recommendations(report_id: int, founder: Founder = Depends(get_founder_recor
     return SectionSlice(report_id=report_id, section=_section(n, "priority_actions"))
 
 
+def _fill_action_methods(report_id: int) -> None:
+    """Generate methods for this report's uncovered steps, after its response.
+
+    Its own session: the request's is closed by the time a background task
+    runs. Never raises -- ensure_action_methods swallows everything already,
+    and a failure here must not reach the founder, who has their page.
+    """
+    db = SessionLocal()
+    try:
+        report = db.get(FounderReport, report_id)
+        if report is not None:
+            ensure_action_methods(db, report)
+    except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
+        logger.warning("action-plan method task failed for report %s: %s", report_id, exc)
+    finally:
+        db.close()
+
+
 @router.get("/{report_id}/action-plan", response_model=ActionPlanView,
             dependencies=[Depends(require_recommendations)])
-def action_plan(report_id: int, founder: Founder = Depends(get_founder_record),
+def action_plan(report_id: int, background: BackgroundTasks,
+                founder: Founder = Depends(get_founder_record),
                 db: Session = Depends(get_db)) -> ActionPlanView:
     """How to reach each of the founder's next steps.
 
@@ -492,9 +513,19 @@ def action_plan(report_id: int, founder: Founder = Depends(get_founder_record),
     Reads the report row directly rather than the narrative: the plan needs the
     stored action lists and the interventions behind them, and nothing the
     narrator produces.
+
+    GENERATED METHODS ARE NOT WRITTEN HERE. Steps the intervention library has
+    no method for are filled by a model AFTER this response, exactly as the
+    Founder DNA previews are -- an LLM call on a 25-second timeout in front of
+    a page is what cost /app/founder-dna ten seconds a view. First view shows
+    the curated methods and, for the rest, the honest line saying there is
+    none; the next view picks up what was generated.
     """
     report = _owned_report(db, founder, report_id)
-    return ActionPlanView(report_id=report_id, steps=build_action_plan(db, report))
+    steps = build_action_plan(db, report)
+    if uncovered_steps(report, steps):
+        background.add_task(_fill_action_methods, report.report_id)
+    return ActionPlanView(report_id=report_id, steps=steps)
 
 
 @router.get("/{report_id}/document", response_class=HTMLResponse)

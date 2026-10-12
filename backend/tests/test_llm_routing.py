@@ -78,6 +78,9 @@ def test_every_task_is_registered_in_the_enum():
         # that feature and missed here, so this assertion described the enum as
         # it was before daily quotes existed.
         "daily_quote_selection",
+        # How to carry out a next step the intervention library covers with no
+        # method. Routing row seeded by migration a3d7f19c5e84, same rule again.
+        "action_plan_method",
     }
 
 

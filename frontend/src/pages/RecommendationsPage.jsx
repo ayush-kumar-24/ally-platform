@@ -26,10 +26,22 @@ import { IconChat, IconLock } from '../utils/icons';
  * founder through any endpoint until /reports/:id/action-plan. The engine
  * picked the intervention and then dropped everything on it but the step list.
  *
+ * The library does not cover every business, so a step can still arrive with
+ * no method: the backend then asks a model and caches the answer, and those
+ * come back marked `source: "ally"`. THEY ARE LABELLED, not blended in. A
+ * reviewed method and a generated suggestion are worth different amounts to a
+ * founder deciding how to spend their week, and the page that would hide the
+ * difference is the page that makes the suggestion untrustworthy.
+ *
+ * A generated method arrives on the SECOND view, not the first: the backend
+ * fills that cache after the response rather than holding the page behind an
+ * LLM call. Nothing here polls for it — a page that reloaded itself to catch a
+ * cache fill would be a worse trade than one line of advice arriving late.
+ *
  * Still nothing invented. The reference mockup's per-item tags ("Diagnosis ·
  * 92%", "Retention · 64") remain absent because no endpoint produces per-action
- * scores, and a step whose intervention carries no frameworks says so rather
- * than being padded — see the no-method line below.
+ * scores, and a step with neither a curated nor a generated method says so
+ * rather than being padded — see the no-method line below.
  */
 export default function RecommendationsPage() {
   const navigate = useNavigate();
@@ -132,10 +144,19 @@ export default function RecommendationsPage() {
 
                   {s.frameworks?.length > 0 ? (
                     <div className="rcm-methods">
-                      <h3 className="rcm-methods-head">Ally recommends</h3>
+                      <h3 className="rcm-methods-head">
+                        Ally recommends
+                        {/* One label for the group, not a badge per row: every
+                            method on a step comes from the same source, since
+                            the generated ones are only ever asked for where
+                            the library had nothing. */}
+                        {s.frameworks[0]?.source === 'ally' && (
+                          <span className="rcm-src">Suggested by Ally · not from the method library</span>
+                        )}
+                      </h3>
                       <ul>
                         {s.frameworks.map((f) => (
-                          <li key={f.name} className="rcm-method">
+                          <li key={f.name} className={`rcm-method${f.source === 'ally' ? ' is-ally' : ''}`}>
                             <span className="rcm-method-name">{f.name}</span>
                             {f.brief && <span className="rcm-method-brief">{f.brief}</span>}
                           </li>
