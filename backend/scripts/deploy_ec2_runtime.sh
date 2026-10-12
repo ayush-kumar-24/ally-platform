@@ -8,6 +8,22 @@ AWS_REGION="${AWS_REGION:-ap-south-1}"
 STATE_DIR="/var/lib/ally-deploy"
 STATE_FILE="$STATE_DIR/last_rollback"
 
+# Holds the live container's environment while we hand it to the new one.
+# Declared here, at the top level, and NOT `local` inside deploy_runtime:
+# the EXIT trap below runs after that function has already returned, so a
+# local would be out of scope by then. Under `set -u` the trap would abort
+# on the unbound name before `rm` ever ran, which both reported a healthy
+# deploy as a failure and left a file holding every production secret
+# sitting in /tmp after each run.
+ENV_FILE=""
+
+cleanup() {
+  if [[ -n "${ENV_FILE:-}" ]]; then
+    rm -f "$ENV_FILE"
+  fi
+}
+trap cleanup EXIT
+
 health_wait() {
   local url="$1"
   local attempts="${2:-24}"
@@ -97,13 +113,11 @@ deploy_runtime() {
   host_port="${port_binding##*:}"
   host_ip="${port_binding%:*}"
 
-  local env_file
-  env_file="$(mktemp /tmp/ally-backend-env.XXXXXX)"
-  chmod 600 "$env_file"
-  trap 'rm -f "$env_file"' EXIT
+  ENV_FILE="$(mktemp /tmp/ally-backend-env.XXXXXX)"
+  chmod 600 "$ENV_FILE"
 
   # Preserve the live runtime environment without printing secret values.
-  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER_NAME" > "$env_file"
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER_NAME" > "$ENV_FILE"
 
   registry="${IMAGE_URI%%/*}"
   aws ecr get-login-password --region "$AWS_REGION"     | docker login --username AWS --password-stdin "$registry" >/dev/null
@@ -115,7 +129,7 @@ deploy_runtime() {
   candidate_name="${CONTAINER_NAME}-candidate"
   docker rm -f "$candidate_name" >/dev/null 2>&1 || true
 
-  docker run -d     --name "$candidate_name"     --network "$network"     --env-file "$env_file"     -p 127.0.0.1:18000:8000     "$IMAGE_URI"     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
+  docker run -d     --name "$candidate_name"     --network "$network"     --env-file "$ENV_FILE"     -p 127.0.0.1:18000:8000     "$IMAGE_URI"     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
 
   if ! health_wait "http://127.0.0.1:18000/api/v1/health" 24 5; then
     echo "Candidate image failed its local health check. Live container was not changed."
@@ -142,7 +156,7 @@ deploy_runtime() {
   docker stop "$CONTAINER_NAME" >/dev/null
   docker rename "$CONTAINER_NAME" "$rollback_name"
 
-  if ! docker run -d       --name "$CONTAINER_NAME"       --restart "$restart_policy"       --network "$network"       --env-file "$env_file"       -p "${host_ip}:${host_port}:8000"       "$IMAGE_URI"       uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null; then
+  if ! docker run -d       --name "$CONTAINER_NAME"       --restart "$restart_policy"       --network "$network"       --env-file "$ENV_FILE"       -p "${host_ip}:${host_port}:8000"       "$IMAGE_URI"       uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null; then
     echo "New production container could not start. Restoring previous container."
     docker rename "$rollback_name" "$CONTAINER_NAME"
     docker start "$CONTAINER_NAME" >/dev/null
