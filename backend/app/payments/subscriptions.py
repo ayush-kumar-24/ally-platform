@@ -511,7 +511,23 @@ class SubscriptionService:
             if status not in ("authenticated", "active"):
                 # Created but never approved, or already dead. Not ours to
                 # grant -- `expire_ended` and the coupon TTL clean these up.
+                #
+                # Logged, and at WARNING, because silence here is indis-
+                # tinguishable from the sweep never having run. This founder
+                # has PAID and holds no plan; the only thing standing between
+                # them and activation is a status Razorpay alone knows, and
+                # the sweep is the only thing that ever reads it. Said nothing,
+                # and whoever is debugging has to infer the whole chain from
+                # the coupon counter -- which is exactly what happened on the
+                # first production trial. Name the founder and the status so
+                # the next one is a log search.
                 not_ready += 1
+                logger.warning(
+                    "subscriptions: unsettled trial has no live mandate at the gateway",
+                    extra={"subscription": gid, "founder_id": row["founder_id"],
+                           "gateway_status": status,
+                           "paid_at": row["created_at"].isoformat()
+                                      if row.get("created_at") else None})
                 continue
 
             try:
