@@ -24,6 +24,26 @@ USER ally
 
 EXPOSE 8000
 
+# The commit this image was built from, surfaced by GET /api/v1/health.
+#
+# Without it there is NO way to ask a running backend which build it is:
+# VERSION is a hardcoded "1.0.0" and /openapi.json and /docs are both switched
+# off in production. On 2026-10-12 a backend deploy reported success -- image
+# pushed, migration run, `aws ecs wait services-stable` passed, health check
+# 200 -- while the backend actually serving api.goxlally.ai was still an older
+# build. Proving that took an hour of comparing one endpoint that 404s against
+# another that 200s. With this it is one curl.
+#
+# Deliberately the LAST layer. An ARG that changes on every commit invalidates
+# every layer built after it, so declaring this near the top would mean a full
+# pip install on every single deploy.
+#
+# Empty by default: a local `docker build` with no --build-arg, and a dev
+# server run outside Docker, both report "unknown" rather than claiming a
+# commit they were not built from.
+ARG BUILD_SHA=""
+ENV BUILD_SHA=$BUILD_SHA
+
 # IMPORTANT:
 # Database migrations are NOT run automatically when each ECS task starts.
 # The CI/CD deployment workflow will run Alembic once before updating ECS.

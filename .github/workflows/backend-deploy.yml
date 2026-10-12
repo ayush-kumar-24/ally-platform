@@ -159,7 +159,11 @@ jobs:
 
           echo "Building: $IMAGE_URI"
 
-          docker build -t "$IMAGE_URI" .
+          # BUILD_SHA is baked in so GET /api/v1/health can report which
+          # commit is actually serving. "Deploy succeeded" and "/health is 200"
+          # are both true of an OLD build -- on 2026-10-12 they were, for over
+          # an hour, while the new code was nowhere near production traffic.
+          docker build --build-arg BUILD_SHA="$DEPLOY_SHA" -t "$IMAGE_URI" .
           docker push "$IMAGE_URI"
 
           echo "uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"

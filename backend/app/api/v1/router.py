@@ -162,4 +162,20 @@ async def health(response: Response):
         "status": "healthy" if db_status == "connected" else "degraded",
         "database": db_status,
         "pdf_renderer": pdf_renderer,
+        # Which commit is actually serving this request.
+        #
+        # The point is that nothing else answers that question. VERSION is a
+        # hardcoded "1.0.0" that nobody bumps, and /openapi.json and /docs are
+        # both off in production, so you cannot even list the routes a build
+        # has. On 2026-10-12 a deploy reported success, `aws ecs wait
+        # services-stable` passed and this very endpoint returned 200 -- while
+        # the backend serving founders was an older image missing a route
+        # merged that morning. The only way to prove it was to find one
+        # endpoint that 404s beside one that 200s.
+        #
+        # Unauthenticated on purpose, like the rest of this response: a commit
+        # hash of a PUBLIC repository tells an attacker nothing they could not
+        # read on GitHub, and gating it would put it out of reach of exactly
+        # the uptime check and the on-call person who need it.
+        "build": settings.BUILD_SHA or "unknown",
     }
