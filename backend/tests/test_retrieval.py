@@ -24,10 +24,23 @@ def db():
 
 
 def _embedded_root_cause(db):
-    """A real (root_cause_id, vector, category) with an embedding, or None."""
+    """A real (root_cause_id, vector, category) with an embedding, or None.
+
+    `embedding is not null` is not the same question as "has an embedding".
+    A database rebuilt from alembic + data/reference carries 1,987 root_cause
+    rows whose embedding is present and entirely zeros -- the dump omits the
+    column on purpose ("regenerate after load") and the migrations seed a
+    placeholder. Cosine distance to the zero vector is undefined, so the row
+    came back with similarity NaN and `assert float(...) > 0.99` failed on a
+    database that simply has no embeddings yet, which is what the skip above
+    exists to catch. Rejecting the placeholder makes the skip mean what it
+    says; against real embeddings the test runs and asserts exactly as before.
+    """
     row = db.execute(text(
         "select root_cause_id, embedding::text, root_cause_category "
-        "from root_causes where embedding is not null limit 1"
+        "from root_causes where embedding is not null "
+        "  and not (select bool_and(v = 0) from unnest(embedding::real[]) v) "
+        "limit 1"
     )).first()
     if row is None:
         return None
