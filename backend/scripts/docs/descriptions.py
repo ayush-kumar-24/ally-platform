@@ -392,3 +392,23 @@ def empty_note(table: str) -> str:
     if extra:
         return f"{label} (live copy holds {extra})"
     return label
+
+
+#: Two-or-three-word versions of empty_note(), for the big summary tables.
+#: The long note is right for a table's own section; in a 105-row table that
+#: somebody scans, it has to be short enough not to wreck the column -- and
+#: present, because a bare "0" there is what makes a reader think a working
+#: feature is dead. That is the whole reason this exists.
+EMPTY_SHORT = {
+    "in_use": "in use elsewhere",
+    "not_live": "not live yet",
+    "superseded": "replaced",
+    "transient": "normal",
+}
+
+
+def empty_short(table: str) -> str:
+    raw = EMPTY_REASON.get(table)
+    if not raw:
+        return "unexplained"
+    return EMPTY_SHORT[raw.partition("|")[0]]

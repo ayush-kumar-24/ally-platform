@@ -12,7 +12,7 @@ Version 2 · 105 tables · 1194 fields · 113 links between tables
 | | |
 | --- | --- |
 | **Database version** | `5b8e2f4a7c19` |
-| **Written on** | 2026-10-11 |
+| **Written on** | 2026-10-12 |
 | **Replaces** | Entity Relationship Diagram, July 2026 (48 tables) |
 | **Companion document** | Entity Mapping — what each table *means* and which screens use it |
 
@@ -78,16 +78,25 @@ The question bank is the headline. **208 questions became 7,190.** It also gaine
 
 All 105 tables, in 11 groups. The group tells you roughly what a table is for; the detail follows later in the document.
 
+**Where a table shows 0, the reason is beside it**, so nothing here reads as broken when it is not:
+
+| Shorthand | Meaning |
+| --- | --- |
+| *in use elsewhere* | Works and is used. Empty only because this copy holds almost no founder data. The real figure is in Appendix C. |
+| *not live yet* | Built, but the feature is not switched on, or nobody has done the thing that creates a row. |
+| *replaced* | An older table kept in place so nothing breaks. Empty on purpose. |
+| *normal* | Empty is the correct state for this table. |
+
 | # | Table | Group | Fields | Rows | What it holds |
 | --: | --- | --- | --: | --: | --- |
-| 1 | `agent_interpretations` | A | 11 | 0 | Links something a founder says to the follow-up worth asking, and to what it might really mean |
+| 1 | `agent_interpretations` | A | 11 | 0 — *in use elsewhere* | Links something a founder says to the follow-up worth asking, and to what it might really mean |
 | 2 | `archetypes` | A | 13 | 8 | The founder types a diagnosis can conclude somebody is |
 | 3 | `behaviour_patterns` | A | 16 | 27 | Patterns in how founders behave and communicate -- how somebody is working, rather than what... |
 | 4 | `blind_spots` | A | 11 | 20 | Common things founders cannot see about their own business |
-| 5 | `business_dimensions` | A | 8 | 0 | An older version of the six scoring areas |
+| 5 | `business_dimensions` | A | 8 | 0 — *replaced* | An older version of the six scoring areas |
 | 6 | `chronic_state_inference` | A | 8 | 5 | Rules for telling a long-running problem apart from one bad week |
 | 7 | `current_problem_questions` | A | 7 | 12 | The short set of questions in the 'what's the problem right now' flow |
-| 8 | `founder_dimensions` | A | 10 | 0 | An older way of grouping scores |
+| 8 | `founder_dimensions` | A | 10 | 0 — *replaced* | An older way of grouping scores |
 | 9 | `founder_dna_questions` | A | 14 | 67 | The Founder DNA questions -- the open-ended ones asked before the diagnosis begins |
 | 10 | `founder_stages` | A | 14 | 8 | The eight stages a business can be at, from 'just an idea' to 'selling up' |
 | 11 | `frameworks` | A | 15 | 83 | Proven frameworks, labelled by stage, industry and underlying cause |
@@ -111,79 +120,79 @@ All 105 tables, in 11 groups. The group tells you roughly what a table is for; t
 | 29 | `session_state_bands` | A | 10 | 4 | The overall verdicts a finished diagnosis can land in, and the caution each one carries into... |
 | 30 | `stage_diagnosis_logic` | A | 9 | 3 | Extra rules that apply only at particular stages |
 | 31 | `support_bot_answers` | A | 18 | 300 | The answers the help assistant gives founders |
-| 32 | `visual_question_bank` | A | 14 | 0 | Picture-based questions |
-| 33 | `revoked_tokens` | B | 3 | 520 | Sign-ins that have been cancelled |
-| 34 | `founder_context` | C | 11 | 0 | Background about a founder's circumstances -- where they are, what support they have around ... |
-| 35 | `founder_dimension_profile` | C | 10 | 0 | Scores from the older grouping method |
+| 32 | `visual_question_bank` | A | 14 | 0 — *not live yet* | Picture-based questions |
+| 33 | `revoked_tokens` | B | 3 | 552 | Sign-ins that have been cancelled |
+| 34 | `founder_context` | C | 11 | 0 — *not live yet* | Background about a founder's circumstances -- where they are, what support they have around ... |
+| 35 | `founder_dimension_profile` | C | 10 | 0 — *replaced* | Scores from the older grouping method |
 | 36 | `founder_memory` | C | 18 | 15 | Things Ally has learned about a founder and should still know next time they talk |
 | 37 | `founder_memory_events` | C | 9 | 15 | A history of how that memory changed, so any remembered fact can be traced back to where it ... |
-| 38 | `founder_settings` | C | 10 | 0 | A founder's own preferences in the app |
+| 38 | `founder_settings` | C | 10 | 0 — *in use elsewhere* | A founder's own preferences in the app |
 | 39 | `founders` | C | 69 | 34 | The founder |
-| 40 | `conversations` | D | 16 | 0 | One chat with Ally -- the thread itself, plus how much of the founder's allowance it has used |
-| 41 | `daily_token_usage` | D | 5 | 0 | Daily totals of AI usage, used for working out what it costs us |
-| 42 | `file_uploads` | D | 21 | 0 | Files a founder has attached, and whether we have finished reading them |
-| 43 | `messages` | D | 13 | 0 | Every individual message in a chat, from the founder and from Ally |
-| 44 | `user_token_usage` | D | 10 | 0 | How much chat a founder has used each day |
-| 45 | `rag_chunks` | E | 10 | 0 | Those same documents cut into small pieces |
-| 46 | `rag_documents` | E | 13 | 0 | The documents Ally is able to look things up in |
-| 47 | `rag_retrieval_log` | E | 12 | 0 | What was looked up and what came back, kept so the search can be improved |
-| 48 | `audit_logs` | F | 9 | 0 | A permanent record of actions taken on founder data |
-| 49 | `consent_history` | F | 10 | 0 | Every change to those agreements, never deleted |
-| 50 | `consents` | F | 14 | 0 | What a founder has agreed to right now |
-| 51 | `cookie_preferences` | F | 12 | 0 | Cookie choices |
-| 52 | `data_deletion_requests` | F | 12 | 0 | Requests to delete an account, and where each one is: waiting for a code, inside its cooling... |
+| 40 | `conversations` | D | 16 | 0 — *in use elsewhere* | One chat with Ally -- the thread itself, plus how much of the founder's allowance it has used |
+| 41 | `daily_token_usage` | D | 5 | 0 — *in use elsewhere* | Daily totals of AI usage, used for working out what it costs us |
+| 42 | `file_uploads` | D | 21 | 0 — *in use elsewhere* | Files a founder has attached, and whether we have finished reading them |
+| 43 | `messages` | D | 13 | 0 — *in use elsewhere* | Every individual message in a chat, from the founder and from Ally |
+| 44 | `user_token_usage` | D | 10 | 0 — *not live yet* | How much chat a founder has used each day |
+| 45 | `rag_chunks` | E | 10 | 0 — *in use elsewhere* | Those same documents cut into small pieces |
+| 46 | `rag_documents` | E | 13 | 0 — *in use elsewhere* | The documents Ally is able to look things up in |
+| 47 | `rag_retrieval_log` | E | 12 | 0 — *not live yet* | What was looked up and what came back, kept so the search can be improved |
+| 48 | `audit_logs` | F | 9 | 0 — *in use elsewhere* | A permanent record of actions taken on founder data |
+| 49 | `consent_history` | F | 10 | 0 — *in use elsewhere* | Every change to those agreements, never deleted |
+| 50 | `consents` | F | 14 | 0 — *in use elsewhere* | What a founder has agreed to right now |
+| 51 | `cookie_preferences` | F | 12 | 0 — *not live yet* | Cookie choices |
+| 52 | `data_deletion_requests` | F | 12 | 0 — *not live yet* | Requests to delete an account, and where each one is: waiting for a code, inside its cooling... |
 | 53 | `founder_consents` | F | 9 | 31 | The permission records the diagnosis actually checks before it will start: terms, privacy, t... |
-| 54 | `privacy_requests` | F | 12 | 0 | Requests from founders to see, correct or export their data, and how far each one has got |
-| 55 | `broadcast_reads` | G | 3 | 0 | Who has read which broadcast |
-| 56 | `broadcasts` | G | 11 | 0 | Messages sent to many founders at once |
-| 57 | `calendar_connections` | G | 11 | 0 | Outside calendars a founder has connected to Ally |
-| 58 | `coupon_redemptions` | G | 8 | 0 | Who used which discount code, and when |
-| 59 | `coupons` | G | 15 | 0 | Discount codes and the rules attached to them |
-| 60 | `credit_transactions` | G | 10 | 0 | A running list of every credit added, spent or adjusted |
+| 54 | `privacy_requests` | F | 12 | 0 — *in use elsewhere* | Requests from founders to see, correct or export their data, and how far each one has got |
+| 55 | `broadcast_reads` | G | 3 | 0 — *not live yet* | Who has read which broadcast |
+| 56 | `broadcasts` | G | 11 | 0 — *not live yet* | Messages sent to many founders at once |
+| 57 | `calendar_connections` | G | 11 | 0 — *not live yet* | Outside calendars a founder has connected to Ally |
+| 58 | `coupon_redemptions` | G | 8 | 0 — *not live yet* | Who used which discount code, and when |
+| 59 | `coupons` | G | 15 | 0 — *not live yet* | Discount codes and the rules attached to them |
+| 60 | `credit_transactions` | G | 10 | 0 — *in use elsewhere* | A running list of every credit added, spent or adjusted |
 | 61 | `direct_signup_capacity` | G | 3 | 1 | How many sign-up places are still free |
-| 62 | `discovery_calls` | G | 21 | 0 | Booked calls, their time slots and their status |
-| 63 | `feature_flag_overrides` | G | 5 | 0 | The same switches, set differently for one founder |
-| 64 | `feature_flags` | G | 5 | 0 | Switches that turn features on and off for everybody at once |
-| 65 | `gateway_plans` | G | 6 | 0 | The payment provider's own plan records, matched to ours |
+| 62 | `discovery_calls` | G | 21 | 0 — *in use elsewhere* | Booked calls, their time slots and their status |
+| 63 | `feature_flag_overrides` | G | 5 | 0 — *not live yet* | The same switches, set differently for one founder |
+| 64 | `feature_flags` | G | 5 | 0 — *in use elsewhere* | Switches that turn features on and off for everybody at once |
+| 65 | `gateway_plans` | G | 6 | 0 — *not live yet* | The payment provider's own plan records, matched to ours |
 | 66 | `launch_state` | G | 11 | 1 | Where the public launch has got to -- armed, counting down, launched or stopped -- and how m... |
-| 67 | `notifications` | G | 14 | 0 | Notifications waiting for, or already sent to, a founder |
-| 68 | `payments` | G | 20 | 0 | Payment attempts, and whether each one worked |
-| 69 | `plan_call_usage` | G | 4 | 0 | Calls used up against a plan's allowance |
-| 70 | `report_shares` | G | 10 | 0 | Secret links that let a founder show their report to somebody who does not have an account |
-| 71 | `subscriptions` | G | 16 | 0 | A founder's plan and where its billing stands |
-| 72 | `unbilled_usage` | G | 9 | 0 | Usage that has happened but has not been charged for yet |
+| 67 | `notifications` | G | 14 | 0 — *in use elsewhere* | Notifications waiting for, or already sent to, a founder |
+| 68 | `payments` | G | 20 | 0 — *not live yet* | Payment attempts, and whether each one worked |
+| 69 | `plan_call_usage` | G | 4 | 0 — *in use elsewhere* | Calls used up against a plan's allowance |
+| 70 | `report_shares` | G | 10 | 0 — *in use elsewhere* | Secret links that let a founder show their report to somebody who does not have an account |
+| 71 | `subscriptions` | G | 16 | 0 — *not live yet* | A founder's plan and where its billing stands |
+| 72 | `unbilled_usage` | G | 9 | 0 — *not live yet* | Usage that has happened but has not been charged for yet |
 | 73 | `waitlist_registrations` | G | 19 | 1 | People on the waiting list, and whether they have been approved |
-| 74 | `waitlist_slot_openings` | G | 6 | 0 | Batches of waiting-list places opened up by an admin |
-| 75 | `admin_audit_log` | H | 13 | 0 | A permanent record of what staff did in the admin panel |
-| 76 | `admin_notes` | H | 9 | 0 | Staff notes about a founder |
-| 77 | `analytics_events` | H | 10 | 0 | Records of how the product is being used |
-| 78 | `founder_feedback` | H | 11 | 0 | Feedback a founder sent us, and what they were looking at when they sent it |
+| 74 | `waitlist_slot_openings` | G | 6 | 0 — *not live yet* | Batches of waiting-list places opened up by an admin |
+| 75 | `admin_audit_log` | H | 13 | 0 — *in use elsewhere* | A permanent record of what staff did in the admin panel |
+| 76 | `admin_notes` | H | 9 | 0 — *not live yet* | Staff notes about a founder |
+| 77 | `analytics_events` | H | 10 | 0 — *not live yet* | Records of how the product is being used |
+| 78 | `founder_feedback` | H | 11 | 0 — *in use elsewhere* | Feedback a founder sent us, and what they were looking at when they sent it |
 | 79 | `llm_call_log` | H | 13 | 637 | Every request we make to an AI model: which job it was for, which model answered, how much t... |
-| 80 | `support_bot_misses` | H | 6 | 0 | Questions the help assistant could not answer, so the missing answers can be written |
+| 80 | `support_bot_misses` | H | 6 | 0 — *not live yet* | Questions the help assistant could not answer, so the missing answers can be written |
 | 81 | `webhook_logs` | H | 13 | 3 | Messages sent to us by outside services, and what we did with each one |
 | 82 | `answers` | I | 14 | 552 | Every answer a founder gave, marked green, amber or red, together with the reasoning behind ... |
 | 83 | `current_problem_answers` | I | 6 | 80 | Answers from the 'what's the problem right now' flow |
 | 84 | `detected_root_causes` | I | 13 | 120 | The final ranked list of deeper causes for one diagnosis |
 | 85 | `founder_dna_answers` | I | 6 | 361 | Answers to the Founder DNA questions |
 | 86 | `founder_reports` | I | 22 | 15 | The report the founder reads: scores, verdicts, the written explanation, and the actions it ... |
-| 87 | `founder_visual_choices` | I | 6 | 0 | Answers to picture-based questions |
+| 87 | `founder_visual_choices` | I | 6 | 0 — *not live yet* | Answers to picture-based questions |
 | 88 | `internal_intelligence_reports` | I | 14 | 15 | A second report on the same diagnosis, for staff only |
-| 89 | `session_context_facts` | I | 6 | 0 | Things learned during this one diagnosis only -- for example, that a question about staff do... |
+| 89 | `session_context_facts` | I | 6 | 0 — *normal* | Things learned during this one diagnosis only -- for example, that a question about staff do... |
 | 90 | `sessions` | I | 24 | 23 | One diagnosis |
 | 91 | `stage_assessments` | I | 9 | 6 | What stage we judged the business to be at |
-| 92 | `achievements` | J | 8 | 0 | Milestones a founder has unlocked |
-| 93 | `daily_actions` | J | 14 | 0 | The 'plan your day' list -- what a founder means to do today, and whether it got done |
-| 94 | `founder_daily_quotes` | J | 6 | 0 | The two lines chosen for each founder each night |
-| 95 | `founder_goals` | J | 7 | 0 | Goals a founder set outside of a formal plan |
-| 96 | `framework_usage` | J | 4 | 0 | Which frameworks a founder has already used, so better ones can be suggested next time |
-| 97 | `planning_goals` | J | 12 | 0 | Goals inside a plan |
-| 98 | `planning_plans` | J | 7 | 0 | A plan a founder is working through |
-| 99 | `planning_reminders` | J | 12 | 0 | Reminders attached to a task |
-| 100 | `planning_tasks` | J | 16 | 0 | Tasks under a goal, with their status and due dates |
-| 101 | `suggestion_feedback` | J | 6 | 0 | Whether a suggestion was useful, used to make later ones better |
-| 102 | `suggestions` | J | 18 | 0 | Suggestions made to a founder, each with the reason behind it |
-| 103 | `vision_summary` | J | 5 | 0 | The finished result of that exercise, pulled together |
-| 104 | `vision_territories` | J | 9 | 0 | The separate parts of the Vision exercise |
+| 92 | `achievements` | J | 8 | 0 — *not live yet* | Milestones a founder has unlocked |
+| 93 | `daily_actions` | J | 14 | 0 — *not live yet* | The 'plan your day' list -- what a founder means to do today, and whether it got done |
+| 94 | `founder_daily_quotes` | J | 6 | 0 — *not live yet* | The two lines chosen for each founder each night |
+| 95 | `founder_goals` | J | 7 | 0 — *not live yet* | Goals a founder set outside of a formal plan |
+| 96 | `framework_usage` | J | 4 | 0 — *not live yet* | Which frameworks a founder has already used, so better ones can be suggested next time |
+| 97 | `planning_goals` | J | 12 | 0 — *in use elsewhere* | Goals inside a plan |
+| 98 | `planning_plans` | J | 7 | 0 — *in use elsewhere* | A plan a founder is working through |
+| 99 | `planning_reminders` | J | 12 | 0 — *not live yet* | Reminders attached to a task |
+| 100 | `planning_tasks` | J | 16 | 0 — *in use elsewhere* | Tasks under a goal, with their status and due dates |
+| 101 | `suggestion_feedback` | J | 6 | 0 — *in use elsewhere* | Whether a suggestion was useful, used to make later ones better |
+| 102 | `suggestions` | J | 18 | 0 — *in use elsewhere* | Suggestions made to a founder, each with the reason behind it |
+| 103 | `vision_summary` | J | 5 | 0 — *not live yet* | The finished result of that exercise, pulled together |
+| 104 | `vision_territories` | J | 9 | 0 — *not live yet* | The separate parts of the Vision exercise |
 | 105 | `alembic_version` | K | 1 | 1 | A single row saying which version of the database structure this copy is on |
 
 ## How the tables connect
@@ -1101,7 +1110,7 @@ Who somebody is. Handled by an outside sign-in service; we only keep the link to
 
 Sign-ins that have been cancelled. Checking this list is what stops an old sign-in being reused after somebody logs out.
 
-*3 fields · 520 rows · identified by `jti`*
+*3 fields · 552 rows · identified by `jti`*
 
 | Field | What goes in it | Required | Role | Notes |
 | --- | --- | --- | --- | --- |

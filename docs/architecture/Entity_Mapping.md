@@ -12,7 +12,7 @@ Version 2 · 105 tables · written for everybody, not only engineers
 | | |
 | --- | --- |
 | **Database version** | `5b8e2f4a7c19` |
-| **Written on** | 2026-10-11 |
+| **Written on** | 2026-10-12 |
 | **Companion document** | Database Structure — the exact fields inside every table |
 | **Replaces** | Database Entity Mapping, July 2026 (47 tables) |
 
@@ -44,7 +44,7 @@ The 105 tables fall into 11 groups. Read this first — it is the shape of the w
 
 Everything that is loaded in before any founder signs up, and read but never changed while a diagnosis runs. This is the material the engine reasons with: the questions it can ask, the problems and causes it knows about, and the benchmarks it compares a business against.
 
-**Group B — Signing in** · 1 table · 520 rows
+**Group B — Signing in** · 1 table · 552 rows
 
 Who somebody is. Handled by an outside sign-in service; we only keep the link to it, never a password.
 
@@ -154,14 +154,14 @@ All 105 tables. **Looked after by** is the part of the code that fills the table
 
 | # | Table | Group | What it holds | Looked after by | Shows up on |
 | --: | --- | --- | --- | --- | --- |
-| 1 | `agent_interpretations` | A | Links something a founder says to the follow-up worth asking, and to what it might... | `models` | — |
+| 1 | `agent_interpretations` | A | Links something a founder says to the follow-up worth asking, and to what it might... · **0 rows: in use elsewhere** | `models` | — |
 | 2 | `archetypes` | A | The founder types a diagnosis can conclude somebody is | `api/reasoning`, `models` | (server-side, feeds /app/report) |
 | 3 | `behaviour_patterns` | A | Patterns in how founders behave and communicate -- how somebody is working, rather... | `api/reasoning`, `models` | (server-side, feeds /app/report) |
 | 4 | `blind_spots` | A | Common things founders cannot see about their own business | `api/reasoning`, `models` | (server-side, feeds /app/report) |
-| 5 | `business_dimensions` | A | An older version of the six scoring areas | `models` | — |
+| 5 | `business_dimensions` | A | An older version of the six scoring areas · **0 rows: replaced** | `models` | — |
 | 6 | `chronic_state_inference` | A | Rules for telling a long-running problem apart from one bad week | `api/reports` | /app/report, /app/business-dna |
 | 7 | `current_problem_questions` | A | The short set of questions in the 'what's the problem right now' flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
-| 8 | `founder_dimensions` | A | An older way of grouping scores | — | — |
+| 8 | `founder_dimensions` | A | An older way of grouping scores · **0 rows: replaced** | — | — |
 | 9 | `founder_dna_questions` | A | The Founder DNA questions -- the open-ended ones asked before the diagnosis begins | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
 | 10 | `founder_stages` | A | The eight stages a business can be at, from 'just an idea' to 'selling up' | `api/dashboard`, `api/reasoning`, `api/reports` +3 | /app/journey, (server-side, feeds /app/report), /app/report +1 |
 | 11 | `frameworks` | A | Proven frameworks, labelled by stage, industry and underlying cause | `framework_usage`, `models` | /app/frameworks |
@@ -185,79 +185,79 @@ All 105 tables. **Looked after by** is the part of the code that fills the table
 | 29 | `session_state_bands` | A | The overall verdicts a finished diagnosis can land in, and the caution each one ca... | `api/reasoning`, `api/reports` | (server-side, feeds /app/report), /app/report, /app/business-dna |
 | 30 | `stage_diagnosis_logic` | A | Extra rules that apply only at particular stages | `api/reasoning`, `models` | (server-side, feeds /app/report) |
 | 31 | `support_bot_answers` | A | The answers the help assistant gives founders | — | — |
-| 32 | `visual_question_bank` | A | Picture-based questions | `models` | — |
+| 32 | `visual_question_bank` | A | Picture-based questions · **0 rows: not live yet** | `models` | — |
 | 33 | `revoked_tokens` | B | Sign-ins that have been cancelled | `core`, `models` | — |
-| 34 | `founder_context` | C | Background about a founder's circumstances -- where they are, what support they ha... | `models`, `privacy`, `quotes` +1 | /app/profile, /privacy, /admin/privacy +1 |
-| 35 | `founder_dimension_profile` | C | Scores from the older grouping method | — | — |
+| 34 | `founder_context` | C | Background about a founder's circumstances -- where they are, what support they ha... · **0 rows: not live yet** | `models`, `privacy`, `quotes` +1 | /app/profile, /privacy, /admin/privacy +1 |
+| 35 | `founder_dimension_profile` | C | Scores from the older grouping method · **0 rows: replaced** | — | — |
 | 36 | `founder_memory` | C | Things Ally has learned about a founder and should still know next time they talk | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
 | 37 | `founder_memory_events` | C | A history of how that memory changed, so any remembered fact can be traced back to... | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
-| 38 | `founder_settings` | C | A founder's own preferences in the app | `privacy`, `settings` | /app/profile, /privacy, /admin/privacy |
+| 38 | `founder_settings` | C | A founder's own preferences in the app · **0 rows: in use elsewhere** | `privacy`, `settings` | /app/profile, /privacy, /admin/privacy |
 | 39 | `founders` | C | The founder | `api/admin`, `api/current_problem`, `api/dashboard` +19 | /admin/*, /app/current-problem, /app/journey +18 |
-| 40 | `conversations` | D | One chat with Ally -- the thread itself, plus how much of the founder's allowance ... | `api/dashboard`, `achievements`, `admin` +4 | /app/journey, /app/achievements, /admin/* +4 |
-| 41 | `daily_token_usage` | D | Daily totals of AI usage, used for working out what it costs us | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
-| 42 | `file_uploads` | D | Files a founder has attached, and whether we have finished reading them | `ai_chat`, `models` | /app/ally-chat |
-| 43 | `messages` | D | Every individual message in a chat, from the founder and from Ally | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat, /app/profile +2 |
-| 44 | `user_token_usage` | D | How much chat a founder has used each day | `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
-| 45 | `rag_chunks` | E | Those same documents cut into small pieces | `api/ally`, `models` | — |
-| 46 | `rag_documents` | E | The documents Ally is able to look things up in | `api/ally`, `models` | — |
-| 47 | `rag_retrieval_log` | E | What was looked up and what came back, kept so the search can be improved | `models` | — |
-| 48 | `audit_logs` | F | A permanent record of actions taken on founder data | `models`, `services` | — |
-| 49 | `consent_history` | F | Every change to those agreements, never deleted | `models` | — |
-| 50 | `consents` | F | What a founder has agreed to right now | `api/consents`, `consents`, `core` +1 | /guided/welcome, /app/profile |
-| 51 | `cookie_preferences` | F | Cookie choices | `api/consents`, `admin`, `models` | /guided/welcome, /app/profile, /admin/* |
-| 52 | `data_deletion_requests` | F | Requests to delete an account, and where each one is: waiting for a code, inside i... | `models`, `notifications` | /app (global) |
+| 40 | `conversations` | D | One chat with Ally -- the thread itself, plus how much of the founder's allowance ... · **0 rows: in use elsewhere** | `api/dashboard`, `achievements`, `admin` +4 | /app/journey, /app/achievements, /admin/* +4 |
+| 41 | `daily_token_usage` | D | Daily totals of AI usage, used for working out what it costs us · **0 rows: in use elsewhere** | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
+| 42 | `file_uploads` | D | Files a founder has attached, and whether we have finished reading them · **0 rows: in use elsewhere** | `ai_chat`, `models` | /app/ally-chat |
+| 43 | `messages` | D | Every individual message in a chat, from the founder and from Ally · **0 rows: in use elsewhere** | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat, /app/profile +2 |
+| 44 | `user_token_usage` | D | How much chat a founder has used each day · **0 rows: not live yet** | `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
+| 45 | `rag_chunks` | E | Those same documents cut into small pieces · **0 rows: in use elsewhere** | `api/ally`, `models` | — |
+| 46 | `rag_documents` | E | The documents Ally is able to look things up in · **0 rows: in use elsewhere** | `api/ally`, `models` | — |
+| 47 | `rag_retrieval_log` | E | What was looked up and what came back, kept so the search can be improved · **0 rows: not live yet** | `models` | — |
+| 48 | `audit_logs` | F | A permanent record of actions taken on founder data · **0 rows: in use elsewhere** | `models`, `services` | — |
+| 49 | `consent_history` | F | Every change to those agreements, never deleted · **0 rows: in use elsewhere** | `models` | — |
+| 50 | `consents` | F | What a founder has agreed to right now · **0 rows: in use elsewhere** | `api/consents`, `consents`, `core` +1 | /guided/welcome, /app/profile |
+| 51 | `cookie_preferences` | F | Cookie choices · **0 rows: not live yet** | `api/consents`, `admin`, `models` | /guided/welcome, /app/profile, /admin/* |
+| 52 | `data_deletion_requests` | F | Requests to delete an account, and where each one is: waiting for a code, inside i... · **0 rows: not live yet** | `models`, `notifications` | /app (global) |
 | 53 | `founder_consents` | F | The permission records the diagnosis actually checks before it will start: terms, ... | `admin`, `consents`, `privacy` | /admin/*, /guided/welcome, /app/profile +2 |
-| 54 | `privacy_requests` | F | Requests from founders to see, correct or export their data, and how far each one ... | `admin`, `models`, `privacy` +1 | /admin/*, /app/profile, /privacy +1 |
-| 55 | `broadcast_reads` | G | Who has read which broadcast | `admin` | /admin/* |
-| 56 | `broadcasts` | G | Messages sent to many founders at once | `admin` | /admin/* |
-| 57 | `calendar_connections` | G | Outside calendars a founder has connected to Ally | `calendar_sync`, `notifications` | /app/discovery-call, /app (global) |
-| 58 | `coupon_redemptions` | G | Who used which discount code, and when | `coupons` | /app/billing, /admin/coupons |
-| 59 | `coupons` | G | Discount codes and the rules attached to them | `coupons` | /app/billing, /admin/coupons |
-| 60 | `credit_transactions` | G | A running list of every credit added, spent or adjusted | `admin`, `credits` | /admin/*, /app/billing, /admin/users/:id |
+| 54 | `privacy_requests` | F | Requests from founders to see, correct or export their data, and how far each one ... · **0 rows: in use elsewhere** | `admin`, `models`, `privacy` +1 | /admin/*, /app/profile, /privacy +1 |
+| 55 | `broadcast_reads` | G | Who has read which broadcast · **0 rows: not live yet** | `admin` | /admin/* |
+| 56 | `broadcasts` | G | Messages sent to many founders at once · **0 rows: not live yet** | `admin` | /admin/* |
+| 57 | `calendar_connections` | G | Outside calendars a founder has connected to Ally · **0 rows: not live yet** | `calendar_sync`, `notifications` | /app/discovery-call, /app (global) |
+| 58 | `coupon_redemptions` | G | Who used which discount code, and when · **0 rows: not live yet** | `coupons` | /app/billing, /admin/coupons |
+| 59 | `coupons` | G | Discount codes and the rules attached to them · **0 rows: not live yet** | `coupons` | /app/billing, /admin/coupons |
+| 60 | `credit_transactions` | G | A running list of every credit added, spent or adjusted · **0 rows: in use elsewhere** | `admin`, `credits` | /admin/*, /app/billing, /admin/users/:id |
 | 61 | `direct_signup_capacity` | G | How many sign-up places are still free | `api/waitlist`, `models`, `services` | /, /admin/waitlist |
-| 62 | `discovery_calls` | G | Booked calls, their time slots and their status | `api/admin`, `api/dashboard`, `api/discovery` +4 | /admin/*, /app/journey, /app/discovery-call +3 |
-| 63 | `feature_flag_overrides` | G | The same switches, set differently for one founder | `admin` | /admin/* |
-| 64 | `feature_flags` | G | Switches that turn features on and off for everybody at once | `admin` | /admin/* |
-| 65 | `gateway_plans` | G | The payment provider's own plan records, matched to ours | `payments` | /app/billing |
+| 62 | `discovery_calls` | G | Booked calls, their time slots and their status · **0 rows: in use elsewhere** | `api/admin`, `api/dashboard`, `api/discovery` +4 | /admin/*, /app/journey, /app/discovery-call +3 |
+| 63 | `feature_flag_overrides` | G | The same switches, set differently for one founder · **0 rows: not live yet** | `admin` | /admin/* |
+| 64 | `feature_flags` | G | Switches that turn features on and off for everybody at once · **0 rows: in use elsewhere** | `admin` | /admin/* |
+| 65 | `gateway_plans` | G | The payment provider's own plan records, matched to ours · **0 rows: not live yet** | `payments` | /app/billing |
 | 66 | `launch_state` | G | Where the public launch has got to -- armed, counting down, launched or stopped --... | `launch`, `models` | /, /admin/launch |
-| 67 | `notifications` | G | Notifications waiting for, or already sent to, a founder | `models`, `notifications`, `privacy` +2 | /app (global), /app/profile, /privacy +1 |
-| 68 | `payments` | G | Payment attempts, and whether each one worked | `core`, `models`, `payments` +1 | /app/billing |
-| 69 | `plan_call_usage` | G | Calls used up against a plan's allowance | `plans` | /app/plan, /app/billing |
-| 70 | `report_shares` | G | Secret links that let a founder show their report to somebody who does not have an... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 71 | `subscriptions` | G | A founder's plan and where its billing stands | `api/plans`, `admin`, `models` +2 | /app/plan, /app/billing, /admin/* +1 |
-| 72 | `unbilled_usage` | G | Usage that has happened but has not been charged for yet | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
+| 67 | `notifications` | G | Notifications waiting for, or already sent to, a founder · **0 rows: in use elsewhere** | `models`, `notifications`, `privacy` +2 | /app (global), /app/profile, /privacy +1 |
+| 68 | `payments` | G | Payment attempts, and whether each one worked · **0 rows: not live yet** | `core`, `models`, `payments` +1 | /app/billing |
+| 69 | `plan_call_usage` | G | Calls used up against a plan's allowance · **0 rows: in use elsewhere** | `plans` | /app/plan, /app/billing |
+| 70 | `report_shares` | G | Secret links that let a founder show their report to somebody who does not have an... · **0 rows: in use elsewhere** | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 71 | `subscriptions` | G | A founder's plan and where its billing stands · **0 rows: not live yet** | `api/plans`, `admin`, `models` +2 | /app/plan, /app/billing, /admin/* +1 |
+| 72 | `unbilled_usage` | G | Usage that has happened but has not been charged for yet · **0 rows: not live yet** | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
 | 73 | `waitlist_registrations` | G | People on the waiting list, and whether they have been approved | `api/admin`, `models`, `services` | /admin/* |
-| 74 | `waitlist_slot_openings` | G | Batches of waiting-list places opened up by an admin | `models`, `services` | — |
-| 75 | `admin_audit_log` | H | A permanent record of what staff did in the admin panel | `admin` | /admin/* |
-| 76 | `admin_notes` | H | Staff notes about a founder | `models` | — |
-| 77 | `analytics_events` | H | Records of how the product is being used | `models` | — |
-| 78 | `founder_feedback` | H | Feedback a founder sent us, and what they were looking at when they sent it | `api/feedback`, `admin`, `eval` +2 | /app/feedback, /admin/*, (offline, no screen) +3 |
+| 74 | `waitlist_slot_openings` | G | Batches of waiting-list places opened up by an admin · **0 rows: not live yet** | `models`, `services` | — |
+| 75 | `admin_audit_log` | H | A permanent record of what staff did in the admin panel · **0 rows: in use elsewhere** | `admin` | /admin/* |
+| 76 | `admin_notes` | H | Staff notes about a founder · **0 rows: not live yet** | `models` | — |
+| 77 | `analytics_events` | H | Records of how the product is being used · **0 rows: not live yet** | `models` | — |
+| 78 | `founder_feedback` | H | Feedback a founder sent us, and what they were looking at when they sent it · **0 rows: in use elsewhere** | `api/feedback`, `admin`, `eval` +2 | /app/feedback, /admin/*, (offline, no screen) +3 |
 | 79 | `llm_call_log` | H | Every request we make to an AI model: which job it was for, which model answered, ... | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat |
-| 80 | `support_bot_misses` | H | Questions the help assistant could not answer, so the missing answers can be written | `api/admin` | /admin/* |
+| 80 | `support_bot_misses` | H | Questions the help assistant could not answer, so the missing answers can be written · **0 rows: not live yet** | `api/admin` | /admin/* |
 | 81 | `webhook_logs` | H | Messages sent to us by outside services, and what we did with each one | `api/webhooks`, `models` | (inbound, no screen) |
 | 82 | `answers` | I | Every answer a founder gave, marked green, amber or red, together with the reasoni... | `api/current_problem`, `api/diagnosis`, `api/founder_dna` +5 | /app/current-problem, /app/diagnosis, /app/thinking +10 |
 | 83 | `current_problem_answers` | I | Answers from the 'what's the problem right now' flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
 | 84 | `detected_root_causes` | I | The final ranked list of deeper causes for one diagnosis | `api/diagnosis`, `api/reports`, `eval` +2 | /app/diagnosis, /app/thinking, /app/report +5 |
 | 85 | `founder_dna_answers` | I | Answers to the Founder DNA questions | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
 | 86 | `founder_reports` | I | The report the founder reads: scores, verdicts, the written explanation, and the a... | `api/dashboard`, `api/feedback`, `api/reasoning` +7 | /app/journey, /app/feedback, (server-side, feeds /app/report) +8 |
-| 87 | `founder_visual_choices` | I | Answers to picture-based questions | `models` | — |
+| 87 | `founder_visual_choices` | I | Answers to picture-based questions · **0 rows: not live yet** | `models` | — |
 | 88 | `internal_intelligence_reports` | I | A second report on the same diagnosis, for staff only | `models` | — |
-| 89 | `session_context_facts` | I | Things learned during this one diagnosis only -- for example, that a question abou... | — | — |
+| 89 | `session_context_facts` | I | Things learned during this one diagnosis only -- for example, that a question abou... · **0 rows: normal** | — | — |
 | 90 | `sessions` | I | One diagnosis | `api/dashboard`, `api/diagnosis`, `api/feedback` +6 | /app/journey, /app/diagnosis, /app/thinking +9 |
 | 91 | `stage_assessments` | I | What stage we judged the business to be at | `api/dashboard`, `models`, `privacy` | /app/journey, /app/profile, /privacy +1 |
-| 92 | `achievements` | J | Milestones a founder has unlocked | `achievements` | /app/achievements |
-| 93 | `daily_actions` | J | The 'plan your day' list -- what a founder means to do today, and whether it got done | `api/dashboard`, `models` | /app/journey |
-| 94 | `founder_daily_quotes` | J | The two lines chosen for each founder each night | `quotes` | /app/journey |
-| 95 | `founder_goals` | J | Goals a founder set outside of a formal plan | `founder_goals` | /app/goals |
-| 96 | `framework_usage` | J | Which frameworks a founder has already used, so better ones can be suggested next ... | `framework_usage` | /app/frameworks |
-| 97 | `planning_goals` | J | Goals inside a plan | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
-| 98 | `planning_plans` | J | A plan a founder is working through | `planning`, `privacy` | /app/next-steps, /app/goals, /app/profile +2 |
-| 99 | `planning_reminders` | J | Reminders attached to a task | `planning` | /app/next-steps, /app/goals |
-| 100 | `planning_tasks` | J | Tasks under a goal, with their status and due dates | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
-| 101 | `suggestion_feedback` | J | Whether a suggestion was useful, used to make later ones better | `ai_chat`, `models` | /app/ally-chat |
-| 102 | `suggestions` | J | Suggestions made to a founder, each with the reason behind it | `ai_chat`, `models`, `notifications` | /app/ally-chat, /app (global) |
-| 103 | `vision_summary` | J | The finished result of that exercise, pulled together | `vision` | /app/vision |
-| 104 | `vision_territories` | J | The separate parts of the Vision exercise | `vision` | /app/vision |
+| 92 | `achievements` | J | Milestones a founder has unlocked · **0 rows: not live yet** | `achievements` | /app/achievements |
+| 93 | `daily_actions` | J | The 'plan your day' list -- what a founder means to do today, and whether it got done · **0 rows: not live yet** | `api/dashboard`, `models` | /app/journey |
+| 94 | `founder_daily_quotes` | J | The two lines chosen for each founder each night · **0 rows: not live yet** | `quotes` | /app/journey |
+| 95 | `founder_goals` | J | Goals a founder set outside of a formal plan · **0 rows: not live yet** | `founder_goals` | /app/goals |
+| 96 | `framework_usage` | J | Which frameworks a founder has already used, so better ones can be suggested next ... · **0 rows: not live yet** | `framework_usage` | /app/frameworks |
+| 97 | `planning_goals` | J | Goals inside a plan · **0 rows: in use elsewhere** | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
+| 98 | `planning_plans` | J | A plan a founder is working through · **0 rows: in use elsewhere** | `planning`, `privacy` | /app/next-steps, /app/goals, /app/profile +2 |
+| 99 | `planning_reminders` | J | Reminders attached to a task · **0 rows: not live yet** | `planning` | /app/next-steps, /app/goals |
+| 100 | `planning_tasks` | J | Tasks under a goal, with their status and due dates · **0 rows: in use elsewhere** | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
+| 101 | `suggestion_feedback` | J | Whether a suggestion was useful, used to make later ones better · **0 rows: in use elsewhere** | `ai_chat`, `models` | /app/ally-chat |
+| 102 | `suggestions` | J | Suggestions made to a founder, each with the reason behind it · **0 rows: in use elsewhere** | `ai_chat`, `models`, `notifications` | /app/ally-chat, /app (global) |
+| 103 | `vision_summary` | J | The finished result of that exercise, pulled together · **0 rows: not live yet** | `vision` | /app/vision |
+| 104 | `vision_territories` | J | The separate parts of the Vision exercise · **0 rows: not live yet** | `vision` | /app/vision |
 | 105 | `alembic_version` | K | A single row saying which version of the database structure this copy is on | — | — |
 
 ---
@@ -745,7 +745,7 @@ Sign-ins that have been cancelled. Checking this list is what stops an old sign-
 
 | | |
 | --- | --- |
-| Rows in this copy | 520 |
+| Rows in this copy | 552 |
 | Fields | 3 |
 | Protective code layer | yes (`RevokedTokenRow`) |
 | Used by | `core`, `models` |
