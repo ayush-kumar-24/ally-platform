@@ -179,10 +179,40 @@ jobs:
       - name: Finish the migrations
         run: alembic upgrade head
 
-      - name: Load the full reference dump
+      # The six tables the migrations are AHEAD of the snapshot on, skipped --
+      # this is the stopgap RESTORE.md documents under "The stopgap, and what
+      # it costs", not an invention of this file.
+      #
+      # Step 4 of the rebuild does `delete from <table>` and reloads from a
+      # snapshot last taken 2026-09-17. Everything seeded after that date is
+      # destroyed by the reload. For the question bank that is not a subtlety:
+      # 18_questions.sql writes 19 columns and the live table has 26, so the
+      # reload silently NULLs min_team_size, max_team_size, requires_trading,
+      # requires_operating_role, requires_multiple_locations and
+      # industry_relevance -- every gating column the engine uses to decide
+      # who gets asked what. A solo founder gets the questions written for a
+      # company with a leadership team, and nothing errors, because the gates
+      # fail open by design.
+      #
+      # Measured on this suite: loading the snapshot as documented gives 3,340
+      # questions, 0 with a team size, and 4 industries, and 29 tests fail.
+      # Skipping these six gives 5,360 questions, 569 sized, 30 industries,
+      # and 5 fail. The skipped files are not dropped data -- the migrations
+      # seed those tables more completely than the snapshot holds them.
+      #
+      # THIS IS NOT THE FIX. RESTORE.md is explicit that the only real fix is
+      # re-running the dump against the live database, which has both sets
+      # reconciled and would need no skip list at all. Until that happens this
+      # job tests against a database that is good enough to exercise the
+      # engine and not good enough to judge a recommendation -- and the five
+      # remaining failures are exactly that gap, left failing rather than
+      # silenced, so re-running the dump stays visibly overdue.
+      - name: Load the reference dump
         run: |
+          skip="industries problems root_causes interventions questions question_tag_mapping"
           for f in data/reference/[0-9][0-9]_*.sql; do
             t=$(basename "$f" .sql | sed 's/^[0-9]*_//')
+            case " $skip " in *" $t "*) echo "  skip $t (migrations are ahead)"; continue;; esac
             echo "  $t"
             psql "$PSQL_URL" -q -v ON_ERROR_STOP=1 \
               -c "set session_replication_role=replica;" \
