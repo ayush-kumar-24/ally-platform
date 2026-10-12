@@ -1,1090 +1,1115 @@
-# Founder Alley — Database Entity Mapping and Domain Model
+# Founder Alley — What Each Part of the Database Is For
+
+### The plain-English guide to how a founder's information moves through Ally
 
 **GoXL Consulting Solutions Pvt. Ltd.**  
 *Clarity Before Action*
 
 CONFIDENTIAL — INTERNAL USE ONLY
 
-Version 2 · 105 tables · complete reference
+Version 2 · 105 tables · written for everybody, not only engineers
 
 | | |
 | --- | --- |
-| **Schema revision** | `5b8e2f4a7c19` (Alembic head) |
-| **Generated** | 2026-10-09 06:46:59 |
-| **Companion document** | Entity Relationship Diagram (`ER_Diagram.md`) — field-level detail for every table |
-| **Supersedes** | Database Entity Mapping, July 2026 (47 tables) |
+| **Database version** | `5b8e2f4a7c19` |
+| **Written on** | 2026-10-11 |
+| **Companion document** | Database Structure — the exact fields inside every table |
+| **Replaces** | Database Entity Mapping, July 2026 (47 tables) |
 
-This document is about **meaning**. For each entity: what it is, which part of the application writes it, which reads it, and which screen it reaches. The ER document is the field-level companion — types, keys and constraints live there and are not repeated here.
+## Start here: what this document is for
 
-## What changed since the July 2026 version
+The companion document lists every field in the database. **This one explains what it all means.** For each table it answers four questions a new joiner actually asks:
 
-- **47 tables became 105.** Whole domains are new: Founder DNA, planning and goals, vision, credits and coupons, feature flags, broadcasts, the launch state machine, the support bot, and the LLM call log.
-- **The question bank grew from 208 rows to 7,190**, gained a fourth stage group (Exit) and six scope columns that decide which founders may be asked what.
-- **A mandatory phase was added between onboarding and diagnosis.** Founder DNA resolves fifteen dimensions, and `POST /diagnosis/start` refuses until it is complete. Any description of the journey that goes straight from onboarding to diagnosis is now wrong.
-- **The RLS position has changed and is no longer uniform.** The previous document stated RLS was enabled on all 47 tables. See the access section below, which reports what is actually true and where it differs by environment.
+1. What is this, in one sentence?
+2. Which part of Ally fills it in?
+3. Which screens does it show up on?
+4. What breaks if it goes wrong — what depends on it?
 
-## The domain model
+You do not need to be technical to read it. Where a technical term is unavoidable it is explained the first time it appears.
 
-The 105 tables fall into 11 clusters. Read this as the shape of the system before the table-by-table detail.
+**One thing to know before you start: many tables show 0 rows.** The figures come from a test copy of the database that holds almost no founder data, so 58 of the 105 tables are empty in it. **A 0 does not mean a feature is unused** — chat reads 0 here and has 133 messages in a copy with real usage. Every empty table below carries a short note saying which of three reasons applies: in real use, not switched on yet, or replaced by something newer. The companion document lists them all with the real figures.
 
-**Part A — Pre-filled Intelligence** · 32 tables · 39,974 rows
+## What has changed since July 2026
 
-Populated before any founder signs up. Read-only during a live session. This is the content the engine reasons over -- the question bank, the problem and root-cause library, the industry and scoring reference data.
+- **47 tables became 105.** Whole areas of the product did not exist yet: Founder DNA, plans and goals, the vision exercise, credits and discount codes, feature switches, broadcasts, launch controls, the help assistant, and the record of what we spend on AI.
+- **The question bank went from 208 questions to 7,190**, gained a fourth set for founders preparing to sell up, and gained six rules that decide who should and should not be asked each question.
+- **A whole new stage was added to the journey.** Founder DNA now sits between onboarding and the diagnosis, and the diagnosis will not start until it is finished. Any description of the journey that goes straight from signing up to the diagnosis is now out of date.
+- **Who can see what is no longer the same everywhere.** The last version said every table was locked down. That is no longer true, and it now differs between the three copies of the database. The section on access below says exactly what was measured and where.
 
-**Part B — Authentication** · 1 table · 520 rows
+## The eleven groups, and what each is for
 
-Identity. Managed by the configured auth provider; the application stores only the link to it.
+The 105 tables fall into 11 groups. Read this first — it is the shape of the whole thing before any detail.
 
-**Part C — Profile and Onboarding** · 6 tables · 64 rows
+**Group A — The reference library** · 32 tables · 39,974 rows · 4 empty here
 
-Who the founder is and what they told us before any diagnosis ran. Every later phase reads from here.
+Everything that is loaded in before any founder signs up, and read but never changed while a diagnosis runs. This is the material the engine reasons with: the questions it can ask, the problems and causes it knows about, and the benchmarks it compares a business against.
 
-**Part D — Chat and Conversation** · 5 tables · 0 rows
+**Group B — Signing in** · 1 table · 520 rows
 
-Ally Chat: the conversation container, the messages in it, and the token accounting that bounds it.
+Who somebody is. Handled by an outside sign-in service; we only keep the link to it, never a password.
 
-**Part E — Retrieval (RAG)** · 3 tables · 0 rows
+**Group C — The founder and their profile** · 6 tables · 64 rows · 3 empty here
 
-The document corpus Ally retrieves from, its chunk-level embeddings, and the retrieval audit trail.
+Who the founder is and everything they told us before any diagnosis ran. Every later stage reads from here.
 
-**Part F — Consent and Data Protection (DPDP)** · 7 tables · 31 rows
+**Group D — Chat with Ally** · 5 tables · 0 rows · 5 empty here
 
-What the founder agreed to, when, and the machinery that honours a withdrawal or a deletion request.
+The Ally Chat conversations, the messages inside them, and the running count of how much of a founder's allowance they have used.
 
-**Part G — Platform** · 20 tables · 3 rows
+**Group E — Looking things up** · 3 tables · 0 rows · 3 empty here
 
-Notifications, commerce and scheduling -- everything around the product rather than inside it.
+The documents Ally can search when it needs background, broken into small pieces so a search can find the right passage rather than the whole file.
 
-**Part H — Admin and Operations** · 7 tables · 640 rows
+**Group F — Permission and privacy** · 7 tables · 31 rows · 6 empty here
 
-Staff-facing records and the operational telemetry behind the admin panel. Not founder-readable.
+What a founder has agreed to, when they agreed to it, and the machinery that honours it if they change their mind or ask to be deleted.
 
-**Part I — Diagnosis Engine** · 10 tables · 1,172 rows
+**Group G — The business around the product** · 20 tables · 3 rows · 17 empty here
 
-The live session and everything it produces. This is the USP: the session state, every graded answer, the reasoning output and the two reports built from it.
+Plans and payments, notifications, bookings, discount codes, feature switches and the launch controls. Everything that surrounds the product rather than sitting inside it.
 
-**Part J — Planning, Goals and Vision** · 13 tables · 0 rows
+**Group H — Staff tools and monitoring** · 7 tables · 640 rows · 5 empty here
 
-What the founder does with the report: plans, goals, tasks, reminders and the longer-range vision work.
+Records only staff can see, and the measurements behind the admin panel. No founder can reach anything in this group.
 
-**Part K — Schema Management** · 1 table · 1 row
+**Group I — The diagnosis itself** · 10 tables · 1,172 rows · 2 empty here
 
-Not application data. Listed for completeness because it exists in every environment and is the first thing to check when two databases disagree.
+The live diagnosis and everything it produces. This is the heart of the product: how far a diagnosis has got, every answer and its mark, the conclusions drawn, and the two reports written from them.
 
-Two relationships hold the whole thing together. **`founders` is the hub**: almost every founder-scoped table carries a `founder_id` and cascades from it, which is what makes a deletion request executable in the first place. **`sessions` is the second hub**: the diagnosis, its answers, its reasoning output and both reports all hang off one session row, so a session is the unit a diagnosis can be reasoned about, re-run or thrown away as a whole.
+**Group J — What the founder does next** · 13 tables · 0 rows · 13 empty here
+
+What happens after the report: plans, goals, tasks, reminders, daily actions and the longer-term vision work.
+
+**Group K — Housekeeping** · 1 table · 1 row
+
+Not information about founders or the product. One row recording which version of the structure this copy of the database is on -- the first thing to check when two copies disagree.
+
+**Two tables hold the whole thing together.**
+
+`founders` is the centre. Almost everything about a person points back at their row in it, and is set to be deleted along with it. That is precisely what makes "delete my account" work as a single, reliable action rather than a hunt through a hundred tables.
+
+`sessions` is the second centre. One diagnosis is one row in it, and the answers, the conclusions and both reports all hang off that row. That is why a diagnosis can be looked at, re-run, or thrown away as one whole thing.
 
 ## The founder data lifecycle
 
 The path a founder's data actually travels, in order. Each step names the tables it writes.
 
-**1. Sign-up** — The identity provider issues a token; the application stores only the link to it.
+**1. Signing up** — An outside sign-in service checks who they are. We store only the link to it, never a password.
 
   Writes: `founders`, `revoked_tokens`
 
-**2. Consent** — Terms and privacy are accepted, and the diagnosis opt-in is taken separately. Both are recorded; the diagnosis gate reads the second one and fails closed when it is absent.
+**2. Giving permission** — They accept the terms and privacy notice. Running a diagnosis needs its own separate yes, which is asked for on its own. Both are recorded, and the diagnosis checks for the second one -- if there is no record, it will not start.
 
   Writes: `founder_consents`, `consents`, `consent_history`
 
-**3. Onboarding** — Four sections write the profile: stage and experience, what the founder is building, what they know, where they are headed. Required fields differ by path and stage, and `profile_completed` is computed from that set rather than set by hand.
+**3. Onboarding** — Four short sections build the profile: what stage they are at and how experienced they are, what they are building, what they already know about it, and where they want to get to. Which answers are required depends on their stage, and whether onboarding counts as finished is worked out from that -- never ticked by hand.
 
   Writes: `founders`, `founder_context`
 
-**4. Founder DNA** — Fifteen dimensions resolved from a narrative question bank. The diagnosis will not open until every one is resolved.
+**4. Founder DNA** — Fifteen traits settled through open-ended questions about the founder rather than the business. The diagnosis will not open until all fifteen are settled.
 
   Writes: `founder_dna_answers`, `founders`
 
   Reads: `founder_dna_questions`
 
-**5. Diagnosis** — A session is opened against the stage's question budget. Each question is chosen by the six scope axes and each answer is graded green, amber or red.
+**5. The diagnosis** — A diagnosis begins, with a question budget set by the founder's stage -- 14 questions at idea stage, up to 32 for an established business. Each question is chosen by the six rules about who it suits, and each answer is marked green, amber or red.
 
   Writes: `sessions`, `answers`, `session_context_facts`
 
   Reads: `questions`, `question_industry_mapping`, `founder_stages`
 
-**6. Reasoning** — The graded session is scored per pillar, a stage is assessed, root causes are ranked and an archetype is resolved.
+**6. Working out what it means** — The finished diagnosis is scored across the six areas, the business's stage is judged, the likely deeper causes are ranked, and a founder type is settled on.
 
   Writes: `stage_assessments`, `detected_root_causes`
 
   Reads: `archetypes`, `root_causes`, `root_cause_weights`, `scoring_rules`
 
-**7. Report** — Two reports are written from the same session: the founder-facing Clarity Report and the staff-only intelligence layer.
+**7. The report** — Two reports are written from the same diagnosis: the one the founder reads, and a more detailed one only staff can see.
 
   Writes: `founder_reports`, `internal_intelligence_reports`, `report_shares`
 
-**8. Acting on it** — The founder turns the report into plans, goals and daily actions, and Ally proposes suggestions against them.
+**8. Acting on it** — The founder turns the report into plans, goals and daily actions, and Ally suggests things against them.
 
   Writes: `planning_plans`, `planning_goals`, `planning_tasks`, `daily_actions`, `suggestions`
 
   Reads: `interventions`, `frameworks`
 
-**9. Withdrawal or deletion** — Restricting processing stops every route that would call an LLM. A deletion request runs a state machine from OTP through a grace period to execution.
+**9. Changing their mind, or leaving** — Asking us to stop using AI on their data switches off everything that would call an AI for them. Asking to be deleted starts a sequence: confirm by code, wait out a cooling-off period, then delete.
 
   Writes: `privacy_requests`, `data_deletion_requests`, `founders`
 
-The order matters in two places that are enforced rather than conventional. Onboarding must complete before Founder DNA can start, and Founder DNA must complete before a diagnosis can start — five separate gates sit on `POST /diagnosis/start`: plan entitlement, profile completion, diagnosis consent, AI-processing permission, and Founder DNA completion.
+**The order is enforced, not just conventional.** Onboarding has to be finished before Founder DNA can start, and Founder DNA has to be finished before a diagnosis can start. Five separate checks sit in front of the diagnosis and it will refuse to begin unless all five pass:
 
-## Complete entity mapping
+1. The founder's plan includes a diagnosis
+2. Onboarding is complete
+3. They have given permission for a diagnosis specifically
+4. They have not asked us to stop processing their data with AI
+5. Founder DNA is finished
 
-All 105 entities. **Owned by** is the application area that writes the table; **Reaches** is the screen or screens where it surfaces.
+Worth knowing because it is a common surprise: four of those five can be found by reading the code, and the fifth only shows up when you actually try to start a diagnosis.
 
-| # | Entity | Part | Purpose | Owned by | Reaches |
+## Every table, and where it is used
+
+All 105 tables. **Looked after by** is the part of the code that fills the table in. **Shows up on** is the screens where that information is involved — see the note at the end about what that does and does not mean.
+
+| # | Table | Group | What it holds | Looked after by | Shows up on |
 | --: | --- | --- | --- | --- | --- |
-| 1 | `agent_interpretations` | A | Maps a founder's own statement to the probe worth asking and the root cause it may... | `models` | — |
-| 2 | `archetypes` | A | The founder archetypes a session can resolve to | `api/reasoning`, `models` | (server-side, feeds /app/report) |
-| 3 | `behaviour_patterns` | A | Founder behaviour and communication patterns, embedded, used to characterise how s... | `api/reasoning`, `models` | (server-side, feeds /app/report) |
-| 4 | `blind_spots` | A | Blind-spot patterns -- the things founders systematically cannot see about their o... | `api/reasoning`, `models` | (server-side, feeds /app/report) |
-| 5 | `business_dimensions` | A | Superseded by `readiness_pillars`, which the comment on that table records | `models` | — |
-| 6 | `chronic_state_inference` | A | Rules for inferring a chronic (rather than momentary) state from a session | `api/reports` | /app/report, /app/business-dna |
-| 7 | `current_problem_questions` | A | The short question set for the Current Problem flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
-| 8 | `founder_dimensions` | A | Legacy dimension definitions, superseded | — | — |
-| 9 | `founder_dna_questions` | A | The Founder DNA question bank: narrative questions grouped by dimension and stage ... | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
-| 10 | `founder_stages` | A | The eight lifecycle stages, in order, each with its entry and exit criteria, typic... | `api/dashboard`, `api/reasoning`, `api/reports` +3 | /app/journey, (server-side, feeds /app/report), /app/report +1 |
-| 11 | `frameworks` | A | Validated frameworks, linked to stage, industry and root cause | `framework_usage`, `models` | /app/frameworks |
-| 12 | `industries` | A | The thirty industry verticals, each with diagnostic weights and benchmarks | `api/diagnosis`, `models`, `repositories` | /app/diagnosis, /app/thinking |
-| 13 | `industry_stage_thresholds` | A | Revenue thresholds (INR) per stage per industry | `models` | — |
-| 14 | `interventions` | A | Frameworks and next steps per pain point -- the raw material the report's recommen... | `api/ally`, `api/knowledge`, `api/reasoning` +2 | /app/knowledge/:section, (server-side, feeds /app/report), /app/report +1 |
-| 15 | `model_task_routing` | A | Which LLM provider and model serves each of the twelve named tasks | `api/founder_dna`, `models`, `services` | /app/founder-dna, /app/founder-dna-journey |
-| 16 | `notification_types` | A | The catalogue of notification kinds the platform can send | `notifications`, `services` | /app (global) |
-| 17 | `problem_stage_mapping` | A | Which problems are plausible at which stage | `models` | — |
-| 18 | `problems` | A | The pain-point library | `api/diagnosis`, `api/knowledge`, `api/reasoning` +1 | /app/diagnosis, /app/thinking, /app/knowledge/:section +1 |
-| 19 | `prompt_library` | A | LLM prompts held as data rather than in code, so wording can be changed without a ... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 20 | `psychological_state_signals` | A | The signals that indicate a founder's psychological state, used to decide whether ... | `api/reasoning` | (server-side, feeds /app/report) |
-| 21 | `question_industry_mapping` | A | Links a question to an industry and stage | `api/diagnosis` | /app/diagnosis, /app/thinking |
-| 22 | `question_tag_mapping` | A | Many-to-many link between questions and tags | `models` | — |
-| 23 | `question_tags` | A | Tag vocabulary for categorising questions | `models` | — |
-| 24 | `questions` | A | The diagnosis question bank | `api/admin`, `api/current_problem`, `api/diagnosis` +6 | /admin/*, /app/current-problem, /app/diagnosis +10 |
-| 25 | `readiness_pillars` | A | The six scoring dimensions of the Business Health Score | `api/reasoning`, `api/reports`, `models` +1 | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 26 | `root_cause_weights` | A | Stage-adjusted probability multipliers | `api/knowledge`, `api/reasoning`, `models` | /app/knowledge/:section, (server-side, feeds /app/report) |
-| 27 | `root_causes` | A | The root-cause library: what sits underneath a problem, with a confidence weight a... | `api/ally`, `api/diagnosis`, `api/knowledge` +2 | /app/diagnosis, /app/thinking, /app/knowledge/:section +1 |
-| 28 | `scoring_rules` | A | Configurable scoring thresholds, weights and multipliers, held as data so grading ... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 29 | `session_state_bands` | A | The bands a whole session's state can fall into, and the caveat each band carries ... | `api/reasoning`, `api/reports` | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 30 | `stage_diagnosis_logic` | A | Stage-specific diagnosis logic held as data | `api/reasoning`, `models` | (server-side, feeds /app/report) |
-| 31 | `support_bot_answers` | A | Founder-facing help content for the support bot, one row per question | — | — |
-| 32 | `visual_question_bank` | A | Image-based questions | `models` | — |
-| 33 | `revoked_tokens` | B | Session tokens that have been explicitly revoked, so a logout or a forced sign-out... | `core`, `models` | — |
-| 34 | `founder_context` | C | Inferred geographic, economic and network context per founder -- the circumstances... | `models`, `privacy`, `quotes` +1 | /app/profile, /privacy, /admin/privacy +1 |
-| 35 | `founder_dimension_profile` | C | Legacy per-founder dimension scores, superseded | — | — |
-| 36 | `founder_memory` | C | Durable facts Ally has learned about a founder, carried across conversations | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
-| 37 | `founder_memory_events` | C | The append-only log of how that memory changed, so a remembered fact can be traced... | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
-| 38 | `founder_settings` | C | Per-founder application settings | `privacy`, `settings` | /app/profile, /privacy, /admin/privacy |
+| 1 | `agent_interpretations` | A | Links something a founder says to the follow-up worth asking, and to what it might... | `models` | — |
+| 2 | `archetypes` | A | The founder types a diagnosis can conclude somebody is | `api/reasoning`, `models` | (server-side, feeds /app/report) |
+| 3 | `behaviour_patterns` | A | Patterns in how founders behave and communicate -- how somebody is working, rather... | `api/reasoning`, `models` | (server-side, feeds /app/report) |
+| 4 | `blind_spots` | A | Common things founders cannot see about their own business | `api/reasoning`, `models` | (server-side, feeds /app/report) |
+| 5 | `business_dimensions` | A | An older version of the six scoring areas | `models` | — |
+| 6 | `chronic_state_inference` | A | Rules for telling a long-running problem apart from one bad week | `api/reports` | /app/report, /app/business-dna |
+| 7 | `current_problem_questions` | A | The short set of questions in the 'what's the problem right now' flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
+| 8 | `founder_dimensions` | A | An older way of grouping scores | — | — |
+| 9 | `founder_dna_questions` | A | The Founder DNA questions -- the open-ended ones asked before the diagnosis begins | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
+| 10 | `founder_stages` | A | The eight stages a business can be at, from 'just an idea' to 'selling up' | `api/dashboard`, `api/reasoning`, `api/reports` +3 | /app/journey, (server-side, feeds /app/report), /app/report +1 |
+| 11 | `frameworks` | A | Proven frameworks, labelled by stage, industry and underlying cause | `framework_usage`, `models` | /app/frameworks |
+| 12 | `industries` | A | The thirty industries a founder can choose from, each with its own benchmarks | `api/diagnosis`, `models`, `repositories` | /app/diagnosis, /app/thinking |
+| 13 | `industry_stage_thresholds` | A | What counts as small, medium or large revenue in each industry at each stage, in r... | `models` | — |
+| 14 | `interventions` | A | Suggested actions and frameworks for each problem | `api/ally`, `api/knowledge`, `api/reasoning` +2 | /app/knowledge/:section, (server-side, feeds /app/report), /app/report +1 |
+| 15 | `model_task_routing` | A | Which AI model does which job | `api/founder_dna`, `models`, `services` | /app/founder-dna, /app/founder-dna-journey |
+| 16 | `notification_types` | A | The list of notifications the product is able to send | `notifications`, `services` | /app (global) |
+| 17 | `problem_stage_mapping` | A | Says which problems make sense at which stage, so someone with an idea is never ma... | `models` | — |
+| 18 | `problems` | A | A library of problems a founder might have | `api/diagnosis`, `api/knowledge`, `api/reasoning` +1 | /app/diagnosis, /app/thinking, /app/knowledge/:section +1 |
+| 19 | `prompt_library` | A | The instructions we give the AI, kept as data so the wording can be improved witho... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 20 | `psychological_state_signals` | A | The signs that tell us how a founder is coping | `api/reasoning` | (server-side, feeds /app/report) |
+| 21 | `question_industry_mapping` | A | Says which questions belong to which industry and stage | `api/diagnosis` | /app/diagnosis, /app/thinking |
+| 22 | `question_tag_mapping` | A | Joins questions to their labels | `models` | — |
+| 23 | `question_tags` | A | Short labels used to group questions | `models` | — |
+| 24 | `questions` | A | Every question the diagnosis can ask | `api/admin`, `api/current_problem`, `api/diagnosis` +6 | /admin/*, /app/current-problem, /app/diagnosis +10 |
+| 25 | `readiness_pillars` | A | The six areas we score a business on | `api/reasoning`, `api/reports`, `models` +1 | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 26 | `root_cause_weights` | A | How likely each deeper reason is at each stage | `api/knowledge`, `api/reasoning`, `models` | /app/knowledge/:section, (server-side, feeds /app/report) |
+| 27 | `root_causes` | A | A library of the deeper reasons behind those problems -- the cause under the symptom | `api/ally`, `api/diagnosis`, `api/knowledge` +2 | /app/diagnosis, /app/thinking, /app/knowledge/:section +1 |
+| 28 | `scoring_rules` | A | The numbers used when marking answers -- cut-offs, weights, multipliers | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 29 | `session_state_bands` | A | The overall verdicts a finished diagnosis can land in, and the caution each one ca... | `api/reasoning`, `api/reports` | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 30 | `stage_diagnosis_logic` | A | Extra rules that apply only at particular stages | `api/reasoning`, `models` | (server-side, feeds /app/report) |
+| 31 | `support_bot_answers` | A | The answers the help assistant gives founders | — | — |
+| 32 | `visual_question_bank` | A | Picture-based questions | `models` | — |
+| 33 | `revoked_tokens` | B | Sign-ins that have been cancelled | `core`, `models` | — |
+| 34 | `founder_context` | C | Background about a founder's circumstances -- where they are, what support they ha... | `models`, `privacy`, `quotes` +1 | /app/profile, /privacy, /admin/privacy +1 |
+| 35 | `founder_dimension_profile` | C | Scores from the older grouping method | — | — |
+| 36 | `founder_memory` | C | Things Ally has learned about a founder and should still know next time they talk | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
+| 37 | `founder_memory_events` | C | A history of how that memory changed, so any remembered fact can be traced back to... | `api/ally`, `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
+| 38 | `founder_settings` | C | A founder's own preferences in the app | `privacy`, `settings` | /app/profile, /privacy, /admin/privacy |
 | 39 | `founders` | C | The founder | `api/admin`, `api/current_problem`, `api/dashboard` +19 | /admin/*, /app/current-problem, /app/journey +18 |
-| 40 | `conversations` | D | An Ally Chat conversation: its container, token accounting and lock state | `api/dashboard`, `achievements`, `admin` +4 | /app/journey, /app/achievements, /admin/* +4 |
-| 41 | `daily_token_usage` | D | Daily token totals used for cost reporting | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
-| 42 | `file_uploads` | D | Files a founder has attached, and the processing state of each | `ai_chat`, `models` | /app/ally-chat |
-| 43 | `messages` | D | Individual messages within a conversation, founder and assistant alike, with the A... | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat, /app/profile +2 |
-| 44 | `user_token_usage` | D | Per-founder daily chat token usage, which is what the plan's chat allowance is mea... | `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
-| 45 | `rag_chunks` | E | Chunk-level embeddings of those documents -- the unit retrieval actually matches a... | `api/ally`, `models` | — |
-| 46 | `rag_documents` | E | The document corpus Ally retrieves from | `api/ally`, `models` | — |
-| 47 | `rag_retrieval_log` | E | What was retrieved for which query, kept so retrieval quality can be tuned against... | `models` | — |
-| 48 | `audit_logs` | F | Append-only audit trail of actions taken on founder data | `models`, `services` | — |
-| 49 | `consent_history` | F | Every consent change, append-only | `models` | — |
-| 50 | `consents` | F | The founder's current consent state | `api/consents`, `consents`, `core` +1 | /guided/welcome, /app/profile |
-| 51 | `cookie_preferences` | F | Cookie choices per founder or visitor | `api/consents`, `admin`, `models` | /guided/welcome, /app/profile, /admin/* |
-| 52 | `data_deletion_requests` | F | Deletion requests and where each one is in its lifecycle: pending OTP, grace perio... | `models`, `notifications` | /app (global) |
-| 53 | `founder_consents` | F | The consent records the diagnosis gate actually reads: terms and privacy versions,... | `admin`, `consents`, `privacy` | /admin/*, /guided/welcome, /app/profile +2 |
-| 54 | `privacy_requests` | F | DPDP rights requests -- access, correction, export -- and their handling state | `admin`, `models`, `privacy` +1 | /admin/*, /app/profile, /privacy +1 |
-| 55 | `broadcast_reads` | G | Which founder has read which broadcast | `admin` | /admin/* |
+| 40 | `conversations` | D | One chat with Ally -- the thread itself, plus how much of the founder's allowance ... | `api/dashboard`, `achievements`, `admin` +4 | /app/journey, /app/achievements, /admin/* +4 |
+| 41 | `daily_token_usage` | D | Daily totals of AI usage, used for working out what it costs us | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
+| 42 | `file_uploads` | D | Files a founder has attached, and whether we have finished reading them | `ai_chat`, `models` | /app/ally-chat |
+| 43 | `messages` | D | Every individual message in a chat, from the founder and from Ally | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat, /app/profile +2 |
+| 44 | `user_token_usage` | D | How much chat a founder has used each day | `models`, `privacy` | /app/profile, /privacy, /admin/privacy |
+| 45 | `rag_chunks` | E | Those same documents cut into small pieces | `api/ally`, `models` | — |
+| 46 | `rag_documents` | E | The documents Ally is able to look things up in | `api/ally`, `models` | — |
+| 47 | `rag_retrieval_log` | E | What was looked up and what came back, kept so the search can be improved | `models` | — |
+| 48 | `audit_logs` | F | A permanent record of actions taken on founder data | `models`, `services` | — |
+| 49 | `consent_history` | F | Every change to those agreements, never deleted | `models` | — |
+| 50 | `consents` | F | What a founder has agreed to right now | `api/consents`, `consents`, `core` +1 | /guided/welcome, /app/profile |
+| 51 | `cookie_preferences` | F | Cookie choices | `api/consents`, `admin`, `models` | /guided/welcome, /app/profile, /admin/* |
+| 52 | `data_deletion_requests` | F | Requests to delete an account, and where each one is: waiting for a code, inside i... | `models`, `notifications` | /app (global) |
+| 53 | `founder_consents` | F | The permission records the diagnosis actually checks before it will start: terms, ... | `admin`, `consents`, `privacy` | /admin/*, /guided/welcome, /app/profile +2 |
+| 54 | `privacy_requests` | F | Requests from founders to see, correct or export their data, and how far each one ... | `admin`, `models`, `privacy` +1 | /admin/*, /app/profile, /privacy +1 |
+| 55 | `broadcast_reads` | G | Who has read which broadcast | `admin` | /admin/* |
 | 56 | `broadcasts` | G | Messages sent to many founders at once | `admin` | /admin/* |
-| 57 | `calendar_connections` | G | Connected external calendars per founder | `calendar_sync`, `notifications` | /app/discovery-call, /app (global) |
-| 58 | `coupon_redemptions` | G | Which founder redeemed which coupon, and when | `coupons` | /app/billing, /admin/coupons |
-| 59 | `coupons` | G | Discount coupons and their constraints | `coupons` | /app/billing, /admin/coupons |
-| 60 | `credit_transactions` | G | The credit ledger -- every grant, spend and adjustment, so a balance can be explai... | `admin`, `credits` | /admin/*, /app/billing, /admin/users/:id |
-| 61 | `direct_signup_capacity` | G | How many direct signups remain available, which is what the public signup gate reads | `api/waitlist`, `models`, `services` | /, /admin/waitlist |
-| 62 | `discovery_calls` | G | Discovery call bookings, their slots and their status | `api/admin`, `api/dashboard`, `api/discovery` +4 | /admin/*, /app/journey, /app/discovery-call +3 |
-| 63 | `feature_flag_overrides` | G | Per-founder overrides of those flags, for staged rollout | `admin` | /admin/* |
-| 64 | `feature_flags` | G | Global feature flags | `admin` | /admin/* |
-| 65 | `gateway_plans` | G | The payment gateway's own plan objects, mapped to our tiers | `payments` | /app/billing |
-| 66 | `launch_state` | G | The launch state machine -- armed, counting down, launched, aborted -- plus how ma... | `launch`, `models` | /, /admin/launch |
-| 67 | `notifications` | G | Notifications queued for or delivered to a founder | `models`, `notifications`, `privacy` +2 | /app (global), /app/profile, /privacy +1 |
-| 68 | `payments` | G | Payment attempts and their outcomes | `core`, `models`, `payments` +1 | /app/billing |
-| 69 | `plan_call_usage` | G | Calls consumed against a plan's allowance | `plans` | /app/plan, /app/billing |
-| 70 | `report_shares` | G | Share tokens for a report, so a founder can send their report to someone without t... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| 71 | `subscriptions` | G | A founder's plan subscription and its billing state | `api/plans`, `admin`, `models` +2 | /app/plan, /app/billing, /admin/* +1 |
-| 72 | `unbilled_usage` | G | Usage recorded but not yet billed | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
-| 73 | `waitlist_registrations` | G | Waitlist entries and their approval state | `api/admin`, `models`, `services` | /admin/* |
-| 74 | `waitlist_slot_openings` | G | Batches of waitlist slots opened by an admin | `models`, `services` | — |
-| 75 | `admin_audit_log` | H | What staff did in the admin panel, append-only | `admin` | /admin/* |
-| 76 | `admin_notes` | H | Staff notes on a founder | `models` | — |
-| 77 | `analytics_events` | H | Product analytics events | `models` | — |
-| 78 | `founder_feedback` | H | Feedback founders submitted, with what they were looking at when they sent it | `api/feedback`, `admin`, `eval` +2 | /app/feedback, /admin/*, (offline, no screen) +3 |
-| 79 | `llm_call_log` | H | Every LLM call: its task, model, token counts, measured latency and estimated cost | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat |
-| 80 | `support_bot_misses` | H | Questions the support bot could not answer, so the gap can be filled in `support_b... | `api/admin` | /admin/* |
-| 81 | `webhook_logs` | H | Inbound webhook deliveries and how each was handled | `api/webhooks`, `models` | (inbound, no screen) |
-| 82 | `answers` | I | Every answer a founder gave within a session, graded green, amber or red, with the... | `api/current_problem`, `api/diagnosis`, `api/founder_dna` +5 | /app/current-problem, /app/diagnosis, /app/thinking +10 |
-| 83 | `current_problem_answers` | I | Answers to the Current Problem flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
-| 84 | `detected_root_causes` | I | The final weighted root-cause ranking for a session | `api/diagnosis`, `api/reports`, `eval` +2 | /app/diagnosis, /app/thinking, /app/report +5 |
-| 85 | `founder_dna_answers` | I | Answers to the Founder DNA questions, which is what resolves each of the fifteen d... | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
-| 86 | `founder_reports` | I | The founder-facing Clarity Report: scores, bands, narrative and the actions it rec... | `api/dashboard`, `api/feedback`, `api/reasoning` +7 | /app/journey, /app/feedback, (server-side, feeds /app/report) +8 |
-| 87 | `founder_visual_choices` | I | Answers to image-based questions | `models` | — |
-| 88 | `internal_intelligence_reports` | I | The staff-only diagnostic layer for the same session | `models` | — |
-| 89 | `session_context_facts` | I | Things learned about a founder DURING this session only -- for example that a team... | — | — |
-| 90 | `sessions` | I | One diagnosis session: its state, stage, progress and answered count | `api/dashboard`, `api/diagnosis`, `api/feedback` +6 | /app/journey, /app/diagnosis, /app/thinking +9 |
-| 91 | `stage_assessments` | I | Stage classification for a session, with history, so a re-assessment does not eras... | `api/dashboard`, `models`, `privacy` | /app/journey, /app/profile, /privacy +1 |
-| 92 | `achievements` | J | Achievements a founder has unlocked | `achievements` | /app/achievements |
-| 93 | `daily_actions` | J | Plan Your Day: the daily action list, its priorities, due dates and completion | `api/dashboard`, `models` | /app/journey |
-| 94 | `founder_daily_quotes` | J | The two pre-written lines picked for a founder each night | `quotes` | /app/journey |
-| 95 | `founder_goals` | J | Founder-level goals held outside the plan structure | `founder_goals` | /app/goals |
-| 96 | `framework_usage` | J | Which frameworks a founder has used, for relevance ranking | `framework_usage` | /app/frameworks |
-| 97 | `planning_goals` | J | Goals within a plan | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
-| 98 | `planning_plans` | J | A plan a founder is working to | `planning`, `privacy` | /app/next-steps, /app/goals, /app/profile +2 |
+| 57 | `calendar_connections` | G | Outside calendars a founder has connected to Ally | `calendar_sync`, `notifications` | /app/discovery-call, /app (global) |
+| 58 | `coupon_redemptions` | G | Who used which discount code, and when | `coupons` | /app/billing, /admin/coupons |
+| 59 | `coupons` | G | Discount codes and the rules attached to them | `coupons` | /app/billing, /admin/coupons |
+| 60 | `credit_transactions` | G | A running list of every credit added, spent or adjusted | `admin`, `credits` | /admin/*, /app/billing, /admin/users/:id |
+| 61 | `direct_signup_capacity` | G | How many sign-up places are still free | `api/waitlist`, `models`, `services` | /, /admin/waitlist |
+| 62 | `discovery_calls` | G | Booked calls, their time slots and their status | `api/admin`, `api/dashboard`, `api/discovery` +4 | /admin/*, /app/journey, /app/discovery-call +3 |
+| 63 | `feature_flag_overrides` | G | The same switches, set differently for one founder | `admin` | /admin/* |
+| 64 | `feature_flags` | G | Switches that turn features on and off for everybody at once | `admin` | /admin/* |
+| 65 | `gateway_plans` | G | The payment provider's own plan records, matched to ours | `payments` | /app/billing |
+| 66 | `launch_state` | G | Where the public launch has got to -- armed, counting down, launched or stopped --... | `launch`, `models` | /, /admin/launch |
+| 67 | `notifications` | G | Notifications waiting for, or already sent to, a founder | `models`, `notifications`, `privacy` +2 | /app (global), /app/profile, /privacy +1 |
+| 68 | `payments` | G | Payment attempts, and whether each one worked | `core`, `models`, `payments` +1 | /app/billing |
+| 69 | `plan_call_usage` | G | Calls used up against a plan's allowance | `plans` | /app/plan, /app/billing |
+| 70 | `report_shares` | G | Secret links that let a founder show their report to somebody who does not have an... | `api/reasoning`, `api/reports`, `models` | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| 71 | `subscriptions` | G | A founder's plan and where its billing stands | `api/plans`, `admin`, `models` +2 | /app/plan, /app/billing, /admin/* +1 |
+| 72 | `unbilled_usage` | G | Usage that has happened but has not been charged for yet | `admin`, `plans` | /admin/*, /app/plan, /app/billing |
+| 73 | `waitlist_registrations` | G | People on the waiting list, and whether they have been approved | `api/admin`, `models`, `services` | /admin/* |
+| 74 | `waitlist_slot_openings` | G | Batches of waiting-list places opened up by an admin | `models`, `services` | — |
+| 75 | `admin_audit_log` | H | A permanent record of what staff did in the admin panel | `admin` | /admin/* |
+| 76 | `admin_notes` | H | Staff notes about a founder | `models` | — |
+| 77 | `analytics_events` | H | Records of how the product is being used | `models` | — |
+| 78 | `founder_feedback` | H | Feedback a founder sent us, and what they were looking at when they sent it | `api/feedback`, `admin`, `eval` +2 | /app/feedback, /admin/*, (offline, no screen) +3 |
+| 79 | `llm_call_log` | H | Every request we make to an AI model: which job it was for, which model answered, ... | `admin`, `ai_chat`, `models` +1 | /admin/*, /app/ally-chat |
+| 80 | `support_bot_misses` | H | Questions the help assistant could not answer, so the missing answers can be written | `api/admin` | /admin/* |
+| 81 | `webhook_logs` | H | Messages sent to us by outside services, and what we did with each one | `api/webhooks`, `models` | (inbound, no screen) |
+| 82 | `answers` | I | Every answer a founder gave, marked green, amber or red, together with the reasoni... | `api/current_problem`, `api/diagnosis`, `api/founder_dna` +5 | /app/current-problem, /app/diagnosis, /app/thinking +10 |
+| 83 | `current_problem_answers` | I | Answers from the 'what's the problem right now' flow | `api/current_problem`, `api/diagnosis`, `api/reports` +2 | /app/current-problem, /app/diagnosis, /app/thinking +5 |
+| 84 | `detected_root_causes` | I | The final ranked list of deeper causes for one diagnosis | `api/diagnosis`, `api/reports`, `eval` +2 | /app/diagnosis, /app/thinking, /app/report +5 |
+| 85 | `founder_dna_answers` | I | Answers to the Founder DNA questions | `api/diagnosis`, `api/founder_dna`, `api/reasoning` +2 | /app/diagnosis, /app/thinking, /app/founder-dna +5 |
+| 86 | `founder_reports` | I | The report the founder reads: scores, verdicts, the written explanation, and the a... | `api/dashboard`, `api/feedback`, `api/reasoning` +7 | /app/journey, /app/feedback, (server-side, feeds /app/report) +8 |
+| 87 | `founder_visual_choices` | I | Answers to picture-based questions | `models` | — |
+| 88 | `internal_intelligence_reports` | I | A second report on the same diagnosis, for staff only | `models` | — |
+| 89 | `session_context_facts` | I | Things learned during this one diagnosis only -- for example, that a question abou... | — | — |
+| 90 | `sessions` | I | One diagnosis | `api/dashboard`, `api/diagnosis`, `api/feedback` +6 | /app/journey, /app/diagnosis, /app/thinking +9 |
+| 91 | `stage_assessments` | I | What stage we judged the business to be at | `api/dashboard`, `models`, `privacy` | /app/journey, /app/profile, /privacy +1 |
+| 92 | `achievements` | J | Milestones a founder has unlocked | `achievements` | /app/achievements |
+| 93 | `daily_actions` | J | The 'plan your day' list -- what a founder means to do today, and whether it got done | `api/dashboard`, `models` | /app/journey |
+| 94 | `founder_daily_quotes` | J | The two lines chosen for each founder each night | `quotes` | /app/journey |
+| 95 | `founder_goals` | J | Goals a founder set outside of a formal plan | `founder_goals` | /app/goals |
+| 96 | `framework_usage` | J | Which frameworks a founder has already used, so better ones can be suggested next ... | `framework_usage` | /app/frameworks |
+| 97 | `planning_goals` | J | Goals inside a plan | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
+| 98 | `planning_plans` | J | A plan a founder is working through | `planning`, `privacy` | /app/next-steps, /app/goals, /app/profile +2 |
 | 99 | `planning_reminders` | J | Reminders attached to a task | `planning` | /app/next-steps, /app/goals |
 | 100 | `planning_tasks` | J | Tasks under a goal, with their status and due dates | `notifications`, `planning`, `privacy` | /app (global), /app/next-steps, /app/goals +3 |
-| 101 | `suggestion_feedback` | J | Whether a suggestion landed, used to improve later ones | `ai_chat`, `models` | /app/ally-chat |
-| 102 | `suggestions` | J | Suggestions generated for a founder, with the reasoning behind each | `ai_chat`, `models`, `notifications` | /app/ally-chat, /app (global) |
-| 103 | `vision_summary` | J | The synthesised output of that exercise | `vision` | /app/vision |
-| 104 | `vision_territories` | J | The territories of the Vision exercise | `vision` | /app/vision |
-| 105 | `alembic_version` | K | The single row naming the migration revision this database is at | — | — |
+| 101 | `suggestion_feedback` | J | Whether a suggestion was useful, used to make later ones better | `ai_chat`, `models` | /app/ally-chat |
+| 102 | `suggestions` | J | Suggestions made to a founder, each with the reason behind it | `ai_chat`, `models`, `notifications` | /app/ally-chat, /app (global) |
+| 103 | `vision_summary` | J | The finished result of that exercise, pulled together | `vision` | /app/vision |
+| 104 | `vision_territories` | J | The separate parts of the Vision exercise | `vision` | /app/vision |
+| 105 | `alembic_version` | K | A single row saying which version of the database structure this copy is on | — | — |
 
 ---
 
-## Part A — Pre-filled Intelligence
+## Group A — The reference library
 
-Populated before any founder signs up. Read-only during a live session. This is the content the engine reasons over -- the question bank, the problem and root-cause library, the industry and scoring reference data.
+Everything that is loaded in before any founder signs up, and read but never changed while a diagnosis runs. This is the material the engine reasons with: the questions it can ask, the problems and causes it knows about, and the benchmarks it compares a business against.
 
 ### 1. `agent_interpretations`
 
-Maps a founder's own statement to the probe worth asking and the root cause it may indicate.
+Links something a founder says to the follow-up worth asking, and to what it might really mean.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
-| ORM model | `AgentInterpretations` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 31) |
+| Fields | 11 |
+| Protective code layer | yes (`AgentInterpretations`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 2. `archetypes`
 
-The founder archetypes a session can resolve to.
+The founder types a diagnosis can conclude somebody is.
 
 | | |
 | --- | --- |
-| Rows (local) | 8 |
-| Columns | 13 |
-| ORM model | `Archetypes` |
-| Written / read by | `api/reasoning`, `models` |
-| Reaches | (server-side, feeds /app/report) |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 8 |
+| Fields | 13 |
+| Protective code layer | yes (`Archetypes`) |
+| Used by | `api/reasoning`, `models` |
+| Shows up on | (server-side, feeds /app/report) |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 3. `behaviour_patterns`
 
-Founder behaviour and communication patterns, embedded, used to characterise how someone is operating rather than what they are doing.
+Patterns in how founders behave and communicate -- how somebody is working, rather than what they are working on.
 
 | | |
 | --- | --- |
-| Rows (local) | 27 |
-| Columns | 16 |
-| ORM model | `BehaviourPatterns` |
-| Written / read by | `api/reasoning`, `models` |
-| Reaches | (server-side, feeds /app/report) |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 27 |
+| Fields | 16 |
+| Protective code layer | yes (`BehaviourPatterns`) |
+| Used by | `api/reasoning`, `models` |
+| Shows up on | (server-side, feeds /app/report) |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 4. `blind_spots`
 
-Blind-spot patterns -- the things founders systematically cannot see about their own business.
+Common things founders cannot see about their own business.
 
 | | |
 | --- | --- |
-| Rows (local) | 20 |
-| Columns | 11 |
-| ORM model | `BlindSpots` |
-| Written / read by | `api/reasoning`, `models` |
-| Reaches | (server-side, feeds /app/report) |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 20 |
+| Fields | 11 |
+| Protective code layer | yes (`BlindSpots`) |
+| Used by | `api/reasoning`, `models` |
+| Shows up on | (server-side, feeds /app/report) |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 5. `business_dimensions`
 
-Superseded by `readiness_pillars`, which the comment on that table records. Retained in the schema, holds no rows.
+An older version of the six scoring areas. Replaced by readiness_pillars, and now empty.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
-| ORM model | `BusinessDimensions` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 8 |
+| Protective code layer | yes (`BusinessDimensions`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 6. `chronic_state_inference`
 
-Rules for inferring a chronic (rather than momentary) state from a session.
+Rules for telling a long-running problem apart from one bad week.
 
 | | |
 | --- | --- |
-| Rows (local) | 5 |
-| Columns | 8 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `api/reports` |
-| Reaches | /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 5 |
+| Fields | 8 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `api/reports` |
+| Shows up on | /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 7. `current_problem_questions`
 
-The short question set for the Current Problem flow.
+The short set of questions in the 'what's the problem right now' flow.
 
 | | |
 | --- | --- |
-| Rows (local) | 12 |
-| Columns | 7 |
-| ORM model | `CurrentProblemQuestions` |
-| Written / read by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
-| Reaches | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
-| Depends on | — nothing — |
-| Depended on by | `current_problem_answers` |
+| Rows in this copy | 12 |
+| Fields | 7 |
+| Protective code layer | yes (`CurrentProblemQuestions`) |
+| Used by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
+| Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | — nothing — |
+| These need it | `current_problem_answers` |
 
 ### 8. `founder_dimensions`
 
-Legacy dimension definitions, superseded. Retained in the schema, holds no rows.
+An older way of grouping scores. Replaced, and now empty. Kept so nothing that still points at it breaks.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | — no reference found — |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | `founder_dimension_profile`, `visual_question_bank` |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 10 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | — no reference found — |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | `founder_dimension_profile`, `visual_question_bank` |
 
 ### 9. `founder_dna_questions`
 
-The Founder DNA question bank: narrative questions grouped by dimension and stage group, with arc position and closing flags.
+The Founder DNA questions -- the open-ended ones asked before the diagnosis begins.
 
 | | |
 | --- | --- |
-| Rows (local) | 67 |
-| Columns | 14 |
-| ORM model | `FounderDnaQuestions` |
-| Written / read by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
-| Reaches | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
-| Depends on | — nothing — |
-| Depended on by | `founder_dna_answers` |
+| Rows in this copy | 67 |
+| Fields | 14 |
+| Protective code layer | yes (`FounderDnaQuestions`) |
+| Used by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
+| Shows up on | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | — nothing — |
+| These need it | `founder_dna_answers` |
 
 ### 10. `founder_stages`
 
-The eight lifecycle stages, in order, each with its entry and exit criteria, typical operational problems and psychological challenges, and the question budget a diagnosis at that stage is allowed to spend.
+The eight stages a business can be at, from 'just an idea' to 'selling up'. Each stage records what is normal at that point and how many questions a diagnosis should ask.
 
 | | |
 | --- | --- |
-| Rows (local) | 8 |
-| Columns | 14 |
-| ORM model | `FounderStages` |
-| Written / read by | `api/dashboard`, `api/reasoning`, `api/reports`, `models`, `quotes`, `repositories` |
-| Reaches | /app/journey, (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | `founders`, `industry_stage_thresholds`, `problem_stage_mapping`, `root_cause_weights`, `sessions`, `stage_assessments` |
+| Rows in this copy | 8 |
+| Fields | 14 |
+| Protective code layer | yes (`FounderStages`) |
+| Used by | `api/dashboard`, `api/reasoning`, `api/reports`, `models`, `quotes`, `repositories` |
+| Shows up on | /app/journey, (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | `founders`, `industry_stage_thresholds`, `problem_stage_mapping`, `root_cause_weights`, `sessions`, `stage_assessments` |
 
 ### 11. `frameworks`
 
-Validated frameworks, linked to stage, industry and root cause.
+Proven frameworks, labelled by stage, industry and underlying cause.
 
 | | |
 | --- | --- |
-| Rows (local) | 83 |
-| Columns | 15 |
-| ORM model | `Frameworks` |
-| Written / read by | `framework_usage`, `models` |
-| Reaches | /app/frameworks |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 83 |
+| Fields | 15 |
+| Protective code layer | yes (`Frameworks`) |
+| Used by | `framework_usage`, `models` |
+| Shows up on | /app/frameworks |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 12. `industries`
 
-The thirty industry verticals, each with diagnostic weights and benchmarks.
+The thirty industries a founder can choose from, each with its own benchmarks.
 
 | | |
 | --- | --- |
-| Rows (local) | 30 |
-| Columns | 18 |
-| ORM model | `Industries` |
-| Written / read by | `api/diagnosis`, `models`, `repositories` |
-| Reaches | /app/diagnosis, /app/thinking |
-| Depends on | — nothing — |
-| Depended on by | `founders`, `industry_stage_thresholds`, `question_industry_mapping`, `sessions` |
+| Rows in this copy | 30 |
+| Fields | 18 |
+| Protective code layer | yes (`Industries`) |
+| Used by | `api/diagnosis`, `models`, `repositories` |
+| Shows up on | /app/diagnosis, /app/thinking |
+| Needs these to exist | — nothing — |
+| These need it | `founders`, `industry_stage_thresholds`, `question_industry_mapping`, `sessions` |
 
 ### 13. `industry_stage_thresholds`
 
-Revenue thresholds (INR) per stage per industry. What counts as early traction in textiles is not what counts in SaaS.
+What counts as small, medium or large revenue in each industry at each stage, in rupees. Early traction in textiles is not the same figure as in software.
 
 | | |
 | --- | --- |
-| Rows (local) | 32 |
-| Columns | 6 |
-| ORM model | `IndustryStageThresholds` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founder_stages`, `industries` |
-| Depended on by | — nothing — |
+| Rows in this copy | 32 |
+| Fields | 6 |
+| Protective code layer | yes (`IndustryStageThresholds`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founder_stages`, `industries` |
+| These need it | — nothing — |
 
 ### 14. `interventions`
 
-Frameworks and next steps per pain point -- the raw material the report's recommendations are built from.
+Suggested actions and frameworks for each problem. The report's recommendations are built from these.
 
 | | |
 | --- | --- |
-| Rows (local) | 2,051 |
-| Columns | 15 |
-| ORM model | `Interventions` |
-| Written / read by | `api/ally`, `api/knowledge`, `api/reasoning`, `api/reports`, `models` |
-| Reaches | /app/knowledge/:section, (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | `problems` |
-| Depended on by | `daily_actions`, `founder_feedback` |
+| Rows in this copy | 2,051 |
+| Fields | 15 |
+| Protective code layer | yes (`Interventions`) |
+| Used by | `api/ally`, `api/knowledge`, `api/reasoning`, `api/reports`, `models` |
+| Shows up on | /app/knowledge/:section, (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | `problems` |
+| These need it | `daily_actions`, `founder_feedback` |
 
 ### 15. `model_task_routing`
 
-Which LLM provider and model serves each of the twelve named tasks. Changing a model is a row update, not a deploy.
+Which AI model does which job. Switching a model means editing a row here, not releasing code.
 
 | | |
 | --- | --- |
-| Rows (local) | 12 |
-| Columns | 6 |
-| ORM model | `ModelTaskRouting` |
-| Written / read by | `api/founder_dna`, `models`, `services` |
-| Reaches | /app/founder-dna, /app/founder-dna-journey |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 12 |
+| Fields | 6 |
+| Protective code layer | yes (`ModelTaskRouting`) |
+| Used by | `api/founder_dna`, `models`, `services` |
+| Shows up on | /app/founder-dna, /app/founder-dna-journey |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 16. `notification_types`
 
-The catalogue of notification kinds the platform can send.
+The list of notifications the product is able to send.
 
 | | |
 | --- | --- |
-| Rows (local) | 48 |
-| Columns | 6 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `notifications`, `services` |
-| Reaches | /app (global) |
-| Depends on | — nothing — |
-| Depended on by | `notifications` |
+| Rows in this copy | 48 |
+| Fields | 6 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `notifications`, `services` |
+| Shows up on | /app (global) |
+| Needs these to exist | — nothing — |
+| These need it | `notifications` |
 
 ### 17. `problem_stage_mapping`
 
-Which problems are plausible at which stage. Keeps a stage-0 founder from being matched to a scaling problem.
+Says which problems make sense at which stage, so someone with an idea is never matched to a problem only a large company could have.
 
 | | |
 | --- | --- |
-| Rows (local) | 553 |
-| Columns | 5 |
-| ORM model | `ProblemStageMapping` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founder_stages`, `problems` |
-| Depended on by | — nothing — |
+| Rows in this copy | 553 |
+| Fields | 5 |
+| Protective code layer | yes (`ProblemStageMapping`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founder_stages`, `problems` |
+| These need it | — nothing — |
 
 ### 18. `problems`
 
-The pain-point library. Each row is one problem a founder can have, categorised and embedded for semantic retrieval.
+A library of problems a founder might have. One row per problem.
 
 | | |
 | --- | --- |
-| Rows (local) | 1,039 |
-| Columns | 20 |
-| ORM model | `Problems` |
-| Written / read by | `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
-| Reaches | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
-| Depends on | `readiness_pillars` |
-| Depended on by | `interventions`, `problem_stage_mapping`, `questions`, `root_causes` |
+| Rows in this copy | 1,039 |
+| Fields | 20 |
+| Protective code layer | yes (`Problems`) |
+| Used by | `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
+| Shows up on | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
+| Needs these to exist | `readiness_pillars` |
+| These need it | `interventions`, `problem_stage_mapping`, `questions`, `root_causes` |
 
 ### 19. `prompt_library`
 
-LLM prompts held as data rather than in code, so wording can be changed without a deploy.
+The instructions we give the AI, kept as data so the wording can be improved without a code release.
 
 | | |
 | --- | --- |
-| Rows (local) | 7 |
-| Columns | 10 |
-| ORM model | `PromptLibrary` |
-| Written / read by | `api/reasoning`, `api/reports`, `models` |
-| Reaches | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 7 |
+| Fields | 10 |
+| Protective code layer | yes (`PromptLibrary`) |
+| Used by | `api/reasoning`, `api/reports`, `models` |
+| Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 20. `psychological_state_signals`
 
-The signals that indicate a founder's psychological state, used to decide whether a wellbeing claim has evidence behind it.
+The signs that tell us how a founder is coping. The report is only allowed to mention stress or burnout when one of these is actually present.
 
 | | |
 | --- | --- |
-| Rows (local) | 20 |
-| Columns | 12 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `api/reasoning` |
-| Reaches | (server-side, feeds /app/report) |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 20 |
+| Fields | 12 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `api/reasoning` |
+| Shows up on | (server-side, feeds /app/report) |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 21. `question_industry_mapping`
 
-Links a question to an industry and stage. A question with no row here is universal. `applicability_type` separates a defining question for an industry from one that is merely relevant.
+Says which questions belong to which industry and stage. A question with no row here is asked of everybody.
 
 | | |
 | --- | --- |
-| Rows (local) | 3,630 |
-| Columns | 7 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `api/diagnosis` |
-| Reaches | /app/diagnosis, /app/thinking |
-| Depends on | `industries`, `questions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 3,630 |
+| Fields | 7 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `api/diagnosis` |
+| Shows up on | /app/diagnosis, /app/thinking |
+| Needs these to exist | `industries`, `questions` |
+| These need it | — nothing — |
 
 ### 22. `question_tag_mapping`
 
-Many-to-many link between questions and tags.
+Joins questions to their labels. One question can carry several.
 
 | | |
 | --- | --- |
-| Rows (local) | 3,506 |
-| Columns | 3 |
-| ORM model | `QuestionTagMapping` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `question_tags`, `questions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 3,506 |
+| Fields | 3 |
+| Protective code layer | yes (`QuestionTagMapping`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `question_tags`, `questions` |
+| These need it | — nothing — |
 
 ### 23. `question_tags`
 
-Tag vocabulary for categorising questions.
+Short labels used to group questions.
 
 | | |
 | --- | --- |
-| Rows (local) | 88 |
-| Columns | 5 |
-| ORM model | `QuestionTags` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | `question_tag_mapping` |
+| Rows in this copy | 88 |
+| Fields | 5 |
+| Protective code layer | yes (`QuestionTags`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | `question_tag_mapping` |
 
 ### 24. `questions`
 
-The diagnosis question bank. One row per question, carrying its pillar, stage group, priority, distress tag, and the six scope columns that decide which founders may be asked it.
+Every question the diagnosis can ask. Each row holds the question itself, which of the six areas it scores, which stage it suits, and the rules about who should and should not be asked it.
 
 | | |
 | --- | --- |
-| Rows (local) | 7,190 |
-| Columns | 26 |
-| ORM model | `Questions` |
-| Written / read by | `api/admin`, `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
-| Reaches | /admin/*, /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help |
-| Depends on | `problems`, `questions`, `root_causes` |
-| Depended on by | `answers`, `question_industry_mapping`, `question_tag_mapping`, `questions`, `sessions` |
+| Rows in this copy | 7,190 |
+| Fields | 26 |
+| Protective code layer | yes (`Questions`) |
+| Used by | `api/admin`, `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
+| Shows up on | /admin/*, /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help |
+| Needs these to exist | `problems`, `questions`, `root_causes` |
+| These need it | `answers`, `question_industry_mapping`, `question_tag_mapping`, `questions`, `sessions` |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `question_code` — Stable business key, e.g. IVA-061 or S0-HLT-004. This, not question_id, is how a question is referred to across environments -- the surrogate ids have diverged between databases.
-- `category` — The pillar this question scores.
-- `primary_stage_group` — Which bank the question belongs to: Stage 0, Stage 0->1, Stage 1->10+, or Exit. Exit is additive -- an Exit founder draws from it as well as Stage 1->10+.
-- `difficulty_level` — How demanding the question is to answer, used in ordering.
-- `priority` — Selection priority within its pillar.
-- `is_distress_tagged` — Whether this question is actually asking about wellbeing. The report may only claim distress on evidence from a question tagged here -- not from an operational question that happens to sound bleak.
-- `red_flag_pattern` — What a concerning answer looks like.
+- `question_code` — The question's permanent name, such as IVA-061. Always use this to refer to a question, never the id number -- the id numbers are different in each copy of the database, but the code is the same everywhere.
+- `category` — Which of the six scoring areas this question counts towards.
+- `primary_stage_group` — Which set of questions this belongs to: idea stage, building stage, growing stage, or selling up. The selling-up set is extra rather than separate -- a founder preparing to sell gets those questions as well as the growing-stage ones.
+- `difficulty_level` — How hard the question is to answer. Used to decide what order to ask things in.
+- `priority` — How important this question is within its area.
+- `is_distress_tagged` — Marks a question that is genuinely asking how the founder is coping. The report may only say somebody is stressed or burnt out on the strength of a question marked here -- not on an ordinary business question that happens to sound bleak.
+- `red_flag_pattern` — What a worrying answer looks like.
 - `green_flag_pattern` — What a healthy answer looks like.
-- `follow_up_question_id` — The question to ask next if this one lands.
-- `industry_relevance` — Which industries this applies to. `["all"]` means universal.
-- `min_team_size` — Team-size floor. NULL means no floor -- the permissive value.
-- `max_team_size` — Team-size ceiling, used for questions written for a founder who has not hired yet. NULL means no ceiling.
-- `requires_trading` — True if the question presumes the founder has already sold something. Withheld from founders who have not.
-- `requires_operating_role` — True if the question presumes the founder operates the business rather than supplying it. Separates someone running a clinic from someone selling software to clinics.
-- `requires_multiple_locations` — True if the question presumes more than one site.
-- `embedding` — Vector embedding for semantic matching.
+- `follow_up_question_id` — Which question to ask next if this one strikes a nerve.
+- `industry_relevance` — Which industries this question suits. A value of "all" means everybody.
+- `min_team_size` — The smallest team this question makes sense for. Empty means no limit, which is the permissive setting -- we only hold a question back when we know it would not apply.
+- `max_team_size` — The largest team this question makes sense for. Used for questions written specifically for a founder who has not hired anybody yet. Empty means no limit.
+- `requires_trading` — Marks a question that assumes the founder has already sold something. Held back from founders who have not yet made a sale.
+- `requires_operating_role` — Marks a question that assumes the founder runs the business day to day, rather than selling something to businesses like it. This is what separates somebody running a clinic from somebody selling software to clinics.
+- `requires_multiple_locations` — Marks a question that assumes more than one site or branch.
+- `embedding` — A numerical fingerprint of the question's wording, used to find similar questions.
 
 ### 25. `readiness_pillars`
 
-The six scoring dimensions of the Business Health Score. Weightages sum to 100 and are the weights for that score.
+The six areas we score a business on. Their weights add up to 100, so together they produce the overall Business Health Score.
 
 | | |
 | --- | --- |
-| Rows (local) | 6 |
-| Columns | 12 |
-| ORM model | `ReadinessPillars` |
-| Written / read by | `api/reasoning`, `api/reports`, `models`, `repositories` |
-| Reaches | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | `problems` |
+| Rows in this copy | 6 |
+| Fields | 12 |
+| Protective code layer | yes (`ReadinessPillars`) |
+| Used by | `api/reasoning`, `api/reports`, `models`, `repositories` |
+| Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | `problems` |
 
 ### 26. `root_cause_weights`
 
-Stage-adjusted probability multipliers. The same root cause is more or less likely depending on the founder's stage, and this is where that is expressed.
+How likely each deeper reason is at each stage. The same cause can be common early on and rare later, and this is where that difference is kept.
 
 | | |
 | --- | --- |
-| Rows (local) | 16,256 |
-| Columns | 5 |
-| ORM model | `RootCauseWeights` |
-| Written / read by | `api/knowledge`, `api/reasoning`, `models` |
-| Reaches | /app/knowledge/:section, (server-side, feeds /app/report) |
-| Depends on | `founder_stages`, `root_causes` |
-| Depended on by | — nothing — |
+| Rows in this copy | 16,256 |
+| Fields | 5 |
+| Protective code layer | yes (`RootCauseWeights`) |
+| Used by | `api/knowledge`, `api/reasoning`, `models` |
+| Shows up on | /app/knowledge/:section, (server-side, feeds /app/report) |
+| Needs these to exist | `founder_stages`, `root_causes` |
+| These need it | — nothing — |
 
 ### 27. `root_causes`
 
-The root-cause library: what sits underneath a problem, with a confidence weight and an embedding.
+A library of the deeper reasons behind those problems -- the cause under the symptom.
 
 | | |
 | --- | --- |
-| Rows (local) | 4,922 |
-| Columns | 16 |
-| ORM model | `RootCauses` |
-| Written / read by | `api/ally`, `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
-| Reaches | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
-| Depends on | `problems` |
-| Depended on by | `answers`, `detected_root_causes`, `questions`, `root_cause_weights` |
+| Rows in this copy | 4,922 |
+| Fields | 16 |
+| Protective code layer | yes (`RootCauses`) |
+| Used by | `api/ally`, `api/diagnosis`, `api/knowledge`, `api/reasoning`, `models` |
+| Shows up on | /app/diagnosis, /app/thinking, /app/knowledge/:section, (server-side, feeds /app/report) |
+| Needs these to exist | `problems` |
+| These need it | `answers`, `detected_root_causes`, `questions`, `root_cause_weights` |
 
 ### 28. `scoring_rules`
 
-Configurable scoring thresholds, weights and multipliers, held as data so grading can be retuned without a deploy.
+The numbers used when marking answers -- cut-offs, weights, multipliers. Kept as data so they can be adjusted without a code release.
 
 | | |
 | --- | --- |
-| Rows (local) | 47 |
-| Columns | 9 |
-| ORM model | `ScoringRules` |
-| Written / read by | `api/reasoning`, `api/reports`, `models` |
-| Reaches | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 47 |
+| Fields | 9 |
+| Protective code layer | yes (`ScoringRules`) |
+| Used by | `api/reasoning`, `api/reports`, `models` |
+| Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 29. `session_state_bands`
 
-The bands a whole session's state can fall into, and the caveat each band carries into the report.
+The overall verdicts a finished diagnosis can land in, and the caution each one carries into the report.
 
 | | |
 | --- | --- |
-| Rows (local) | 4 |
-| Columns | 10 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `api/reasoning`, `api/reports` |
-| Reaches | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 4 |
+| Fields | 10 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `api/reasoning`, `api/reports` |
+| Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 30. `stage_diagnosis_logic`
 
-Stage-specific diagnosis logic held as data.
+Extra rules that apply only at particular stages.
 
 | | |
 | --- | --- |
-| Rows (local) | 3 |
-| Columns | 9 |
-| ORM model | `StageDiagnosisLogic` |
-| Written / read by | `api/reasoning`, `models` |
-| Reaches | (server-side, feeds /app/report) |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 3 |
+| Fields | 9 |
+| Protective code layer | yes (`StageDiagnosisLogic`) |
+| Used by | `api/reasoning`, `models` |
+| Shows up on | (server-side, feeds /app/report) |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 31. `support_bot_answers`
 
-Founder-facing help content for the support bot, one row per question. Edited here rather than in code -- no deploy needed.
+The answers the help assistant gives founders. Edited here, so help text can be improved without a code release.
 
 | | |
 | --- | --- |
-| Rows (local) | 300 |
-| Columns | 18 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | — no reference found — |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 300 |
+| Fields | 18 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | — no reference found — |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 32. `visual_question_bank`
 
-Image-based questions. Defined and not yet in use.
+Picture-based questions. Built, but not in use yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
-| ORM model | `VisualQuestionBank` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founder_dimensions` |
-| Depended on by | `founder_visual_choices` |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 14 |
+| Protective code layer | yes (`VisualQuestionBank`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founder_dimensions` |
+| These need it | `founder_visual_choices` |
 
 ---
 
-## Part B — Authentication
+## Group B — Signing in
 
-Identity. Managed by the configured auth provider; the application stores only the link to it.
+Who somebody is. Handled by an outside sign-in service; we only keep the link to it, never a password.
 
 ### 33. `revoked_tokens`
 
-Session tokens that have been explicitly revoked, so a logout or a forced sign-out cannot be undone by replaying an old token.
+Sign-ins that have been cancelled. Checking this list is what stops an old sign-in being reused after somebody logs out.
 
 | | |
 | --- | --- |
-| Rows (local) | 520 |
-| Columns | 3 |
-| ORM model | `RevokedTokenRow` |
-| Written / read by | `core`, `models` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 520 |
+| Fields | 3 |
+| Protective code layer | yes (`RevokedTokenRow`) |
+| Used by | `core`, `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ---
 
-## Part C — Profile and Onboarding
+## Group C — The founder and their profile
 
-Who the founder is and what they told us before any diagnosis ran. Every later phase reads from here.
+Who the founder is and everything they told us before any diagnosis ran. Every later stage reads from here.
 
 ### 34. `founder_context`
 
-Inferred geographic, economic and network context per founder -- the circumstances around the business rather than the business itself.
+Background about a founder's circumstances -- where they are, what support they have around them -- rather than about the business.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
-| ORM model | `FounderContext` |
-| Written / read by | `models`, `privacy`, `quotes`, `repositories` |
-| Reaches | /app/profile, /privacy, /admin/privacy, /app/journey |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
+| Protective code layer | yes (`FounderContext`) |
+| Used by | `models`, `privacy`, `quotes`, `repositories` |
+| Shows up on | /app/profile, /privacy, /admin/privacy, /app/journey |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 35. `founder_dimension_profile`
 
-Legacy per-founder dimension scores, superseded. Retained in the schema, holds no rows.
+Scores from the older grouping method. Replaced, and now empty.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | — no reference found — |
-| Reaches | — no screen — |
-| Depends on | `founder_dimensions`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — replaced by something newer |
+| Fields | 10 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | — no reference found — |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founder_dimensions`, `founders` |
+| These need it | — nothing — |
 
 ### 36. `founder_memory`
 
-Durable facts Ally has learned about a founder, carried across conversations.
+Things Ally has learned about a founder and should still know next time they talk.
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 18 |
-| ORM model | `FounderMemory` |
-| Written / read by | `api/ally`, `models`, `privacy` |
-| Reaches | /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 15 |
+| Fields | 18 |
+| Protective code layer | yes (`FounderMemory`) |
+| Used by | `api/ally`, `models`, `privacy` |
+| Shows up on | /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 37. `founder_memory_events`
 
-The append-only log of how that memory changed, so a remembered fact can be traced to where it came from.
+A history of how that memory changed, so any remembered fact can be traced back to where it came from.
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 9 |
-| ORM model | `FounderMemoryEvent` |
-| Written / read by | `api/ally`, `models`, `privacy` |
-| Reaches | /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 15 |
+| Fields | 9 |
+| Protective code layer | yes (`FounderMemoryEvent`) |
+| Used by | `api/ally`, `models`, `privacy` |
+| Shows up on | /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 38. `founder_settings`
 
-Per-founder application settings.
+A founder's own preferences in the app.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `privacy`, `settings` |
-| Reaches | /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 3) |
+| Fields | 10 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `privacy`, `settings` |
+| Shows up on | /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 39. `founders`
 
-The founder. One row per account, holding identity, the full onboarding profile, plan and credit state, consent and retention timestamps, and the phase-completion markers the journey reads to decide what comes next. The widest table in the schema at 69 columns.
+The founder. One row per person who signs up, holding their details, everything they told us during onboarding, their plan, and markers for which parts of the journey they have finished. The widest table we have, at 69 columns.
 
 | | |
 | --- | --- |
-| Rows (local) | 34 |
-| Columns | 69 |
-| ORM model | `Founders` |
-| Written / read by | `api/admin`, `api/current_problem`, `api/dashboard`, `api/diagnosis`, `api/founder_dna`, `api/plans`, `api/reports`, `admin`, `core`, `coupons`, `credits`, `emails`, `learning`, `models`, `notifications`, `payments`, `planning`, `plans`, `privacy`, `quotes`, `services`, `support_bot` |
-| Reaches | /admin/*, /app/current-problem, /app/journey, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, /app/plan, /app/billing, /app/report, /app/business-dna, /admin/coupons, /admin/users/:id, (background, no screen), /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy, /app/help |
-| Depends on | `founder_stages`, `industries` |
-| Depended on by | `achievements`, `admin_notes`, `analytics_events`, `answers`, `audit_logs`, `broadcast_reads`, `calendar_connections`, `consent_history`, `consents`, `conversations`, `cookie_preferences`, `coupon_redemptions`, `credit_transactions`, `current_problem_answers`, `daily_actions`, `daily_token_usage`, `data_deletion_requests`, `detected_root_causes`, `discovery_calls`, `feature_flag_overrides`, `file_uploads`, `founder_consents`, `founder_context`, `founder_daily_quotes`, `founder_dimension_profile`, `founder_dna_answers`, `founder_feedback`, `founder_goals`, `founder_memory`, `founder_memory_events`, `founder_reports`, `founder_settings`, `founder_visual_choices`, `framework_usage`, `internal_intelligence_reports`, `messages`, `notifications`, `payments`, `plan_call_usage`, `planning_plans`, `privacy_requests`, `rag_retrieval_log`, `report_shares`, `sessions`, `stage_assessments`, `subscriptions`, `suggestion_feedback`, `suggestions`, `support_bot_misses`, `user_token_usage`, `vision_summary`, `vision_territories`, `webhook_logs` |
+| Rows in this copy | 34 |
+| Fields | 69 |
+| Protective code layer | yes (`Founders`) |
+| Used by | `api/admin`, `api/current_problem`, `api/dashboard`, `api/diagnosis`, `api/founder_dna`, `api/plans`, `api/reports`, `admin`, `core`, `coupons`, `credits`, `emails`, `learning`, `models`, `notifications`, `payments`, `planning`, `plans`, `privacy`, `quotes`, `services`, `support_bot` |
+| Shows up on | /admin/*, /app/current-problem, /app/journey, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, /app/plan, /app/billing, /app/report, /app/business-dna, /admin/coupons, /admin/users/:id, (background, no screen), /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy, /app/help |
+| Needs these to exist | `founder_stages`, `industries` |
+| These need it | `achievements`, `admin_notes`, `analytics_events`, `answers`, `audit_logs`, `broadcast_reads`, `calendar_connections`, `consent_history`, `consents`, `conversations`, `cookie_preferences`, `coupon_redemptions`, `credit_transactions`, `current_problem_answers`, `daily_actions`, `daily_token_usage`, `data_deletion_requests`, `detected_root_causes`, `discovery_calls`, `feature_flag_overrides`, `file_uploads`, `founder_consents`, `founder_context`, `founder_daily_quotes`, `founder_dimension_profile`, `founder_dna_answers`, `founder_feedback`, `founder_goals`, `founder_memory`, `founder_memory_events`, `founder_reports`, `founder_settings`, `founder_visual_choices`, `framework_usage`, `internal_intelligence_reports`, `messages`, `notifications`, `payments`, `plan_call_usage`, `planning_plans`, `privacy_requests`, `rag_retrieval_log`, `report_shares`, `sessions`, `stage_assessments`, `subscriptions`, `suggestion_feedback`, `suggestions`, `support_bot_misses`, `user_token_usage`, `vision_summary`, `vision_territories`, `webhook_logs` |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `user_id` — The identity-provider subject. Carries the link to auth; the application never stores a password.
-- `stage_id` — The founder's stage, which selects the question bank the diagnosis draws from.
-- `team_size` — Banded team size from onboarding. Deliberately NOT required for profile completion: every founder who onboarded before the question existed has it NULL, and whatever reads it must treat NULL as 'not known' regardless.
-- `current_revenue` — Banded monthly revenue. Only asked from stage order 3 upward -- a Validation founder has none to report, so onboarding stops asking and completion stops requiring it.
-- `product_description` — What the founder says the business is. Read by the business-model scope to infer supplier versus operator.
+- `user_id` — Links this founder to their sign-in. We never store a password ourselves.
+- `stage_id` — Which stage the founder is at. This decides which set of questions their diagnosis draws from.
+- `team_size` — Team size, as a band rather than an exact number. Deliberately not required to finish onboarding: everybody who signed up before we started asking has this empty, and anything reading it has to cope with 'we don't know' anyway.
+- `current_revenue` — Monthly revenue, as a band. Only asked of founders far enough along to have any -- somebody still testing an idea has none to report, so we stop asking and stop requiring it.
+- `product_description` — What the founder says the business is, in their own words. The system reads this to work out whether they run the business or supply it.
 - `founder_reality_signals` — The five yes/no answers about the founder themselves.
-- `business_reality_signals` — The five yes/no answers about the business. Path 2 only -- there is no business to assess at stage 0.
-- `invisible_gaps` — Which of the named gaps the founder said resonated.
-- `profile_completed` — Whether onboarding is finished. Computed from the required field set for this founder's path and stage, never set by hand.
-- `processing_restricted_at` — Set when the founder restricts AI processing. While set, no route that calls an LLM on their behalf will run.
-- `data_retention_expires_at` — When this founder's data becomes eligible for deletion under the retention policy.
-- `deletion_requested_at` — When a deletion was asked for.
-- `deletion_scheduled_at` — When it becomes eligible to execute, after the grace period.
-- `deletion_executed_at` — When it actually ran. Kept separate from scheduled so 'due' and 'done' cannot be confused.
+- `business_reality_signals` — The five yes/no answers about the business. Only asked once there is a business -- there is nothing to assess at idea stage.
+- `invisible_gaps` — Which of the listed blind spots the founder said rang true.
+- `profile_completed` — Whether onboarding is finished. Worked out from which answers this particular founder was required to give, never set by hand.
+- `processing_restricted_at` — Filled in when a founder asks us to stop processing their data with AI. While it is set, nothing that would call an AI on their behalf will run.
+- `data_retention_expires_at` — When this founder's data becomes due for deletion under our retention policy.
+- `deletion_requested_at` — When deletion was asked for.
+- `deletion_scheduled_at` — When it becomes due, after the cooling-off period.
+- `deletion_executed_at` — When it actually happened. Kept apart from the date above so 'due' and 'done' can never be confused.
 - `diagnosis_locked_at` — When the diagnosis was locked, after which answers can no longer be changed.
-- `founder_dna_completed_at` — When the Founder DNA phase finished. The diagnosis will not start until this is set.
-- `founder_dna_resolved_dimensions` — Which of the fifteen dimensions have been resolved.
+- `founder_dna_completed_at` — When the Founder DNA stage was finished. The diagnosis will not start until this is filled in.
+- `founder_dna_resolved_dimensions` — Which of the fifteen traits have been settled so far.
 
 ---
 
-## Part D — Chat and Conversation
+## Group D — Chat with Ally
 
-Ally Chat: the conversation container, the messages in it, and the token accounting that bounds it.
+The Ally Chat conversations, the messages inside them, and the running count of how much of a founder's allowance they have used.
 
 ### 40. `conversations`
 
-An Ally Chat conversation: its container, token accounting and lock state.
+One chat with Ally -- the thread itself, plus how much of the founder's allowance it has used.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
-| ORM model | `Conversations` |
-| Written / read by | `api/dashboard`, `achievements`, `admin`, `ai_chat`, `core`, `models`, `privacy` |
-| Reaches | /app/journey, /app/achievements, /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | `file_uploads`, `messages`, `rag_retrieval_log`, `suggestions` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 74) |
+| Fields | 16 |
+| Protective code layer | yes (`Conversations`) |
+| Used by | `api/dashboard`, `achievements`, `admin`, `ai_chat`, `core`, `models`, `privacy` |
+| Shows up on | /app/journey, /app/achievements, /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | `file_uploads`, `messages`, `rag_retrieval_log`, `suggestions` |
 
 ### 41. `daily_token_usage`
 
-Daily token totals used for cost reporting.
+Daily totals of AI usage, used for working out what it costs us.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin`, `plans` |
-| Reaches | /admin/*, /app/plan, /app/billing |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 13) |
+| Fields | 5 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin`, `plans` |
+| Shows up on | /admin/*, /app/plan, /app/billing |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 42. `file_uploads`
 
-Files a founder has attached, and the processing state of each.
+Files a founder has attached, and whether we have finished reading them.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 21 |
-| ORM model | `FileUploads` |
-| Written / read by | `ai_chat`, `models` |
-| Reaches | /app/ally-chat |
-| Depends on | `conversations`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 39) |
+| Fields | 21 |
+| Protective code layer | yes (`FileUploads`) |
+| Used by | `ai_chat`, `models` |
+| Shows up on | /app/ally-chat |
+| Needs these to exist | `conversations`, `founders` |
+| These need it | — nothing — |
 
 ### 43. `messages`
 
-Individual messages within a conversation, founder and assistant alike, with the AI's reasoning and confidence held as their own columns. Monthly partitioned.
+Every individual message in a chat, from the founder and from Ally. Stored in monthly blocks so the table stays quick as it grows.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
-| ORM model | `Message` |
-| Written / read by | `admin`, `ai_chat`, `models`, `privacy` |
-| Reaches | /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
-| Depends on | `conversations`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 133 across its monthly blocks) |
+| Fields | 13 |
+| Protective code layer | yes (`Message`) |
+| Used by | `admin`, `ai_chat`, `models`, `privacy` |
+| Shows up on | /admin/*, /app/ally-chat, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `conversations`, `founders` |
+| These need it | — nothing — |
 
 ### 44. `user_token_usage`
 
-Per-founder daily chat token usage, which is what the plan's chat allowance is measured against.
+How much chat a founder has used each day. This is what their plan's chat allowance is measured against.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `UserTokenUsage` |
-| Written / read by | `models`, `privacy` |
-| Reaches | /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 10 |
+| Protective code layer | yes (`UserTokenUsage`) |
+| Used by | `models`, `privacy` |
+| Shows up on | /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ---
 
-## Part E — Retrieval (RAG)
+## Group E — Looking things up
 
-The document corpus Ally retrieves from, its chunk-level embeddings, and the retrieval audit trail.
+The documents Ally can search when it needs background, broken into small pieces so a search can find the right passage rather than the whole file.
 
 ### 45. `rag_chunks`
 
-Chunk-level embeddings of those documents -- the unit retrieval actually matches against.
+Those same documents cut into small pieces. The pieces are what a search actually matches against, not the whole document.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `RagChunks` |
-| Written / read by | `api/ally`, `models` |
-| Reaches | — no screen — |
-| Depends on | `rag_documents` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 379) |
+| Fields | 10 |
+| Protective code layer | yes (`RagChunks`) |
+| Used by | `api/ally`, `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `rag_documents` |
+| These need it | — nothing — |
 
 ### 46. `rag_documents`
 
-The document corpus Ally retrieves from.
+The documents Ally is able to look things up in.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
-| ORM model | `RagDocuments` |
-| Written / read by | `api/ally`, `models` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | `rag_chunks` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 46) |
+| Fields | 13 |
+| Protective code layer | yes (`RagDocuments`) |
+| Used by | `api/ally`, `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | `rag_chunks` |
 
 ### 47. `rag_retrieval_log`
 
-What was retrieved for which query, kept so retrieval quality can be tuned against real traffic.
+What was looked up and what came back, kept so the search can be improved.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `RagRetrievalLog` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `conversations`, `founders`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
+| Protective code layer | yes (`RagRetrievalLog`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `conversations`, `founders`, `sessions` |
+| These need it | — nothing — |
 
 ---
 
-## Part F — Consent and Data Protection (DPDP)
+## Group F — Permission and privacy
 
-What the founder agreed to, when, and the machinery that honours a withdrawal or a deletion request.
+What a founder has agreed to, when they agreed to it, and the machinery that honours it if they change their mind or ask to be deleted.
 
 ### 48. `audit_logs`
 
-Append-only audit trail of actions taken on founder data. Monthly partitioned.
+A permanent record of actions taken on founder data. Stored in monthly blocks.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
-| ORM model | `AuditLog` |
-| Written / read by | `models`, `services` |
-| Reaches | — no screen — |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 8 across its monthly blocks) |
+| Fields | 9 |
+| Protective code layer | yes (`AuditLog`) |
+| Used by | `models`, `services` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 49. `consent_history`
 
-Every consent change, append-only. A withdrawal does not erase the record that consent was once given.
+Every change to those agreements, never deleted. Withdrawing permission does not erase the record that it was once given.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `ConsentHistory` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 10 |
+| Protective code layer | yes (`ConsentHistory`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 50. `consents`
 
-The founder's current consent state.
+What a founder has agreed to right now.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
-| ORM model | `Consents` |
-| Written / read by | `api/consents`, `consents`, `core`, `models` |
-| Reaches | /guided/welcome, /app/profile |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 14 |
+| Protective code layer | yes (`Consents`) |
+| Used by | `api/consents`, `consents`, `core`, `models` |
+| Shows up on | /guided/welcome, /app/profile |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 51. `cookie_preferences`
 
-Cookie choices per founder or visitor.
+Cookie choices.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `CookiePreferences` |
-| Written / read by | `api/consents`, `admin`, `models` |
-| Reaches | /guided/welcome, /app/profile, /admin/* |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
+| Protective code layer | yes (`CookiePreferences`) |
+| Used by | `api/consents`, `admin`, `models` |
+| Shows up on | /guided/welcome, /app/profile, /admin/* |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 52. `data_deletion_requests`
 
-Deletion requests and where each one is in its lifecycle: pending OTP, grace period, processing, completed or cancelled.
+Requests to delete an account, and where each one is: waiting for a code, inside its cooling-off period, being processed, finished, or cancelled.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `DataDeletionRequests` |
-| Written / read by | `models`, `notifications` |
-| Reaches | /app (global) |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
+| Protective code layer | yes (`DataDeletionRequests`) |
+| Used by | `models`, `notifications` |
+| Shows up on | /app (global) |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 53. `founder_consents`
 
-The consent records the diagnosis gate actually reads: terms and privacy versions, the diagnosis opt-in, and age confirmation, timestamped per grant.
+The permission records the diagnosis actually checks before it will start: terms, privacy, the separate permission to run a diagnosis, and age confirmation.
 
 | | |
 | --- | --- |
-| Rows (local) | 31 |
-| Columns | 9 |
-| ORM model | `ConsentRow` |
-| Written / read by | `admin`, `consents`, `privacy` |
-| Reaches | /admin/*, /guided/welcome, /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 31 |
+| Fields | 9 |
+| Protective code layer | yes (`ConsentRow`) |
+| Used by | `admin`, `consents`, `privacy` |
+| Shows up on | /admin/*, /guided/welcome, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 54. `privacy_requests`
 
-DPDP rights requests -- access, correction, export -- and their handling state.
+Requests from founders to see, correct or export their data, and how far each one has got.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `PrivacyRequests` |
-| Written / read by | `admin`, `models`, `privacy`, `repositories` |
-| Reaches | /admin/*, /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 42) |
+| Fields | 12 |
+| Protective code layer | yes (`PrivacyRequests`) |
+| Used by | `admin`, `models`, `privacy`, `repositories` |
+| Shows up on | /admin/*, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ---
 
-## Part G — Platform
+## Group G — The business around the product
 
-Notifications, commerce and scheduling -- everything around the product rather than inside it.
+Plans and payments, notifications, bookings, discount codes, feature switches and the launch controls. Everything that surrounds the product rather than sitting inside it.
 
 ### 55. `broadcast_reads`
 
-Which founder has read which broadcast.
+Who has read which broadcast.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 3 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin` |
-| Reaches | /admin/* |
-| Depends on | `broadcasts`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 3 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | `broadcasts`, `founders` |
+| These need it | — nothing — |
 
 ### 56. `broadcasts`
 
@@ -1092,637 +1117,637 @@ Messages sent to many founders at once.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin` |
-| Reaches | /admin/* |
-| Depends on | — nothing — |
-| Depended on by | `broadcast_reads` |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | — nothing — |
+| These need it | `broadcast_reads` |
 
 ### 57. `calendar_connections`
 
-Connected external calendars per founder.
+Outside calendars a founder has connected to Ally.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
-| ORM model | `CalendarConnectionRow` |
-| Written / read by | `calendar_sync`, `notifications` |
-| Reaches | /app/discovery-call, /app (global) |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 11 |
+| Protective code layer | yes (`CalendarConnectionRow`) |
+| Used by | `calendar_sync`, `notifications` |
+| Shows up on | /app/discovery-call, /app (global) |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 58. `coupon_redemptions`
 
-Which founder redeemed which coupon, and when.
+Who used which discount code, and when.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `coupons` |
-| Reaches | /app/billing, /admin/coupons |
-| Depends on | `coupons`, `founders`, `payments` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 8 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `coupons` |
+| Shows up on | /app/billing, /admin/coupons |
+| Needs these to exist | `coupons`, `founders`, `payments` |
+| These need it | — nothing — |
 
 ### 59. `coupons`
 
-Discount coupons and their constraints.
+Discount codes and the rules attached to them.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 15 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `coupons` |
-| Reaches | /app/billing, /admin/coupons |
-| Depends on | — nothing — |
-| Depended on by | `coupon_redemptions`, `payments` |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 15 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `coupons` |
+| Shows up on | /app/billing, /admin/coupons |
+| Needs these to exist | — nothing — |
+| These need it | `coupon_redemptions`, `payments` |
 
 ### 60. `credit_transactions`
 
-The credit ledger -- every grant, spend and adjustment, so a balance can be explained rather than just read.
+A running list of every credit added, spent or adjusted. It means a balance can be explained, not just shown.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `CreditTransactionRow` |
-| Written / read by | `admin`, `credits` |
-| Reaches | /admin/*, /app/billing, /admin/users/:id |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 60) |
+| Fields | 10 |
+| Protective code layer | yes (`CreditTransactionRow`) |
+| Used by | `admin`, `credits` |
+| Shows up on | /admin/*, /app/billing, /admin/users/:id |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 61. `direct_signup_capacity`
 
-How many direct signups remain available, which is what the public signup gate reads.
+How many sign-up places are still free. The public sign-up page checks this before letting somebody in.
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 3 |
-| ORM model | `DirectSignupCapacity` |
-| Written / read by | `api/waitlist`, `models`, `services` |
-| Reaches | /, /admin/waitlist |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 1 |
+| Fields | 3 |
+| Protective code layer | yes (`DirectSignupCapacity`) |
+| Used by | `api/waitlist`, `models`, `services` |
+| Shows up on | /, /admin/waitlist |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 62. `discovery_calls`
 
-Discovery call bookings, their slots and their status.
+Booked calls, their time slots and their status.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 21 |
-| ORM model | `DiscoveryCalls` |
-| Written / read by | `api/admin`, `api/dashboard`, `api/discovery`, `models`, `privacy`, `repositories`, `services` |
-| Reaches | /admin/*, /app/journey, /app/discovery-call, /app/profile, /privacy, /admin/privacy |
-| Depends on | `discovery_calls`, `founders` |
-| Depended on by | `admin_notes`, `discovery_calls` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 8) |
+| Fields | 21 |
+| Protective code layer | yes (`DiscoveryCalls`) |
+| Used by | `api/admin`, `api/dashboard`, `api/discovery`, `models`, `privacy`, `repositories`, `services` |
+| Shows up on | /admin/*, /app/journey, /app/discovery-call, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `discovery_calls`, `founders` |
+| These need it | `admin_notes`, `discovery_calls` |
 
 ### 63. `feature_flag_overrides`
 
-Per-founder overrides of those flags, for staged rollout.
+The same switches, set differently for one founder. This is how a new feature is tried on a few people first.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin` |
-| Reaches | /admin/* |
-| Depends on | `feature_flags`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 5 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | `feature_flags`, `founders` |
+| These need it | — nothing — |
 
 ### 64. `feature_flags`
 
-Global feature flags.
+Switches that turn features on and off for everybody at once.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin` |
-| Reaches | /admin/* |
-| Depends on | — nothing — |
-| Depended on by | `feature_flag_overrides` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 1) |
+| Fields | 5 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | — nothing — |
+| These need it | `feature_flag_overrides` |
 
 ### 65. `gateway_plans`
 
-The payment gateway's own plan objects, mapped to our tiers. One row per (gateway, tier, amount, period) so an autopay subscription can be created against the right gateway plan without creating a duplicate each time. Added with autopay subscriptions in 5b8e2f4a7c19.
+The payment provider's own plan records, matched to ours. One row per combination of provider, plan and price, so a recurring payment is set up against the right one instead of creating a duplicate every time.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `payments` |
-| Reaches | /app/billing |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `payments` |
+| Shows up on | /app/billing |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 66. `launch_state`
 
-The launch state machine -- armed, counting down, launched, aborted -- plus how many launches have run and how many are allowed.
+Where the public launch has got to -- armed, counting down, launched or stopped -- and how many launches have happened.
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 11 |
-| ORM model | `LaunchStateRow` |
-| Written / read by | `launch`, `models` |
-| Reaches | /, /admin/launch |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 1 |
+| Fields | 11 |
+| Protective code layer | yes (`LaunchStateRow`) |
+| Used by | `launch`, `models` |
+| Shows up on | /, /admin/launch |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 67. `notifications`
 
-Notifications queued for or delivered to a founder.
+Notifications waiting for, or already sent to, a founder.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
-| ORM model | `Notifications` |
-| Written / read by | `models`, `notifications`, `privacy`, `repositories`, `services` |
-| Reaches | /app (global), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders`, `notification_types` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 7) |
+| Fields | 14 |
+| Protective code layer | yes (`Notifications`) |
+| Used by | `models`, `notifications`, `privacy`, `repositories`, `services` |
+| Shows up on | /app (global), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders`, `notification_types` |
+| These need it | — nothing — |
 
 ### 68. `payments`
 
-Payment attempts and their outcomes.
+Payment attempts, and whether each one worked.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 20 |
-| ORM model | `Payments` |
-| Written / read by | `core`, `models`, `payments`, `schemas` |
-| Reaches | /app/billing |
-| Depends on | `coupons`, `founders`, `subscriptions` |
-| Depended on by | `coupon_redemptions` |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 20 |
+| Protective code layer | yes (`Payments`) |
+| Used by | `core`, `models`, `payments`, `schemas` |
+| Shows up on | /app/billing |
+| Needs these to exist | `coupons`, `founders`, `subscriptions` |
+| These need it | `coupon_redemptions` |
 
 ### 69. `plan_call_usage`
 
-Calls consumed against a plan's allowance.
+Calls used up against a plan's allowance.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 4 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `plans` |
-| Reaches | /app/plan, /app/billing |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 6) |
+| Fields | 4 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `plans` |
+| Shows up on | /app/plan, /app/billing |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 70. `report_shares`
 
-Share tokens for a report, so a founder can send their report to someone without that person having an account.
+Secret links that let a founder show their report to somebody who does not have an account.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `ReportShares` |
-| Written / read by | `api/reasoning`, `api/reports`, `models` |
-| Reaches | (server-side, feeds /app/report), /app/report, /app/business-dna |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 22) |
+| Fields | 10 |
+| Protective code layer | yes (`ReportShares`) |
+| Used by | `api/reasoning`, `api/reports`, `models` |
+| Shows up on | (server-side, feeds /app/report), /app/report, /app/business-dna |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 71. `subscriptions`
 
-A founder's plan subscription and its billing state.
+A founder's plan and where its billing stands.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
-| ORM model | `Subscriptions` |
-| Written / read by | `api/plans`, `admin`, `models`, `notifications`, `payments` |
-| Reaches | /app/plan, /app/billing, /admin/*, /app (global) |
-| Depends on | `founders` |
-| Depended on by | `payments` |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 16 |
+| Protective code layer | yes (`Subscriptions`) |
+| Used by | `api/plans`, `admin`, `models`, `notifications`, `payments` |
+| Shows up on | /app/plan, /app/billing, /admin/*, /app (global) |
+| Needs these to exist | `founders` |
+| These need it | `payments` |
 
 ### 72. `unbilled_usage`
 
-Usage recorded but not yet billed.
+Usage that has happened but has not been charged for yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin`, `plans` |
-| Reaches | /admin/*, /app/plan, /app/billing |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin`, `plans` |
+| Shows up on | /admin/*, /app/plan, /app/billing |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 73. `waitlist_registrations`
 
-Waitlist entries and their approval state.
+People on the waiting list, and whether they have been approved.
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 19 |
-| ORM model | `WaitlistRegistration` |
-| Written / read by | `api/admin`, `models`, `services` |
-| Reaches | /admin/* |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 1 |
+| Fields | 19 |
+| Protective code layer | yes (`WaitlistRegistration`) |
+| Used by | `api/admin`, `models`, `services` |
+| Shows up on | /admin/* |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 74. `waitlist_slot_openings`
 
-Batches of waitlist slots opened by an admin.
+Batches of waiting-list places opened up by an admin.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | `WaitlistSlotOpening` |
-| Written / read by | `models`, `services` |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
+| Protective code layer | yes (`WaitlistSlotOpening`) |
+| Used by | `models`, `services` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ---
 
-## Part H — Admin and Operations
+## Group H — Staff tools and monitoring
 
-Staff-facing records and the operational telemetry behind the admin panel. Not founder-readable.
+Records only staff can see, and the measurements behind the admin panel. No founder can reach anything in this group.
 
 ### 75. `admin_audit_log`
 
-What staff did in the admin panel, append-only.
+A permanent record of what staff did in the admin panel.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 13 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `admin` |
-| Reaches | /admin/* |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 9) |
+| Fields | 13 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 76. `admin_notes`
 
-Staff notes on a founder. Never founder-readable.
+Staff notes about a founder. Founders can never see these.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
-| ORM model | `AdminNotes` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `discovery_calls`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
+| Protective code layer | yes (`AdminNotes`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `discovery_calls`, `founders` |
+| These need it | — nothing — |
 
 ### 77. `analytics_events`
 
-Product analytics events. Monthly partitioned.
+Records of how the product is being used. Stored in monthly blocks.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 10 |
-| ORM model | `AnalyticsEvent` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 10 |
+| Protective code layer | yes (`AnalyticsEvent`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 78. `founder_feedback`
 
-Feedback founders submitted, with what they were looking at when they sent it.
+Feedback a founder sent us, and what they were looking at when they sent it.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 11 |
-| ORM model | `FounderFeedback` |
-| Written / read by | `api/feedback`, `admin`, `eval`, `models`, `privacy` |
-| Reaches | /app/feedback, /admin/*, (offline, no screen), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founder_reports`, `founders`, `interventions`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 4) |
+| Fields | 11 |
+| Protective code layer | yes (`FounderFeedback`) |
+| Used by | `api/feedback`, `admin`, `eval`, `models`, `privacy` |
+| Shows up on | /app/feedback, /admin/*, (offline, no screen), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founder_reports`, `founders`, `interventions`, `sessions` |
+| These need it | — nothing — |
 
 ### 79. `llm_call_log`
 
-Every LLM call: its task, model, token counts, measured latency and estimated cost. The only place real per-task latency and spend can be read.
+Every request we make to an AI model: which job it was for, which model answered, how much text was involved, how long it took and what it cost. This is the only place real speed and spend figures can be read.
 
 | | |
 | --- | --- |
-| Rows (local) | 637 |
-| Columns | 13 |
-| ORM model | `LLMCallLog` |
-| Written / read by | `admin`, `ai_chat`, `models`, `services` |
-| Reaches | /admin/*, /app/ally-chat |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 637 |
+| Fields | 13 |
+| Protective code layer | yes (`LLMCallLog`) |
+| Used by | `admin`, `ai_chat`, `models`, `services` |
+| Shows up on | /admin/*, /app/ally-chat |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `latency_ms` — Measured call latency. The source for any real latency figure in the API and LLM documents.
-- `estimated_cost_usd` — Estimated cost of the call, summed for per-founder and per-task spend.
+- `latency_ms` — How long the AI took to answer, in thousandths of a second. Any real figure we quote about speed comes from here.
+- `estimated_cost_usd` — What that one request cost, in dollars. Added up to give cost per founder and per job.
 
 ### 80. `support_bot_misses`
 
-Questions the support bot could not answer, so the gap can be filled in `support_bot_answers`.
+Questions the help assistant could not answer, so the missing answers can be written.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `api/admin` |
-| Reaches | /admin/* |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `api/admin` |
+| Shows up on | /admin/* |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 81. `webhook_logs`
 
-Inbound webhook deliveries and how each was handled.
+Messages sent to us by outside services, and what we did with each one.
 
 | | |
 | --- | --- |
-| Rows (local) | 3 |
-| Columns | 13 |
-| ORM model | `WebhookLogs` |
-| Written / read by | `api/webhooks`, `models` |
-| Reaches | (inbound, no screen) |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 3 |
+| Fields | 13 |
+| Protective code layer | yes (`WebhookLogs`) |
+| Used by | `api/webhooks`, `models` |
+| Shows up on | (inbound, no screen) |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ---
 
-## Part I — Diagnosis Engine
+## Group I — The diagnosis itself
 
-The live session and everything it produces. This is the USP: the session state, every graded answer, the reasoning output and the two reports built from it.
+The live diagnosis and everything it produces. This is the heart of the product: how far a diagnosis has got, every answer and its mark, the conclusions drawn, and the two reports written from them.
 
 ### 82. `answers`
 
-Every answer a founder gave within a session, graded green, amber or red, with the interpretation behind the grade.
+Every answer a founder gave, marked green, amber or red, together with the reasoning behind the mark.
 
 | | |
 | --- | --- |
-| Rows (local) | 552 |
-| Columns | 14 |
-| ORM model | `Answers` |
-| Written / read by | `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
-| Reaches | /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help, /admin/* |
-| Depends on | `founders`, `questions`, `root_causes`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 552 |
+| Fields | 14 |
+| Protective code layer | yes (`Answers`) |
+| Used by | `api/current_problem`, `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `api/reports`, `models`, `privacy`, `support_bot` |
+| Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy, /app/help, /admin/* |
+| Needs these to exist | `founders`, `questions`, `root_causes`, `sessions` |
+| These need it | — nothing — |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `grade` — Green, amber or red. Set by the interpretation engine, not by the founder.
+- `grade` — Green, amber or red. Decided by the system after reading the answer, not chosen by the founder.
 
 ### 83. `current_problem_answers`
 
-Answers to the Current Problem flow.
+Answers from the 'what's the problem right now' flow.
 
 | | |
 | --- | --- |
-| Rows (local) | 80 |
-| Columns | 6 |
-| ORM model | `CurrentProblemAnswers` |
-| Written / read by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
-| Reaches | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
-| Depends on | `current_problem_questions`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 80 |
+| Fields | 6 |
+| Protective code layer | yes (`CurrentProblemAnswers`) |
+| Used by | `api/current_problem`, `api/diagnosis`, `api/reports`, `models`, `privacy` |
+| Shows up on | /app/current-problem, /app/diagnosis, /app/thinking, /app/report, /app/business-dna, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `current_problem_questions`, `founders` |
+| These need it | — nothing — |
 
 ### 84. `detected_root_causes`
 
-The final weighted root-cause ranking for a session.
+The final ranked list of deeper causes for one diagnosis.
 
 | | |
 | --- | --- |
-| Rows (local) | 120 |
-| Columns | 13 |
-| ORM model | `DetectedRootCauses` |
-| Written / read by | `api/diagnosis`, `api/reports`, `eval`, `models`, `privacy` |
-| Reaches | /app/diagnosis, /app/thinking, /app/report, /app/business-dna, (offline, no screen), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders`, `root_causes`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 120 |
+| Fields | 13 |
+| Protective code layer | yes (`DetectedRootCauses`) |
+| Used by | `api/diagnosis`, `api/reports`, `eval`, `models`, `privacy` |
+| Shows up on | /app/diagnosis, /app/thinking, /app/report, /app/business-dna, (offline, no screen), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders`, `root_causes`, `sessions` |
+| These need it | — nothing — |
 
 ### 85. `founder_dna_answers`
 
-Answers to the Founder DNA questions, which is what resolves each of the fifteen dimensions.
+Answers to the Founder DNA questions. These are what settle each of the fifteen traits.
 
 | | |
 | --- | --- |
-| Rows (local) | 361 |
-| Columns | 6 |
-| ORM model | `FounderDnaAnswers` |
-| Written / read by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
-| Reaches | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founder_dna_questions`, `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 361 |
+| Fields | 6 |
+| Protective code layer | yes (`FounderDnaAnswers`) |
+| Used by | `api/diagnosis`, `api/founder_dna`, `api/reasoning`, `models`, `privacy` |
+| Shows up on | /app/diagnosis, /app/thinking, /app/founder-dna, /app/founder-dna-journey, (server-side, feeds /app/report), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founder_dna_questions`, `founders` |
+| These need it | — nothing — |
 
 ### 86. `founder_reports`
 
-The founder-facing Clarity Report: scores, bands, narrative and the actions it recommends.
+The report the founder reads: scores, verdicts, the written explanation, and the actions it suggests.
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 22 |
-| ORM model | `FounderReports` |
-| Written / read by | `api/dashboard`, `api/feedback`, `api/reasoning`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy`, `quotes` |
-| Reaches | /app/journey, /app/feedback, (server-side, feeds /app/report), /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders`, `sessions` |
-| Depended on by | `founder_feedback`, `internal_intelligence_reports` |
+| Rows in this copy | 15 |
+| Fields | 22 |
+| Protective code layer | yes (`FounderReports`) |
+| Used by | `api/dashboard`, `api/feedback`, `api/reasoning`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy`, `quotes` |
+| Shows up on | /app/journey, /app/feedback, (server-side, feeds /app/report), /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders`, `sessions` |
+| These need it | `founder_feedback`, `internal_intelligence_reports` |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `not_assessed_reason` — Why a pillar has no score: solo, stage, or thin evidence. Added so an unscored pillar shows the founder a reason instead of a blank card. NULL on reports generated before it existed, which falls back to the generic line rather than guessing.
+- `not_assessed_reason` — Why one of the six areas has no score: the founder works alone, they are too early for it to apply, or they did not answer enough questions about it. Added so an unscored area tells the founder why, instead of showing a blank box. Empty on reports written before we started recording it, which show a general line rather than a made-up reason.
 
 ### 87. `founder_visual_choices`
 
-Answers to image-based questions. Defined and not yet in use.
+Answers to picture-based questions. Built, but not in use yet.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | `FounderVisualChoices` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founders`, `visual_question_bank` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
+| Protective code layer | yes (`FounderVisualChoices`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founders`, `visual_question_bank` |
+| These need it | — nothing — |
 
 ### 88. `internal_intelligence_reports`
 
-The staff-only diagnostic layer for the same session. Locked from founders by design.
+A second report on the same diagnosis, for staff only. Founders cannot see it.
 
 | | |
 | --- | --- |
-| Rows (local) | 15 |
-| Columns | 14 |
-| ORM model | `InternalIntelligenceReports` |
-| Written / read by | `models` |
-| Reaches | — no screen — |
-| Depends on | `founder_reports`, `founders`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 15 |
+| Fields | 14 |
+| Protective code layer | yes (`InternalIntelligenceReports`) |
+| Used by | `models` |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | `founder_reports`, `founders`, `sessions` |
+| These need it | — nothing — |
 
 ### 89. `session_context_facts`
 
-Things learned about a founder DURING this session only -- for example that a team question does not apply to them. Deliberately never written back to `founders`: it affects question selection for this session and nothing beyond it.
+Things learned during this one diagnosis only -- for example, that a question about staff does not apply to this founder. Deliberately never saved onto their profile: it changes the rest of this diagnosis and nothing beyond it.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | — no reference found — |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — empty is normal; only filled while a diagnosis runs |
+| Fields | 6 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | — no reference found — |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ### 90. `sessions`
 
-One diagnosis session: its state, stage, progress and answered count. The row the engine reads to decide what to ask next.
+One diagnosis. This row holds how far it has got, and it is what the engine reads to work out the next question to ask.
 
 | | |
 | --- | --- |
-| Rows (local) | 23 |
-| Columns | 24 |
-| ORM model | `Sessions` |
-| Written / read by | `api/dashboard`, `api/diagnosis`, `api/feedback`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy` |
-| Reaches | /app/journey, /app/diagnosis, /app/thinking, /app/feedback, /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
-| Depends on | `founder_stages`, `founders`, `industries`, `questions` |
-| Depended on by | `answers`, `detected_root_causes`, `founder_feedback`, `founder_reports`, `internal_intelligence_reports`, `rag_retrieval_log`, `stage_assessments` |
+| Rows in this copy | 23 |
+| Fields | 24 |
+| Protective code layer | yes (`Sessions`) |
+| Used by | `api/dashboard`, `api/diagnosis`, `api/feedback`, `api/reports`, `admin`, `eval`, `models`, `notifications`, `privacy` |
+| Shows up on | /app/journey, /app/diagnosis, /app/thinking, /app/feedback, /app/report, /app/business-dna, /admin/*, (offline, no screen), /app (global), /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founder_stages`, `founders`, `industries`, `questions` |
+| These need it | `answers`, `detected_root_causes`, `founder_feedback`, `founder_reports`, `internal_intelligence_reports`, `rag_retrieval_log`, `stage_assessments` |
 
-**Fields worth knowing**
+**The fields worth understanding**
 
-- `questions_answered_count` — Derived from the answer rows when an answer is submitted. The opening block reads this to decide how long to reserve questions for under-covered pillars.
-- `session_state_at_generation` — The session's state when the report was built, frozen so a later change cannot silently rewrite what the report was based on.
+- `questions_answered_count` — How many questions have been answered so far. Worked out from the answers themselves rather than counted separately, so the two can never disagree.
+- `session_state_at_generation` — What state the diagnosis was in at the moment the report was written. Frozen on purpose, so later activity cannot quietly change what the report was based on.
 
 ### 91. `stage_assessments`
 
-Stage classification for a session, with history, so a re-assessment does not erase the earlier reading.
+What stage we judged the business to be at. Earlier judgements are kept, so a re-assessment does not erase what we thought before.
 
 | | |
 | --- | --- |
-| Rows (local) | 6 |
-| Columns | 9 |
-| ORM model | `StageAssessments` |
-| Written / read by | `api/dashboard`, `models`, `privacy` |
-| Reaches | /app/journey, /app/profile, /privacy, /admin/privacy |
-| Depends on | `founder_stages`, `founders`, `sessions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 6 |
+| Fields | 9 |
+| Protective code layer | yes (`StageAssessments`) |
+| Used by | `api/dashboard`, `models`, `privacy` |
+| Shows up on | /app/journey, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founder_stages`, `founders`, `sessions` |
+| These need it | — nothing — |
 
 ---
 
-## Part J — Planning, Goals and Vision
+## Group J — What the founder does next
 
-What the founder does with the report: plans, goals, tasks, reminders and the longer-range vision work.
+What happens after the report: plans, goals, tasks, reminders, daily actions and the longer-term vision work.
 
 ### 92. `achievements`
 
-Achievements a founder has unlocked.
+Milestones a founder has unlocked.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 8 |
-| ORM model | `AchievementRow` |
-| Written / read by | `achievements` |
-| Reaches | /app/achievements |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 8 |
+| Protective code layer | yes (`AchievementRow`) |
+| Used by | `achievements` |
+| Shows up on | /app/achievements |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 93. `daily_actions`
 
-Plan Your Day: the daily action list, its priorities, due dates and completion.
+The 'plan your day' list -- what a founder means to do today, and whether it got done.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 14 |
-| ORM model | `DailyActions` |
-| Written / read by | `api/dashboard`, `models` |
-| Reaches | /app/journey |
-| Depends on | `founders`, `interventions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 14 |
+| Protective code layer | yes (`DailyActions`) |
+| Used by | `api/dashboard`, `models` |
+| Shows up on | /app/journey |
+| Needs these to exist | `founders`, `interventions` |
+| These need it | — nothing — |
 
 ### 94. `founder_daily_quotes`
 
-The two pre-written lines picked for a founder each night.
+The two lines chosen for each founder each night.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | `quotes` |
-| Reaches | /app/journey |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 6 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | `quotes` |
+| Shows up on | /app/journey |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 95. `founder_goals`
 
-Founder-level goals held outside the plan structure.
+Goals a founder set outside of a formal plan.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 7 |
-| ORM model | `FounderGoalRow` |
-| Written / read by | `founder_goals` |
-| Reaches | /app/goals |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 7 |
+| Protective code layer | yes (`FounderGoalRow`) |
+| Used by | `founder_goals` |
+| Shows up on | /app/goals |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 96. `framework_usage`
 
-Which frameworks a founder has used, for relevance ranking.
+Which frameworks a founder has already used, so better ones can be suggested next time.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 4 |
-| ORM model | `FrameworkUsageRow` |
-| Written / read by | `framework_usage` |
-| Reaches | /app/frameworks |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 4 |
+| Protective code layer | yes (`FrameworkUsageRow`) |
+| Used by | `framework_usage` |
+| Shows up on | /app/frameworks |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 97. `planning_goals`
 
-Goals within a plan.
+Goals inside a plan.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `GoalRow` |
-| Written / read by | `notifications`, `planning`, `privacy` |
-| Reaches | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
-| Depends on | `planning_plans` |
-| Depended on by | `planning_tasks` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 32) |
+| Fields | 12 |
+| Protective code layer | yes (`GoalRow`) |
+| Used by | `notifications`, `planning`, `privacy` |
+| Shows up on | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `planning_plans` |
+| These need it | `planning_tasks` |
 
 ### 98. `planning_plans`
 
-A plan a founder is working to. Can be seeded from a diagnosis.
+A plan a founder is working through. It can be started from their diagnosis.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 7 |
-| ORM model | `PlanRow` |
-| Written / read by | `planning`, `privacy` |
-| Reaches | /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
-| Depends on | `founders` |
-| Depended on by | `planning_goals` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 26) |
+| Fields | 7 |
+| Protective code layer | yes (`PlanRow`) |
+| Used by | `planning`, `privacy` |
+| Shows up on | /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `founders` |
+| These need it | `planning_goals` |
 
 ### 99. `planning_reminders`
 
@@ -1730,13 +1755,13 @@ Reminders attached to a task.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 12 |
-| ORM model | `ReminderRow` |
-| Written / read by | `planning` |
-| Reaches | /app/next-steps, /app/goals |
-| Depends on | `planning_tasks` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 12 |
+| Protective code layer | yes (`ReminderRow`) |
+| Used by | `planning` |
+| Shows up on | /app/next-steps, /app/goals |
+| Needs these to exist | `planning_tasks` |
+| These need it | — nothing — |
 
 ### 100. `planning_tasks`
 
@@ -1744,133 +1769,141 @@ Tasks under a goal, with their status and due dates.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 16 |
-| ORM model | `TaskRow` |
-| Written / read by | `notifications`, `planning`, `privacy` |
-| Reaches | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
-| Depends on | `planning_goals` |
-| Depended on by | `planning_reminders` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 35) |
+| Fields | 16 |
+| Protective code layer | yes (`TaskRow`) |
+| Used by | `notifications`, `planning`, `privacy` |
+| Shows up on | /app (global), /app/next-steps, /app/goals, /app/profile, /privacy, /admin/privacy |
+| Needs these to exist | `planning_goals` |
+| These need it | `planning_reminders` |
 
 ### 101. `suggestion_feedback`
 
-Whether a suggestion landed, used to improve later ones.
+Whether a suggestion was useful, used to make later ones better.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 6 |
-| ORM model | `SuggestionFeedbackRow` |
-| Written / read by | `ai_chat`, `models` |
-| Reaches | /app/ally-chat |
-| Depends on | `founders`, `suggestions` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 1) |
+| Fields | 6 |
+| Protective code layer | yes (`SuggestionFeedbackRow`) |
+| Used by | `ai_chat`, `models` |
+| Shows up on | /app/ally-chat |
+| Needs these to exist | `founders`, `suggestions` |
+| These need it | — nothing — |
 
 ### 102. `suggestions`
 
-Suggestions generated for a founder, with the reasoning behind each.
+Suggestions made to a founder, each with the reason behind it.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 18 |
-| ORM model | `SuggestionRow` |
-| Written / read by | `ai_chat`, `models`, `notifications` |
-| Reaches | /app/ally-chat, /app (global) |
-| Depends on | `conversations`, `founders` |
-| Depended on by | `suggestion_feedback` |
+| Rows in this copy | 0 — in real use; empty only in this copy (live copy holds 147) |
+| Fields | 18 |
+| Protective code layer | yes (`SuggestionRow`) |
+| Used by | `ai_chat`, `models`, `notifications` |
+| Shows up on | /app/ally-chat, /app (global) |
+| Needs these to exist | `conversations`, `founders` |
+| These need it | `suggestion_feedback` |
 
 ### 103. `vision_summary`
 
-The synthesised output of that exercise.
+The finished result of that exercise, pulled together.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 5 |
-| ORM model | `VisionSummaryRow` |
-| Written / read by | `vision` |
-| Reaches | /app/vision |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 5 |
+| Protective code layer | yes (`VisionSummaryRow`) |
+| Used by | `vision` |
+| Shows up on | /app/vision |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ### 104. `vision_territories`
 
-The territories of the Vision exercise.
+The separate parts of the Vision exercise.
 
 | | |
 | --- | --- |
-| Rows (local) | 0 |
-| Columns | 9 |
-| ORM model | `VisionTerritoryRow` |
-| Written / read by | `vision` |
-| Reaches | /app/vision |
-| Depends on | `founders` |
-| Depended on by | — nothing — |
+| Rows in this copy | 0 — feature not switched on yet |
+| Fields | 9 |
+| Protective code layer | yes (`VisionTerritoryRow`) |
+| Used by | `vision` |
+| Shows up on | /app/vision |
+| Needs these to exist | `founders` |
+| These need it | — nothing — |
 
 ---
 
-## Part K — Schema Management
+## Group K — Housekeeping
 
-Not application data. Listed for completeness because it exists in every environment and is the first thing to check when two databases disagree.
+Not information about founders or the product. One row recording which version of the structure this copy of the database is on -- the first thing to check when two copies disagree.
 
 ### 105. `alembic_version`
 
-The single row naming the migration revision this database is at. The first thing to compare when two environments disagree.
+A single row saying which version of the database structure this copy is on. The first thing to compare when two copies of the database disagree.
 
 | | |
 | --- | --- |
-| Rows (local) | 1 |
-| Columns | 1 |
-| ORM model | **none — raw SQL only** |
-| Written / read by | — no reference found — |
-| Reaches | — no screen — |
-| Depends on | — nothing — |
-| Depended on by | — nothing — |
+| Rows in this copy | 1 |
+| Fields | 1 |
+| Protective code layer | **none — reached by direct database commands** |
+| Used by | — no reference found — |
+| Shows up on | — no screen; used behind the scenes — |
+| Needs these to exist | — nothing — |
+| These need it | — nothing — |
 
 ---
 
-## Access and Row Level Security
+## Who can see what
 
-The previous version of this document stated that RLS was enabled on all 47 tables. That is no longer the position, and the position now **differs by environment** — so this section reports what was measured, where, rather than a single claim.
+The database has a lock on most tables: a rule that says a founder can only ever see their own rows, enforced by the database itself rather than trusted to the code. It is the thing that stops one founder's report reaching another founder even if something above it has a bug.
 
-Measured on the local database at `5b8e2f4a7c19`:
+The last version of this document said every table was locked. **That is no longer true, and it is not the same in all three copies of the database.** So here is what was actually measured, and where.
+
+In the copy this document describes (`5b8e2f4a7c19`):
 
 | | Count |
 | --- | --: |
-| Tables with RLS enabled | 40 of 104 |
-| Policies defined | 30 across 29 tables |
-| **RLS enabled with no policy (deny-all)** | 11 |
+| Tables with the lock switched on | 40 of 104 |
+| Rules written | 30 across 29 tables |
+| **Lock on, but no rule written** | 11 |
 
-### The deny-all tables, and why they are probably not a bug
+### Those eleven tables, and why it is probably not a fault
 
-These eleven have RLS switched on and no policy, which in Postgres means deny by default — every `SELECT` returns zero rows and every write fails:
+These eleven have the lock switched on but no rule saying who may pass. In a database, that means nobody can — every read comes back empty and every write fails:
 
 `admin_audit_log`, `alembic_version`, `broadcasts`, `coupon_redemptions`, `coupons`, `feature_flags`, `model_task_routing`, `notification_types`, `revoked_tokens`, `support_bot_answers`, `support_bot_misses`
 
-**This is a local artefact, not a production finding.** Several migrations create their policies conditionally, because `CREATE POLICY ... TO <role>` errors when the role does not exist, while `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` is unconditional. None of `ally_app`, `authenticated`, `anon` or `service_role` exists in this database, so the policies were skipped and the enable was not. Migration `a2d5f74c8e13` documents this exact mechanism, which caused a production sign-up outage on `waitlist_registrations` and was fixed by creating those policies `FOR PUBLIC` instead.
+**This is almost certainly a quirk of the test copy, not a problem in the live system.** The reason is worth understanding, because it has bitten us before. The rules are written for a specific user account that the application signs in as. Creating a rule for an account that does not exist is an error, so those steps are written to skip themselves when the account is missing — but switching the lock on is not skipped. This test copy has none of those accounts, so the locks went on and the rules were skipped.
 
-**It does mean RLS cannot be verified from this database.** Two things follow. Production has the roles, so its policies will have been created — but that should be confirmed, not assumed. And the Supabase database shows the *opposite* problem: six tables there have RLS **disabled** entirely (`support_bot_answers`, `support_bot_misses`, `coupons`, `coupon_redemptions`, `notification_types`, `_perf_baseline`), which Supabase itself flags as critical because anyone holding the anon key can read or write every row. Enabling RLS on them without writing policies first would reproduce the outage above, so each needs a policy designed before the switch is thrown.
+We know that is the cause because exactly this once broke sign-up on the live site: the waiting-list table ended up locked with no rule, every new registration silently failed, and the admin panel showed an empty queue because it could not read the table either. The fix was to write those rules so they do not depend on the account existing.
 
-### The founder-scoping pattern
+**Two things follow from this.** First, the locks cannot be checked from this copy of the database — the live one has the accounts, so its rules will have been created, but somebody should confirm that rather than assume it. Second, the Supabase copy has the *opposite* problem: six tables there have no lock at all (`support_bot_answers`, `support_bot_misses`, `coupons`, `coupon_redemptions`, `notification_types`, `_perf_baseline`), which Supabase itself flags as serious, because anyone holding a public key for that project could read or change every row. Switching the locks on there without writing the rules first would recreate the sign-up outage described above, so each one needs a rule designed before the switch is thrown.
 
-Where policies do exist, most follow one shape: the row is visible when its `founder_id` matches the caller's, resolved through a helper function rather than repeated in each policy. Three groups sit outside that pattern:
+### The usual rule, and the three exceptions
 
-- **Staff-only, no founder-facing policy** — `admin_notes`, `admin_audit_log`, `internal_intelligence_reports`, `webhook_logs`, `llm_call_log`. A founder cannot read these by any route.
-- **Read-only for the founder** — `detected_root_causes` and the other reasoning outputs. A founder may see their diagnosis results and cannot alter them.
-- **Reference data** — everything in Part A. Read-only for everyone at runtime; written only by migrations.
+Where rules do exist, nearly all say the same thing: you may see this row if it is yours. Three groups work differently:
 
-## Appendix A — How the mapping was derived, and where it is weak
+- **Staff only.** `admin_notes`, `admin_audit_log`, `internal_intelligence_reports`, `webhook_logs` and `llm_call_log`. No founder can reach these by any route.
+- **Founders may look but not touch.** The conclusions drawn from a diagnosis, such as `detected_root_causes`. A founder can read their own results and cannot alter them.
+- **Shared reference material.** Everything in Group A. Readable by everyone, changed only by a database update.
 
-The **Owned by** and **Reaches** columns are derived from the source by `scripts/docs/extract_usage.py`, over 572 Python files. A table is reported as used by an area only because the source shows it: either the table name in SQL context (after `FROM`, `JOIN`, `INTO`, `UPDATE`, `DELETE FROM`, or in a `__tablename__`), or the name of the ORM class bound to it.
+## Appendix A — Where the "looked after by" and "shows up on" columns come from
 
-**Why not a simple name search.** The first version of this script searched for the table's name as a whole word, and the result was unusable: `answers` matched `api/payments`, `sessions` matched `api/auth` — which is auth sessions, an unrelated thing — and `questions`, `problems`, `messages` and `notifications` matched much of the codebase, because they are ordinary English words that appear in comments. It also under-matched: `planning_tasks` came back touched by nothing, because that module refers to it only through its ORM class. A keyword screen was wrong in both directions at once, which is the same lesson the question bank taught three times.
+Those two columns are worked out by reading the code, not written by hand, so they stay true as the code changes. A table is listed against a part of the app only because the code there genuinely mentions it. 572 files were read.
 
-**Two weaknesses remain, stated rather than hidden.** A table reached by some third route — dynamic SQL, a name built at runtime — is missed. And **Reaches** lists screens whose area touches the table at all, including indirectly: `planning_tasks` lists `/privacy` because the deletion executor must clear it, not because anything is displayed there. Treat the column as *where this data is involved*, not *where it is shown*.
+**Two honest limits, worth knowing before you rely on them.**
 
-**5 tables matched nothing at all**: `alembic_version`, `founder_dimension_profile`, `founder_dimensions`, `session_context_facts`, `support_bot_answers`. Of those, `alembic_version` is Alembic's own, `founder_dimensions` and `founder_dimension_profile` are superseded, and `session_context_facts` and `support_bot_answers` are reached in ways this method does not see — both are live.
+A table reached in an unusual way can be missed. And **"shows up on" means "this screen's code touches this table", not "this is displayed there"** — `planning_tasks` lists the privacy screen, for example, because deleting an account has to clear a founder's tasks, not because any task is shown on that page. Read the column as *where this information is involved*.
 
-## Appendix B — Entities with no ORM model
+One thing we got wrong and fixed, in case the same idea comes up again: the first attempt simply searched the code for each table's name. It was useless in both directions at once. `answers` matched the payments code, `sessions` matched the sign-in code — which means a sign-in session, an entirely different thing — and anything named with an ordinary English word like `questions` or `messages` matched half the codebase through comments alone. Meanwhile `planning_tasks` came back as used by nothing, because that code never writes the table's name out. It now looks for the specific ways code really reaches a table.
 
-24 of 105 tables have no SQLAlchemy model and are reached only by raw SQL. Listed in the ER document's Appendix B. The one to look at first is `question_industry_mapping`: 3,630 rows, core to industry question selection, and no model to type-check a change against.
+**5 tables matched nothing at all**: `alembic_version`, `founder_dimension_profile`, `founder_dimensions`, `session_context_facts`, `support_bot_answers`. Of those, `alembic_version` belongs to the update tool rather than to us, `founder_dimensions` and `founder_dimension_profile` have been replaced, and `session_context_facts` and `support_bot_answers` are both genuinely in use but reached in a way this method cannot see.
+
+## Appendix B — Tables with no protective code layer
+
+24 of 105 tables are read and written with direct database commands, rather than through the layer of code that describes their shape and catches mistakes early. The full list is in the companion document.
+
+The one worth attention is `question_industry_mapping`: 3,630 rows, central to choosing which questions suit which industry, and nothing checking that a change to it still fits what the rest of the code expects.
 
