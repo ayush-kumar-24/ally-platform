@@ -30,7 +30,6 @@ from typing import Any
 
 from app.core.logger import logger
 from app.coupons.service import CouponService
-from app.credits.models import CreditOperation
 from app.credits.service import CreditService
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
@@ -63,11 +62,6 @@ def _one_month_after(start: datetime) -> datetime:
     month = start.month % 12 + 1
     last_day = monthrange(year, month)[1]
     return start.replace(year=year, month=month, day=min(start.day, last_day))
-
-# Credit grants triggered by a real payment are not an admin action -- same
-# system-initiated sentinel app/plans/service.py and app/plans/reconciliation.py
-# already use for a non-admin credit_transactions row.
-_SYSTEM_ADMIN_ID = 0
 
 
 class PaymentService:
@@ -390,10 +384,13 @@ class PaymentService:
 
         if plan.monthly_credits:
             try:
-                self.credits.adjust(
-                    payment.founder_id, admin_id=_SYSTEM_ADMIN_ID, operation=CreditOperation.ADD,
-                    amount=plan.monthly_credits,
-                    reason=f"{plan.name} plan payment captured ({gateway_payment_id})",
+                # Starts the PERIOD, not a one-off lump. adjust(ADD) moved a
+                # number and told the account nothing about next month;
+                # settlement only renews once credits_renewal_date has passed,
+                # and nothing wrote one -- so credits bought with a payment
+                # expired a month later and never returned.
+                self.credits.start_plan_period(
+                    payment.founder_id, plan.monthly_credits,
                 )
             except Exception as exc:  # noqa: BLE001 -- the plan grant above must still stand
                 # The plan itself is already granted and committed -- a credit

@@ -189,6 +189,7 @@ class AdminPanelService:
             raise TeamAccountPlanLockedError(before.email)
         after = self.users.update_fields(founder_id, {"plan_type": plan_tier.value},
                                          at=self._now())
+        self._start_plan_credits(founder_id, plan_tier)
         # No subscription row is written. One would be a payment record for a
         # payment that did not happen this way, and the panel already shows the
         # real ones. What changed is the founder's access, and that is audited.
@@ -320,6 +321,38 @@ class AdminPanelService:
 
     # --- credits ----------------------------------------------------------
 
+    def _start_plan_credits(self, founder_id: int, tier) -> None:
+        """Give an admin-assigned plan the credits it includes, and a period.
+
+        An admin-set plan wrote `founders.plan_type` and nothing else -- so a
+        founder put on Pro by the panel had the Pro gates but none of the 240
+        credits a month Pro includes, and `402 Out of credits` the moment their
+        signup grant expired. That is how a paying teammate ends up being told
+        their free trial ended.
+
+        No-ops for the free tier, whose signup grant is one-time by design.
+
+        Never raises: the plan change is already written and audited, and a
+        credit grant that fails must not undo it. Logged loudly instead -- the
+        founder is on the right plan and short of credits until someone tops
+        them up, which is recoverable; losing the plan is not.
+        """
+        # Local import, same as set_plan above: the catalog is not a panel concern.
+        from app.plans.catalog import PLANS, PlanTier
+
+        from app.core.logger import logger
+
+        try:
+            plan = PLANS[PlanTier(tier)]
+        except (KeyError, ValueError):
+            return
+        try:
+            self.credits.start_plan_period(founder_id, plan.monthly_credits)
+        except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
+            logger.error("admin: plan set but credit period not started",
+                         extra={"founder_id": founder_id, "plan": str(tier),
+                                "error": str(exc)})
+
     def adjust_credits(self, admin, founder_id: int, *, operation: CreditOperation,
                        amount: int, reason: str, ip: str | None = None) -> CreditTransaction:
         """Super Admin only -- enforced here, so no route can grant it by omission."""
@@ -424,6 +457,12 @@ class AdminPanelService:
         changed: dict[str, Any] = {}
         if plan is not None:
             self.users.update_fields(founder_id, {"plan_type": plan}, at=self._now())
+            # Only when the admin has NOT named a figure in the same call. They
+            # did the arithmetic deliberately; adding the plan's allowance on
+            # top would quietly hand out more than was asked for, and the
+            # number in the audit log would not be the number granted.
+            if monthly_credits is None:
+                self._start_plan_credits(founder_id, plan)
             changed["plan"] = plan
         if expires_at is not None:
             # Report whether it actually landed -- a founder with no subscription row
