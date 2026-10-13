@@ -161,23 +161,24 @@ def build_action_plan(db: Session, report) -> list[PlanGroup]:
     for kind, groups in sides:
         for group in groups:
             info = meta.get(group["intervention_id"]) or {}
-            steps = [PlanStep(step=text) for text in
+            lines = [text for text in
                      (str(line).strip() for line in group["next_actions"]) if text]
-            if not steps:
+            if not lines:
                 continue
-            # Curated first, always. The generated cache is consulted only
-            # where the library said nothing, so a reviewed method can never
-            # be displaced by one the model wrote. Generated methods are keyed
-            # by the step they were written for, so a group takes its first
-            # step's entry -- the model is asked once per step and a group
-            # with no curated method has one method set for the whole job.
-            frameworks = info.get("frameworks") or generated.get(steps[0].step) or []
+            # One method per step, chosen for that step. The library attaches
+            # its methods to the whole intervention, which here covers every
+            # line in this group -- so showing the same list under each is the
+            # only thing a per-step view could do without this.
+            steps = [PlanStep(step=text, method=generated.get(text)) for text in lines]
             out.append(PlanGroup(
                 steps=steps,
                 type=kind,
                 priority=group["priority"],
                 focus=info.get("focus"),
-                frameworks=_in_plain_english(frameworks, plain),
+                # The whole job's reviewed methods. Shown only while no step
+                # has its own yet -- a list for the job beats nothing, and it
+                # is what the page showed before per-step methods existed.
+                frameworks=_in_plain_english(info.get("frameworks") or [], plain),
             ))
     return out
 
@@ -202,7 +203,7 @@ def _in_plain_english(frameworks: Sequence[PlanFramework],
     return out
 
 
-def _cached_methods(report) -> dict[str, list[PlanFramework]]:
+def _cached_methods(report) -> dict[str, PlanFramework]:
     """Generated methods stored on this report, keyed by the step they explain.
 
     Keyed by TEXT rather than by position: the 3+3 cap and the ordering can
@@ -214,21 +215,22 @@ def _cached_methods(report) -> dict[str, list[PlanFramework]]:
     stored = getattr(report, "action_methods", None)
     if not isinstance(stored, dict):
         return {}
-    out: dict[str, list[PlanFramework]] = {}
-    for step, methods in stored.items():
-        if not isinstance(methods, list):
+    out: dict[str, PlanFramework] = {}
+    for step, method in stored.items():
+        if str(step).startswith("_"):
+            continue                      # reserved keys, e.g. _briefs
+        # A list is accepted for reports written before this held one method
+        # per step; its first entry is what that step would have shown anyway.
+        if isinstance(method, list):
+            method = method[0] if method else None
+        if not isinstance(method, Mapping):
             continue
-        cards = []
-        for m in methods:
-            if not isinstance(m, Mapping):
-                continue
-            name = str(m.get("name") or "").strip()
-            if not name:
-                continue
-            brief = str(m.get("brief") or "").strip() or None
-            cards.append(PlanFramework(name=name, brief=brief, source="ally"))
-        if cards:
-            out[str(step)] = cards
+        name = str(method.get("name") or "").strip()
+        if not name:
+            continue
+        brief = str(method.get("brief") or "").strip() or None
+        source = "library" if method.get("source") == "library" else "ally"
+        out[str(step)] = PlanFramework(name=name, brief=brief, source=source)
     return out
 
 
@@ -280,32 +282,42 @@ def pending_briefs(report, groups: Sequence[PlanGroup]) -> dict[str, str]:
     }
 
 
-def uncovered_groups(report, groups: Sequence[PlanGroup]) -> list[PlanGroup]:
-    """Groups with no method yet and no attempt on record -- what a fill sends.
+def pending_steps(report, groups: Sequence[PlanGroup]) -> list[dict]:
+    """Steps with no method of their own yet -- exactly what a fill sends.
 
     Public so the endpoint can decide whether there is any work AT ALL before
     scheduling a background task that would open a session only to find none.
 
-    One entry per GROUP, not per step. The methods belong to the intervention
-    and the whole group shares them, so asking the model once per step would
-    buy three answers where one is used and pay for all three.
+    EVERY step without one, not only the steps whose intervention has nothing.
+    That is the change: a reviewed method list belongs to the intervention, so
+    on a job of three steps the library has no opinion about which of its
+    methods fits which step. Picking one per step is the judgement the curation
+    never made, and the reviewed names are handed over as `options` so the
+    answer is a choice among them wherever one fits.
 
-    "No attempt on record" is the half that stops this running forever: a
-    group the model declines is stored as an empty list, which
-    `_cached_methods` drops, so without checking the raw key a declined group
-    would look identical to a never-tried one and be re-sent on every view.
+    "No attempt on record" is what stops this running forever: a step the model
+    declines is stored as an empty dict, which `_cached_methods` drops, so
+    without checking the raw key a declined step would look identical to a
+    never-tried one and be re-sent on every view.
     """
     if not settings.ACTION_PLAN_METHODS_LLM:
         return []
     attempted = getattr(report, "action_methods", None)
     attempted = attempted if isinstance(attempted, dict) else {}
-    return [g for g in groups
-            if not g.frameworks and g.steps and g.steps[0].step not in attempted]
+    out: list[dict] = []
+    for group in groups:
+        options = [{"name": f.name, "brief": f.brief} for f in group.frameworks]
+        for step in group.steps:
+            if step.method is not None or step.step in attempted:
+                continue
+            out.append({"step": step.step, "type": group.type,
+                        "focus": group.focus, "options": options})
+    return out
 
 
 def has_pending_work(report, groups: Sequence[PlanGroup]) -> bool:
     """Whether a background fill has anything to do for this report at all."""
-    return bool(uncovered_groups(report, groups) or pending_briefs(report, groups))
+    return bool(pending_steps(report, groups) or pending_briefs(report, groups))
 
 
 def ensure_action_methods(db: Session, report) -> None:
@@ -323,7 +335,7 @@ def ensure_action_methods(db: Session, report) -> None:
     -- the page renders the curated methods and the honest empty line.
     """
     groups = build_action_plan(db, report)
-    missing = uncovered_groups(report, groups)
+    missing = pending_steps(report, groups)
     briefs = pending_briefs(report, groups)
     if not missing and not briefs:
         return
@@ -342,11 +354,7 @@ def ensure_action_methods(db: Session, report) -> None:
 
     if missing:
         try:
-            produced = methods_for_steps(
-                provider,
-                [{"step": g.steps[0].step, "type": g.type, "focus": g.focus}
-                 for g in missing],
-            )
+            produced = methods_for_steps(provider, missing)
         except Exception as exc:  # noqa: BLE001
             logger.warning("action-plan method fill failed: %s", exc)
             produced = {}
@@ -357,8 +365,8 @@ def ensure_action_methods(db: Session, report) -> None:
         # There is no way to tell them apart from here, so nothing-at-all is
         # treated as the failure, while a partial result records the declines.
         if produced:
-            for i, group in enumerate(missing):
-                stored[group.steps[0].step] = produced.get(i, [])
+            for i, step in enumerate(missing):
+                stored[step["step"]] = produced.get(i, {})
             changed = True
 
     if briefs:
