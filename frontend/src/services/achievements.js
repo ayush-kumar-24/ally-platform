@@ -23,15 +23,25 @@ function toAchievement(a) {
   };
 }
 
-/** { messageCount, threshold, unlocked }, or a locked shape if the request
+/** { ok, messageCount, threshold, unlocked }, or a locked shape if the request
  *  fails -- never assume unlocked on a failure, that would open a gate
- *  nobody actually earned. */
+ *  nobody actually earned.
+ *
+ *  `ok` says whether the server actually answered, because the two callers
+ *  need opposite things from a failure. The page is about to let someone WRITE
+ *  to a gated list, so the locked fallback is right there -- it shows its
+ *  progress panel and the server refuses a create anyway. The sidebar only
+ *  draws a padlock, and a padlock on a feature the founder has already earned
+ *  reads as "your plan is broken", so it leaves the row alone instead. Without
+ *  this flag the two are indistinguishable: `unlocked: false` means both "not
+ *  yet" and "we could not ask". */
 export async function getEngagement() {
   try {
     const res = await get('/achievements/engagement');
-    return { messageCount: res.message_count, threshold: res.threshold, unlocked: res.unlocked };
+    return { ok: true, messageCount: res.message_count, threshold: res.threshold,
+             unlocked: res.unlocked };
   } catch {
-    return { messageCount: 0, threshold: 15, unlocked: false };
+    return { ok: false, messageCount: 0, threshold: 15, unlocked: false };
   }
 }
 
