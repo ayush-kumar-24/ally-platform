@@ -62,6 +62,19 @@ RENEWAL_GRACE = timedelta(days=3)
 #: on the mandate screen is not chased; short enough that a lost webhook costs
 #: them minutes rather than their whole trial.
 RECONCILE_AFTER = timedelta(minutes=10)
+
+#: Razorpay's subscription status -> the webhook event that reports it. Lets
+#: `reconcile_renewals` hand a status it found by polling to the very code
+#: that handles the webhook, instead of a second copy of those rules that
+#: could drift from it. `authenticated` and `active` are absent on purpose:
+#: a live subscription needs no lifecycle change, and its charges are
+#: settled by the invoice replay above it.
+_STATUS_EVENTS = {
+    "halted": "subscription.halted",
+    "cancelled": "subscription.cancelled",
+    "completed": "subscription.completed",
+    "paused": "subscription.paused",
+}
 #: The "your trial ends soon" email goes out this far ahead of the first charge.
 REMINDER_LEAD = timedelta(days=2)
 
@@ -558,6 +571,114 @@ class SubscriptionService:
                            extra={"activated": activated, "checked": checked})
         return {"checked": checked, "activated": activated,
                 "not_ready": not_ready, "errors": errors}
+
+    def reconcile_renewals(self, *, limit: int = 50) -> dict:
+        """Settle renewals and lapses Razorpay knows about and we do not.
+
+        WHY THIS EXISTS. `reconcile_unsettled_trials` rescues a founder whose
+        ACTIVATION was lost. Everything after activation -- every monthly
+        charge, every failed charge, every cancellation made at the bank
+        rather than in this app -- still arrives by webhook and by nothing
+        else. In this deployment that is not a redundancy argument, it is a
+        single point of failure: `subscription.charged` has never once been
+        delivered here. Zero rows in webhook_logs, zero POSTs in the access
+        logs, across every payment this app has taken.
+
+        Left alone, day 8 of the first real trial does this: Razorpay debits
+        ₹999 under the mandate, nothing tells us, `expires_at` stays at the
+        trial's end, and `expire_ended` -- running in this same sweep -- reads
+        that stale date and moves a founder who has just paid us back to Free.
+        We would take the money and remove the plan in the same minute. The
+        opposite case is quieter and also wrong: a founder whose renewal
+        FAILED stays Pro indefinitely, because `subscription.halted` is the
+        only thing that would have told us and it is lost too.
+
+        So ask Razorpay, the same way the trial sweep does. Two reads per
+        founder, only for founders whose period has actually run out:
+
+          * every paid invoice we have no payment row for is replayed through
+            `_record_charge`, the identical path the webhook would have taken.
+            It no-ops on a payment id already recorded, so running this twice
+            costs two API calls and changes nothing.
+          * a subscription Razorpay now calls halted, cancelled, completed or
+            paused is replayed through `handle_event` under the event name
+            that status corresponds to -- again the webhook's own code.
+
+        Nothing here re-implements the webhook. It replays it. That is the
+        point: the behaviour a founder gets must not depend on which route the
+        news arrived by, and the tests for those paths already exist.
+
+        Runs BEFORE `expire_ended` in the sweep, deliberately. See
+        `renewals_due`.
+        """
+        if self.gateway is None:
+            return {"checked": 0, "charges": 0, "lifecycle": 0, "errors": 0}
+
+        due = self._now() - RENEWAL_GRACE
+        subs = self.repository.renewals_due(due_before=due, limit=limit)
+        checked = charges = lifecycle = errors = 0
+
+        for sub in subs:
+            gid = sub.gateway_subscription_id
+            checked += 1
+            try:
+                entity = self.gateway.fetch_subscription(gid)
+                invoices = self.gateway.fetch_subscription_invoices(gid)
+            except PaymentGatewayError as exc:
+                errors += 1
+                logger.warning(
+                    "subscriptions: could not re-read a due renewal",
+                    extra={"subscription": gid, "founder_id": sub.founder_id,
+                           "gateway_status": exc.status_code, "error": str(exc)})
+                continue
+
+            for invoice in invoices:
+                gpid = invoice.get("payment_id")
+                if not gpid or invoice.get("status") != "paid":
+                    continue
+                if self.repository.payment_recorded(gpid):
+                    continue
+                try:
+                    result = self._record_charge(
+                        entity, {"id": gpid, "amount": invoice.get("amount")})
+                except Exception as exc:                   # noqa: BLE001
+                    errors += 1
+                    self.repository.db.rollback()
+                    logger.error("subscriptions: reconcile could not record a charge",
+                                 extra={"subscription": gid, "founder_id": sub.founder_id,
+                                        "payment": gpid, "error": str(exc)})
+                    continue
+                if result.outcome is WebhookOutcome.CAPTURED:
+                    charges += 1
+                    logger.warning(
+                        "subscriptions: renewal recorded by reconcile, not by webhook",
+                        extra={"subscription": gid, "founder_id": sub.founder_id,
+                               "payment": gpid})
+
+            event = _STATUS_EVENTS.get(str(entity.get("status")))
+            if event is None:
+                continue
+            try:
+                self.handle_event(event, {"payload": {"subscription": {"entity": entity}}})
+            except Exception as exc:                       # noqa: BLE001
+                errors += 1
+                self.repository.db.rollback()
+                logger.error("subscriptions: reconcile could not apply a lifecycle change",
+                             extra={"subscription": gid, "founder_id": sub.founder_id,
+                                    "event": event, "error": str(exc)})
+                continue
+            lifecycle += 1
+            logger.warning(
+                "subscriptions: lifecycle change found by reconcile, not by webhook",
+                extra={"subscription": gid, "founder_id": sub.founder_id,
+                       "event": event, "was": sub.status})
+
+        if charges or lifecycle:
+            logger.warning("subscriptions: reconcile settled renewals the webhook missed",
+                           extra={"charges": charges, "lifecycle": lifecycle,
+                                  "checked": checked})
+        return {"checked": checked, "charges": charges,
+                "lifecycle": lifecycle, "errors": errors}
 
     def expire_ended(self) -> dict:
         """Move founders whose autopay access has ended back to Free.
