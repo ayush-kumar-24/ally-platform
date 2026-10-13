@@ -38,9 +38,19 @@ import { IconChat, IconLock } from '../utils/icons';
  * LLM call. Nothing here polls for it — a page that reloaded itself to catch a
  * cache fill would be a worse trade than one line of advice arriving late.
  *
+ * GROUPED BY JOB, not one card per step. An intervention carries several
+ * next-steps and ONE set of methods, so a card per step printed the same two
+ * methods and the same two tags under each — which is what a founder saw on
+ * 2026-10-13, where all three of their steps came from one intervention and
+ * the page read as if Ally had one thing to say three times. Grouping is also
+ * the truth: those steps are one piece of work split into parts.
+ *
+ * Numbering still runs 1..N straight through the groups, so "03" here is "3"
+ * on Next steps.
+ *
  * Still nothing invented. The reference mockup's per-item tags ("Diagnosis ·
  * 92%", "Retention · 64") remain absent because no endpoint produces per-action
- * scores, and a step with neither a curated nor a generated method says so
+ * scores, and a group with neither a curated nor a generated method says so
  * rather than being padded — see the no-method line below.
  */
 export default function RecommendationsPage() {
@@ -54,11 +64,13 @@ export default function RecommendationsPage() {
         if (!latest) return setState({ status: 'no-report' });
         try {
           const plan = await getActionPlan(latest.report_id);
-          // Same order as Next steps, from the same comparator, so step 2 here
-          // is step 2 there. Explaining a move the other page numbers
+          // Same order as Next steps, from the same comparator, applied to the
+          // same unit -- Next steps sorts GROUPS and then flattens their lines,
+          // so sorting groups here and numbering straight through lands on
+          // identical numbers. Explaining a move the other page numbers
           // differently is the bug this split exists to end.
-          const steps = [...(plan?.steps ?? [])].sort(compareActions);
-          setState({ status: 'ready', steps });
+          const groups = [...(plan?.groups ?? [])].sort(compareActions);
+          setState({ status: 'ready', groups });
         } catch (err) {
           // A plan gate is a real answer, not a failure: the old page caught
           // every error into an empty list, so a founder whose plan does not
@@ -73,9 +85,14 @@ export default function RecommendationsPage() {
 
   useEffect(load, [load]);
 
-  const discuss = (step) => {
+  const discuss = (steps) => {
+    // The whole group, because the steps share one method and one job -- a
+    // conversation about step 2 alone would be missing why it exists.
+    const body = steps.length === 1
+      ? `"${steps[0]}"`
+      : steps.map((s) => `\n- ${s}`).join('');
     navigate('/app/ally-chat', {
-      state: { prefill: `Let's talk through how to do this: "${step}"` },
+      state: { prefill: `Let's talk through how to do this: ${body}` },
     });
   };
 
@@ -120,62 +137,77 @@ export default function RecommendationsPage() {
       )}
 
       {state.status === 'ready' && (
-        state.steps.length === 0 ? (
+        state.groups.length === 0 ? (
           <div className="rcm-empty">
             <p>Your latest report didn't produce any next steps to work towards yet.</p>
           </div>
         ) : (
           <ol className="rcm-list">
-            {state.steps.map((s, i) => (
-              <li key={`${s.step}-${i}`} className="rcm-item">
-                <span className="rcm-num">{String(i + 1).padStart(2, '0')}</span>
-                <div className="rcm-body">
-                  <p className="rcm-step">{s.step}</p>
-                  <div className="rcm-tags">
-                    {/* Confirm vs solve is the one distinction the engine
-                        actually draws, and it changes what the step is for:
-                        a confirm is something to verify before acting, a solve
-                        is the change itself. */}
-                    <span className={`rcm-kind ${s.type === 'solve' ? 'is-solve' : 'is-confirm'}`}>
-                      {s.type === 'solve' ? 'Change this' : 'Confirm this first'}
-                    </span>
-                    {s.focus && <span className="rcm-focus">{s.focus}</span>}
-                  </div>
-
-                  {s.frameworks?.length > 0 ? (
-                    <div className="rcm-methods">
-                      <h3 className="rcm-methods-head">
-                        Ally recommends
-                        {/* One label for the group, not a badge per row: every
-                            method on a step comes from the same source, since
-                            the generated ones are only ever asked for where
-                            the library had nothing. */}
-                        {s.frameworks[0]?.source === 'ally' && (
-                          <span className="rcm-src">Suggested by Ally · not from the method library</span>
-                        )}
-                      </h3>
-                      <ul>
-                        {s.frameworks.map((f) => (
-                          <li key={f.name} className={`rcm-method${f.source === 'ally' ? ' is-ally' : ''}`}>
-                            <span className="rcm-method-name">{f.name}</span>
-                            {f.brief && <span className="rcm-method-brief">{f.brief}</span>}
-                          </li>
-                        ))}
-                      </ul>
+            {state.groups.map((g, gi) => {
+              // Numbering runs straight through the groups, so "03" here is
+              // "3" on Next steps. offset counts every step in the groups
+              // before this one.
+              const offset = state.groups
+                .slice(0, gi)
+                .reduce((n, prev) => n + prev.steps.length, 0);
+              return (
+                <li key={`${g.steps[0]?.step}-${gi}`} className="rcm-item">
+                  <div className="rcm-body">
+                    <div className="rcm-tags">
+                      {/* Once per group, not once per step. Confirm vs solve
+                          is the one distinction the engine draws and it
+                          changes what the work is for: a confirm is something
+                          to verify before acting, a solve is the change. */}
+                      <span className={`rcm-kind ${g.type === 'solve' ? 'is-solve' : 'is-confirm'}`}>
+                        {g.type === 'solve' ? 'Change this' : 'Confirm this first'}
+                      </span>
+                      {g.focus && <span className="rcm-focus">{g.focus}</span>}
                     </div>
-                  ) : (
-                    <p className="rcm-none">
-                      Ally has no curated method attached to this one — work it through
-                      in a conversation instead.
-                    </p>
-                  )}
 
-                  <button type="button" className="btn btn-em rcm-discuss" onClick={() => discuss(s.step)}>
-                    <IconChat /> Discuss how to do this
-                  </button>
-                </div>
-              </li>
-            ))}
+                    <ol className="rcm-steps" start={offset + 1}>
+                      {g.steps.map((s, si) => (
+                        <li key={`${s.step}-${si}`}>
+                          <span className="rcm-num">{String(offset + si + 1).padStart(2, '0')}</span>
+                          <p className="rcm-step">{s.step}</p>
+                        </li>
+                      ))}
+                    </ol>
+
+                    {g.frameworks?.length > 0 ? (
+                      <div className="rcm-methods">
+                        <h3 className="rcm-methods-head">
+                          {g.steps.length > 1 ? 'How to work through these' : 'How to do this'}
+                          {/* One label for the group: every method on it comes
+                              from the same source, since the generated ones are
+                              only asked for where the library had nothing. */}
+                          {g.frameworks[0]?.source === 'ally' && (
+                            <span className="rcm-src">Suggested by Ally · not from the method library</span>
+                          )}
+                        </h3>
+                        <ul>
+                          {g.frameworks.map((f) => (
+                            <li key={f.name} className={`rcm-method${f.source === 'ally' ? ' is-ally' : ''}`}>
+                              <span className="rcm-method-name">{f.name}</span>
+                              {f.brief && <span className="rcm-method-brief">{f.brief}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : (
+                      <p className="rcm-none">
+                        Ally has no method attached to this one — work it through in a
+                        conversation instead.
+                      </p>
+                    )}
+
+                    <button type="button" className="btn btn-em rcm-discuss"
+                            onClick={() => discuss(g.steps.map((s) => s.step))}>
+                      <IconChat /> {g.steps.length > 1 ? 'Discuss how to do these' : 'Discuss how to do this'}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         )
       )}

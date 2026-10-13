@@ -15,6 +15,16 @@ class Settings(BaseSettings):
     # --- App ---
     APP_NAME: str = "Ally Backend API"
     VERSION: str = "1.0.0"
+
+    # The git commit this image was built from, baked in by the Dockerfile's
+    # BUILD_SHA build-arg (see backend/Dockerfile and the deploy workflow's
+    # docker build line). Empty outside a CI-built image -- a dev server and a
+    # plain local `docker build` both leave it unset, and /api/v1/health then
+    # reports "unknown" rather than naming a commit it was not built from.
+    #
+    # This exists because "the deploy succeeded" and "/health returns 200" are
+    # both true of a STALE build, which is how 2026-10-12 was spent.
+    BUILD_SHA: str = ""
     ENVIRONMENT: str = "development"  # development | staging | production
 
     # --- Database ---

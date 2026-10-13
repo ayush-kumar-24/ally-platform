@@ -56,7 +56,7 @@ class PlanFramework(BaseModel):
 
 
 class PlanStep(BaseModel):
-    """One of the founder's next steps, with how to get there attached.
+    """One of the founder's next steps.
 
     `step` is verbatim the line the Next-steps page shows -- the two views are
     meant to line up item for item, so this is the join key as far as the UI is
@@ -64,6 +64,22 @@ class PlanStep(BaseModel):
     """
 
     step: str
+
+
+class PlanGroup(BaseModel):
+    """The steps that came from ONE intervention, and the method behind them.
+
+    Grouped rather than one entry per step, because an intervention carries
+    several next-steps and ONE set of methods. Flat, the page repeated the same
+    two method cards and the same two tags under all three steps -- seen live
+    on 2026-10-13, where all three of a founder's steps came from a single
+    intervention and the page read as if Ally had one thing to say three times.
+
+    The grouping is also true: those steps are one piece of work split into
+    parts, and showing them together says so.
+    """
+
+    steps: list[PlanStep]
     type: str                      # "confirm" (isolate it) | "solve" (change it)
     priority: int | None = None
     focus: str | None = None       # the intervention's capability_domain
@@ -72,7 +88,7 @@ class PlanStep(BaseModel):
 
 class ActionPlanView(BaseModel):
     report_id: int
-    steps: list[PlanStep]
+    groups: list[PlanGroup]
 
 
 class SharedSection(BaseModel):

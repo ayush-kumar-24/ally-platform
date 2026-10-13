@@ -22,7 +22,7 @@ from app.api.v1.entitlement_gates import require_recommendations, require_report
 from app.core.container import container
 from app.plans.catalog import Feature
 from app.api.v1.reports.action_plan import (
-    build_action_plan, ensure_action_methods, uncovered_steps,
+    build_action_plan, ensure_action_methods, has_pending_work,
 )
 from app.api.v1.reports.document import build_report_document
 from app.api.v1.reports.dna_summaries import (
@@ -522,10 +522,10 @@ def action_plan(report_id: int, background: BackgroundTasks,
     none; the next view picks up what was generated.
     """
     report = _owned_report(db, founder, report_id)
-    steps = build_action_plan(db, report)
-    if uncovered_steps(report, steps):
+    groups = build_action_plan(db, report)
+    if has_pending_work(report, groups):
         background.add_task(_fill_action_methods, report.report_id)
-    return ActionPlanView(report_id=report_id, steps=steps)
+    return ActionPlanView(report_id=report_id, groups=groups)
 
 
 @router.get("/{report_id}/document", response_class=HTMLResponse)

@@ -45,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Mapping
 
 from app.core.logger import logger
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
@@ -192,3 +193,111 @@ def methods_for_steps(provider, steps: list[dict],
 async def _generate(provider, request: LLMRequest, timeout_seconds: float) -> str:
     result = await asyncio.wait_for(provider.generate(request), timeout=timeout_seconds)
     return result.text
+
+
+# --- plain language for the curated briefs -----------------------------------
+#
+# The method NAMES stay exactly as curated. "The Mom Test" and "Jobs To Be
+# Done" are the things a founder googles, and renaming them would cut them off
+# from everything written about them.
+#
+# The one-line BRIEFS are the problem. They were written for a reader who
+# already knows the vocabulary, and the founder reading them on a phone does
+# not. Live on 2026-10-13:
+#
+#     Define what you do relative to the alternative a specific person would
+#     otherwise choose, in their words rather than your category's.
+#
+# That is a real instruction wearing a disguise. It means: describe your
+# product by what it replaces, using your customer's words.
+#
+# Rewriting rather than re-curating because there are ~1,600 of these across
+# 417 interventions, and a hand pass over all of them is a content project
+# measured in weeks while founders read the current wording today.
+
+_PLAIN_SYSTEM = (
+    "You rewrite one-line explanations so a busy founder understands them "
+    "immediately, on a phone, without re-reading. "
+    "Keep the SAME meaning and the same instruction -- you are translating, "
+    "not advising. Never add a step, an opinion, or any claim that was not "
+    "already there, and never drop part of what it says. "
+    "Use everyday words. Replace business jargon with what it actually means. "
+    "Prefer the active voice and a direct instruction. "
+    "One sentence, under 20 words where the meaning allows it. "
+    "Never write a method name that is not in the input. "
+    'Reply with JSON only: {"<method name>": "<plain sentence>", ...}'
+)
+
+#: Briefs sent in one call. The page shows at most three methods per step and
+#: six steps, so this covers a whole plan with room to spare.
+_MAX_BRIEFS = 20
+
+
+def plain_briefs(provider, briefs: Mapping[str, str],
+                 *, timeout_seconds: float = 25.0) -> dict[str, str]:
+    """`{method name: plain-English brief}` for whatever came back usable.
+
+    Best-effort by contract, like everything else in this module: returns `{}`
+    rather than raising, and a name missing from the result keeps its curated
+    wording. A founder reading the original dense sentence is a worse page; a
+    founder reading a rewrite that changed the meaning is a worse week.
+    """
+    wanted = {str(k).strip(): str(v).strip()
+              for k, v in (briefs or {}).items()
+              if str(k).strip() and str(v).strip()}
+    if not wanted:
+        return {}
+    wanted = dict(list(wanted.items())[:_MAX_BRIEFS])
+
+    body = "\n".join(f"{name}: {brief}" for name, brief in wanted.items())
+    request = LLMRequest(
+        messages=(
+            LLMMessage(role=LLMRole.SYSTEM, content=_PLAIN_SYSTEM),
+            LLMMessage(role=LLMRole.USER, content=body),
+        ),
+        # Zero, unlike the method generator. That one is writing prose and
+        # identical wording across founders reads as canned; this one is
+        # translating a fixed sentence, where the same input SHOULD give the
+        # same output -- two founders looking at "The Mom Test" should not see
+        # it explained two different ways.
+        temperature=0.0,
+        max_tokens=900,
+    )
+    try:
+        reply = run_sync(_generate(provider, request, timeout_seconds))
+    except (LLMError, TimeoutError, OSError) as exc:
+        logger.warning("plain-language briefs failed: %s", exc)
+        return {}
+    except Exception as exc:  # noqa: BLE001 -- never worth failing a page over
+        logger.warning("plain-language briefs failed unexpectedly: %s", exc)
+        return {}
+
+    return _parse_briefs(reply or "", set(wanted))
+
+
+def _parse_briefs(reply: str, allowed: set[str]) -> dict[str, str]:
+    """Same envelope tolerance and content strictness as `_parse`.
+
+    A name not in the input is dropped: that is the shape a rewrite of a method
+    the founder was never offered arrives in, and it would render as a method
+    card with no step behind it.
+    """
+    start, end = reply.find("{"), reply.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(reply[start : end + 1])
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+
+    out: dict[str, str] = {}
+    for name, brief in data.items():
+        name = str(name).strip()
+        if name not in allowed or not isinstance(brief, (str, int, float)):
+            continue
+        text = _clean(brief, _MAX_BRIEF_CHARS)
+        if text:
+            out[name] = text
+    return out
