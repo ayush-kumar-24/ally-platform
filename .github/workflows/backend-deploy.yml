@@ -1084,7 +1084,70 @@ jobs:
           exit 1
 
       # ---------------------------------------------------------
-      # 14. SUCCESS SUMMARY
+      # 14. SYNC PARKED ECS SERVICE POINTER
+      #
+      # Production stays on EC2. Keep the parked ECS service at
+      # desired/running/pending = 0 while advancing only its task
+      # definition pointer to the exact runtime revision created
+      # by this deployment. This preserves a current rollback/
+      # fallback template without starting any Fargate tasks.
+      #
+      # This step intentionally runs after the rollback step so a
+      # housekeeping failure here cannot trigger an EC2 rollback.
+      # ---------------------------------------------------------
+
+      - name: Sync parked ECS service task definition
+        if: success()
+        run: |
+          set -euo pipefail
+
+          NEW_TASK="${{ steps.runtime-taskdef.outputs.arn }}"
+
+          read -r DESIRED RUNNING PENDING CURRENT_TASK <<<"$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE" \
+            --query 'services[0].[desiredCount,runningCount,pendingCount,taskDefinition]' \
+            --output text)"
+
+          echo "Before sync: desired=$DESIRED running=$RUNNING pending=$PENDING"
+          echo "Current task definition: $CURRENT_TASK"
+          echo "New task definition:     $NEW_TASK"
+
+          if [ "$DESIRED" != "0" ] || [ "$RUNNING" != "0" ] || [ "$PENDING" != "0" ]; then
+            echo "Refusing to sync ECS task definition because the service is not fully parked."
+            exit 1
+          fi
+
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "$NEW_TASK" \
+            --desired-count 0 \
+            >/dev/null
+
+          read -r POST_DESIRED POST_RUNNING POST_PENDING POST_TASK <<<"$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE" \
+            --query 'services[0].[desiredCount,runningCount,pendingCount,taskDefinition]' \
+            --output text)"
+
+          echo "After sync: desired=$POST_DESIRED running=$POST_RUNNING pending=$POST_PENDING"
+          echo "Parked task definition: $POST_TASK"
+
+          if [ "$POST_DESIRED" != "0" ] || [ "$POST_RUNNING" != "0" ] || [ "$POST_PENDING" != "0" ]; then
+            echo "ECS service changed state during pointer sync."
+            exit 1
+          fi
+
+          if [ "$POST_TASK" != "$NEW_TASK" ]; then
+            echo "ECS service task-definition pointer did not advance to the expected revision."
+            exit 1
+          fi
+
+          echo "Parked ECS service pointer synced successfully; no Fargate tasks were started."
+
+      # ---------------------------------------------------------
+      # 15. SUCCESS SUMMARY
       # ---------------------------------------------------------
 
       - name: Deployment summary
