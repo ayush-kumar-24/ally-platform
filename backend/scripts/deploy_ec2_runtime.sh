@@ -9,6 +9,30 @@ STATE_DIR="/var/lib/ally-deploy"
 STATE_FILE="$STATE_DIR/last_rollback"
 BASE_ENV_FILE="${ALLY_ENV_FILE:-/root/ally-backend-test.env}"
 
+# The temp file holding the runtime environment while a deploy runs, and the
+# trap that removes it however this script ends.
+#
+# BOTH are script-level, and that is the whole point. They were a `local` inside
+# deploy_runtime with the trap set beside them, which fails twice over, because
+# an EXIT trap runs AFTER the function has returned and a function-local is out
+# of scope by then:
+#
+#   1. Under `set -u` the trap body itself died -- an unbound variable -- so the
+#      script exited 1 after a deploy that had fully succeeded. The 2026-10-12
+#      EC2 deploy landed correctly and GitHub Actions reported failure, which
+#      is the worst possible pairing: nobody trusts a red run that was actually
+#      fine, and nobody notices the next red run that is not.
+#
+#   2. The file was never deleted. prepare_runtime_env writes DATABASE_URL,
+#      SECRET_KEY and every API key into it, and one was left in /tmp on the
+#      production host on every single deploy, piling up. chmod 600 limits who
+#      can read it; it does not clean it up.
+#
+# `${ENV_FILE:-}` keeps the trap safe on the paths that never create one at all
+# (rollback, and every early exit in deploy_runtime's preflight).
+ENV_FILE=""
+trap 'rm -f "${ENV_FILE:-}"' EXIT
+
 DEPLOY_FLAGS=(
   "ARCHETYPE_LLM=true"
   "ADAPTIVE_QUESTIONS=true"
@@ -203,15 +227,13 @@ deploy_runtime() {
   host_port="${port_binding##*:}"
   host_ip="${port_binding%:*}"
 
-  local env_file
-  env_file="$(mktemp /tmp/ally-backend-env.XXXXXX)"
-  chmod 600 "$env_file"
-  trap 'rm -f "$env_file"' EXIT
+  ENV_FILE="$(mktemp /tmp/ally-backend-env.XXXXXX)"
+  chmod 600 "$ENV_FILE"
 
   # Secrets and host-specific settings stay on EC2. Prefer the canonical env
   # file, fall back to the current container if necessary, then re-assert
   # non-secret production feature flags on every deploy.
-  prepare_runtime_env "$env_file"
+  prepare_runtime_env "$ENV_FILE"
 
   registry="${IMAGE_URI%%/*}"
   aws ecr get-login-password --region "$AWS_REGION" \
@@ -226,7 +248,7 @@ deploy_runtime() {
   docker run -d \
     --name "$candidate_name" \
     --network "$network" \
-    --env-file "$env_file" \
+    --env-file "$ENV_FILE" \
     -p 127.0.0.1:18000:8000 \
     "$IMAGE_URI" \
     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
@@ -259,7 +281,7 @@ deploy_runtime() {
     --name "$CONTAINER_NAME" \
     --restart "$restart_policy" \
     --network "$network" \
-    --env-file "$env_file" \
+    --env-file "$ENV_FILE" \
     -p "${host_ip}:${host_port}:8000" \
     "$IMAGE_URI" \
     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null; then

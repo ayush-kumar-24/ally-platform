@@ -240,7 +240,8 @@ jobs:
               {"name": "PUBLIC_LAUNCH", "value": "true"},
               {"name": "STAGE_INFERENCE_LLM", "value": "true"},
               {"name": "RECOMMENDATION_FALLBACK_LLM", "value": "true"},
-              {"name": "FOUNDER_DNA_READS_LLM", "value": "true"}
+              {"name": "FOUNDER_DNA_READS_LLM", "value": "true"},
+              {"name": "ACTION_PLAN_METHODS_LLM", "value": "true"}
             ]' \
             '
             .containerDefinitions |= map(
