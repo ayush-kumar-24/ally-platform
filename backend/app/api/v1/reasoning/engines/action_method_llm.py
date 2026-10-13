@@ -53,17 +53,21 @@ from app.services.llm.text import run_sync
 
 _SYSTEM = (
     "You advise startup founders. You are given numbered next steps from one "
-    "founder's diagnosis. For EACH step, name 2 or 3 ways to actually carry it "
-    "out -- a recognised method, framework or technique where one fits, "
-    "otherwise a short named approach. "
+    "founder's diagnosis. For EACH step, give exactly ONE way to carry out "
+    "THAT step -- not the group, not the next one. "
+    "Some steps list reviewed methods under `options:`. Use the option that "
+    "best fits THAT step and copy its name exactly; only invent a name when no "
+    "option fits. Two steps may not share a name unless nothing else fits. "
     "`name` is at most 5 words and is the name of the method, never a sentence "
     "and never a restatement of the step. "
-    "`brief` is ONE sentence under 20 words saying what doing it looks like, in "
-    "plain words a founder uses, with no jargon you do not explain. "
+    "`brief` is ONE sentence under 20 words saying what to actually DO for "
+    "this particular step, in plain words a founder uses, with no jargon you "
+    "do not explain. Make it specific to the step, not a general description "
+    "of the method. "
     "Never invent any fact about this founder's business, customers, numbers or "
     "team -- you have not been told any. Never repeat the step back. Never "
     "write a step for a number that is not in the input. "
-    'Reply with JSON only: {"<number>": [{"name": "...", "brief": "..."}, ...], ...}'
+    'Reply with JSON only: {"<number>": {"name": "...", "brief": "..."}, ...}'
 )
 
 #: Per step. Matches the cap the curated frameworks are shown under, so a
@@ -80,6 +84,10 @@ _MAX_BRIEF_CHARS = 160
 #: The step text is already a sentence or two; anything past this is a step that
 #: went wrong upstream, not context worth paying for.
 _MAX_STEP_CHARS = 400
+
+#: Reviewed methods offered per step. The seeded rows hold four; all four are
+#: worth offering, since the point is that the model picks the one that fits.
+_MAX_OPTIONS = 4
 
 _LEADING_BULLET = re.compile(r"^\s*[-*•·]+\s*")
 
@@ -101,6 +109,17 @@ def _prompt(steps: list[dict]) -> str:
         if focus:
             line += f" (area: {focus})"
         parts.append(line)
+
+        # The reviewed methods this step's intervention carries. Offered rather
+        # than imposed: the library attaches them to the whole intervention,
+        # which may cover three steps, so which one fits THIS step is a
+        # judgement the curation never made. A reviewed name chosen for the
+        # right step beats an invented one, and beats the same name under all
+        # three.
+        options = [o for o in (step.get("options") or []) if o.get("name")]
+        for opt in options[:_MAX_OPTIONS]:
+            brief = str(opt.get("brief") or "").strip()
+            parts.append(f"   options: {opt['name']}" + (f" -- {brief}" if brief else ""))
     return "\n".join(parts)
 
 
@@ -108,14 +127,20 @@ def _clean(value, limit: int) -> str:
     return _LEADING_BULLET.sub("", str(value)).strip()[:limit]
 
 
-def _parse(reply: str, allowed: set[str]) -> dict[str, list[dict]]:
-    """`{"<number>": [{"name", "brief"}, ...]}`, dropping everything else.
+def _parse(reply: str, allowed: set[str],
+           curated: Mapping[str, set[str]] | None = None) -> dict[str, dict]:
+    """`{"<number>": {"name", "brief", "source"}}`, dropping everything else.
 
     Permissive about the envelope -- models wrap JSON in prose or a code fence
     often enough that refusing those would throw away good answers -- and strict
     about the content: a number not in the input is never accepted, which is the
     shape a method for a step nobody asked about arrives in. An entry with no
     `name` is dropped; a brief with nothing to attach it to is not a method.
+
+    `source` is decided HERE, not by the model: "library" when the name matches
+    one of the reviewed options that step was offered, "ally" otherwise. The
+    model cannot promote its own invention to reviewed content by claiming a
+    source, and a founder reading the page can always tell which they have.
     """
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end <= start:
@@ -126,44 +151,57 @@ def _parse(reply: str, allowed: set[str]) -> dict[str, list[dict]]:
         return {}
     if not isinstance(data, dict):
         return {}
+    curated = curated or {}
 
-    out: dict[str, list[dict]] = {}
-    for key, methods in data.items():
+    out: dict[str, dict] = {}
+    for key, method in data.items():
         key = str(key).strip()
-        if key not in allowed or not isinstance(methods, list):
+        if key not in allowed:
             continue
-        cleaned = []
-        for m in methods:
-            if isinstance(m, dict):
-                name = _clean(m.get("name") or "", _MAX_NAME_CHARS)
-                brief = _clean(m.get("brief") or "", _MAX_BRIEF_CHARS)
-            elif isinstance(m, str):
-                name, brief = _clean(m, _MAX_NAME_CHARS), ""
-            else:
-                continue
-            if not name:
-                continue
-            cleaned.append({"name": name, "brief": brief or None, "source": "ally"})
-            if len(cleaned) >= _MAX_METHODS:
-                break
-        if cleaned:
-            out[key] = cleaned
+        # A list is accepted too: the model sometimes answers with one anyway,
+        # and the first entry is the answer rather than a reason to drop it.
+        if isinstance(method, list):
+            method = method[0] if method else None
+        if isinstance(method, dict):
+            name = _clean(method.get("name") or "", _MAX_NAME_CHARS)
+            brief = _clean(method.get("brief") or "", _MAX_BRIEF_CHARS)
+        elif isinstance(method, str):
+            name, brief = _clean(method, _MAX_NAME_CHARS), ""
+        else:
+            continue
+        if not name:
+            continue
+        reviewed = {n.casefold() for n in curated.get(key, set())}
+        out[key] = {
+            "name": name,
+            "brief": brief or None,
+            "source": "library" if name.casefold() in reviewed else "ally",
+        }
     return out
 
 
 def methods_for_steps(provider, steps: list[dict],
-                      *, timeout_seconds: float = 25.0) -> dict[int, list[dict]]:
-    """`{step_index: [{name, brief, source}, ...]}` for whatever came back usable.
+                      *, timeout_seconds: float = 25.0) -> dict[int, dict]:
+    """`{step_index: {name, brief, source}}` -- ONE method per step.
 
-    `steps` is `[{"step", "type", "focus"}]` in the order the founder sees them;
-    the returned keys are indexes into that list. Best-effort by contract:
-    returns `{}` rather than raising for any failure, because the caller renders
-    an honest empty line when a step is missing here.
+    One per step, not a list, because the page shows each step with the single
+    thing to do about it. A list under every step was what made three steps
+    from one intervention render the same two cards three times.
+
+    `steps` is `[{"step", "type", "focus", "options"}]` in the order the founder
+    sees them, where `options` are the reviewed methods that step's intervention
+    carries; the returned keys are indexes into that list. Best-effort by
+    contract: returns `{}` rather than raising for any failure, because the
+    caller falls back to the reviewed list when a step is missing here.
     """
     body = _prompt(steps)
     if not body:
         return {}
     allowed = {str(i) for i in range(1, min(len(steps), _MAX_STEPS) + 1)}
+    curated = {
+        str(i): {str(o.get("name")) for o in (step.get("options") or []) if o.get("name")}
+        for i, step in enumerate(steps[:_MAX_STEPS], start=1)
+    }
 
     request = LLMRequest(
         messages=(
@@ -185,9 +223,9 @@ def methods_for_steps(provider, steps: list[dict],
         logger.warning("action-plan methods failed unexpectedly: %s", exc)
         return {}
 
-    parsed = _parse(reply or "", allowed)
+    parsed = _parse(reply or "", allowed, curated)
     # Back to zero-based indexes into `steps`, which is what the caller holds.
-    return {int(key) - 1: methods for key, methods in parsed.items()}
+    return {int(key) - 1: method for key, method in parsed.items()}
 
 
 async def _generate(provider, request: LLMRequest, timeout_seconds: float) -> str:

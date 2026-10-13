@@ -164,40 +164,57 @@ export default function RecommendationsPage() {
                       {g.focus && <span className="rcm-focus">{g.focus}</span>}
                     </div>
 
-                    <ol className="rcm-steps" start={offset + 1}>
+                    <ol className="rcm-steps">
                       {g.steps.map((s, si) => (
                         <li key={`${s.step}-${si}`}>
                           <span className="rcm-num">{String(offset + si + 1).padStart(2, '0')}</span>
-                          <p className="rcm-step">{s.step}</p>
+                          <div className="rcm-step-body">
+                            <p className="rcm-step">{s.step}</p>
+                            {/* The method for THIS step, under THIS step. The
+                                library attaches its methods to the whole job,
+                                so without a per-step pick the only honest
+                                layout was one shared list -- which read as
+                                Ally saying one thing three times. */}
+                            {s.method && (
+                              <div className={`rcm-method rcm-step-method${s.method.source === 'ally' ? ' is-ally' : ''}`}>
+                                <span className="rcm-method-name">{s.method.name}</span>
+                                {s.method.brief && (
+                                  <span className="rcm-method-brief">{s.method.brief}</span>
+                                )}
+                                {s.method.source === 'ally' && (
+                                  <span className="rcm-src">Suggested by Ally</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ol>
 
-                    {g.frameworks?.length > 0 ? (
-                      <div className="rcm-methods">
-                        <h3 className="rcm-methods-head">
-                          {g.steps.length > 1 ? 'How to work through these' : 'How to do this'}
-                          {/* One label for the group: every method on it comes
-                              from the same source, since the generated ones are
-                              only asked for where the library had nothing. */}
-                          {g.frameworks[0]?.source === 'ally' && (
-                            <span className="rcm-src">Suggested by Ally · not from the method library</span>
-                          )}
-                        </h3>
-                        <ul>
-                          {g.frameworks.map((f) => (
-                            <li key={f.name} className={`rcm-method${f.source === 'ally' ? ' is-ally' : ''}`}>
-                              <span className="rcm-method-name">{f.name}</span>
-                              {f.brief && <span className="rcm-method-brief">{f.brief}</span>}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : (
-                      <p className="rcm-none">
-                        Ally has no method attached to this one — work it through in a
-                        conversation instead.
-                      </p>
+                    {/* Only while no step has its own method yet -- the first
+                        view of a report, and any step the model declined. A
+                        list for the whole job beats nothing. */}
+                    {!g.steps.some((s) => s.method) && (
+                      g.frameworks?.length > 0 ? (
+                        <div className="rcm-methods">
+                          <h3 className="rcm-methods-head">
+                            {g.steps.length > 1 ? 'How to work through these' : 'How to do this'}
+                          </h3>
+                          <ul>
+                            {g.frameworks.map((f) => (
+                              <li key={f.name} className="rcm-method">
+                                <span className="rcm-method-name">{f.name}</span>
+                                {f.brief && <span className="rcm-method-brief">{f.brief}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <p className="rcm-none">
+                          Ally has no method attached to this one — work it through in a
+                          conversation instead.
+                        </p>
+                      )
                     )}
 
                     <button type="button" className="btn btn-em rcm-discuss"

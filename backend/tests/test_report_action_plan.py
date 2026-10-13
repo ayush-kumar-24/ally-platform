@@ -260,8 +260,9 @@ def test_a_generated_method_is_labelled_as_generated(llm_on):
     )
     groups = build_action_plan(_FillDb([]), report)
 
-    assert [(f.name, f.source) for f in groups[0].frameworks] == [("Five Whys", "ally")]
-    assert groups[0].frameworks[0].brief == "Ask why until the cause stops moving."
+    method = groups[0].steps[0].method
+    assert (method.name, method.source) == ("Five Whys", "ally")
+    assert method.brief == "Ask why until the cause stops moving."
 
 
 def test_nothing_is_pending_while_the_flag_is_off(monkeypatch):
@@ -270,8 +271,8 @@ def test_nothing_is_pending_while_the_flag_is_off(monkeypatch):
                                       "next_actions": ["Do the thing."]}])
     groups = build_action_plan(_FillDb([]), report)
 
-    assert groups[0].frameworks == []
-    assert action_plan_mod.uncovered_groups(report, groups) == []
+    assert all(s.method is None for s in groups[0].steps)
+    assert action_plan_mod.pending_steps(report, groups) == []
 
 
 def test_a_step_the_model_declined_is_asked_about_once(llm_on):
@@ -284,55 +285,57 @@ def test_a_step_the_model_declined_is_asked_about_once(llm_on):
     )
     groups = build_action_plan(_FillDb([]), report)
 
-    assert groups[0].frameworks == []
-    assert action_plan_mod.uncovered_groups(report, groups) == []
+    assert groups[0].steps[0].method is None
+    assert action_plan_mod.pending_steps(report, groups) == []
 
 
-def test_the_fill_sends_only_the_uncovered_steps(llm_on, monkeypatch):
+def test_every_step_is_asked_about_and_carries_the_reviewed_options(llm_on, monkeypatch):
+    """Every step without a method, not only the ones the library misses.
+
+    The reviewed methods belong to the INTERVENTION, which here covers two
+    steps, so the library has no opinion about which of them fits which step.
+    That pick is the judgement the curation never made. The reviewed names ride
+    along as `options` so the answer is a choice among them wherever one fits,
+    rather than something invented beside them.
+    """
     sent = {}
 
     def _fake_methods(provider, steps, **kw):
         sent["steps"] = steps
-        return {0: [{"name": "Five Whys", "brief": "Ask why five times.", "source": "ally"}]}
+        return {0: {"name": "RACI Matrix", "brief": "Write who owns what.", "source": "library"}}
 
     monkeypatch.setattr(action_plan_mod, "provider_for_task", lambda *a, **k: object())
     monkeypatch.setattr(action_plan_mod, "methods_for_steps", _fake_methods)
 
     report = _fillable_report(
-        confirm=[{"intervention_id": 45, "priority": 1, "next_actions": ["Covered step."]}],
-        solve=[{"intervention_id": None, "priority": 2, "next_actions": ["Uncovered step."]}],
+        confirm=[{"intervention_id": 45, "priority": 1,
+                  "next_actions": ["Covered step.", "Second covered step."]}],
     )
     db = _FillDb([_row(45, "Organizational Design", FRAMEWORKS)])
     action_plan_mod.ensure_action_methods(db, report)
 
-    assert [s["step"] for s in sent["steps"]] == ["Uncovered step."]
-    assert report.action_methods["Uncovered step."][0]["name"] == "Five Whys"
-    assert "Covered step." not in report.action_methods
+    assert [s["step"] for s in sent["steps"]] == ["Covered step.", "Second covered step."]
+    # The reviewed list is offered, not imposed.
+    assert [o["name"] for o in sent["steps"][0]["options"]][:2] == [
+        "Operating Model Canvas", "RACI Matrix",
+    ]
+    assert report.action_methods["Covered step."]["name"] == "RACI Matrix"
     assert db.commits == 1
 
 
-def test_the_model_is_asked_once_per_job_not_once_per_step(llm_on, monkeypatch):
-    """Three steps of one intervention share ONE method set, so one ask.
+def test_a_step_with_no_method_falls_back_to_the_job_list(llm_on):
+    """Until a step has its own, the group's reviewed methods are what shows.
 
-    Asking per step would buy three answers where one is used, and could hand
-    the founder three different methods for three parts of a single job.
+    A list for the whole job beats nothing, and it is exactly what the page
+    showed before per-step methods existed -- so the first view of a report is
+    the old page, not an empty one.
     """
-    sent = {}
+    report = _fillable_report(
+        confirm=[{"intervention_id": 45, "priority": 1, "next_actions": ["A step."]}])
+    groups = build_action_plan(_FillDb([_row(45, "Ops", FRAMEWORKS)]), report)
 
-    def _fake(provider, steps, **kw):
-        sent["steps"] = steps
-        return {0: [{"name": "Five Whys", "brief": None}]}
-
-    monkeypatch.setattr(action_plan_mod, "provider_for_task", lambda *a, **k: object())
-    monkeypatch.setattr(action_plan_mod, "methods_for_steps", _fake)
-
-    report = _fillable_report(solve=[{"intervention_id": None, "priority": 1,
-                                      "next_actions": ["First step.", "Second step."]}])
-    db = _FillDb([])
-    action_plan_mod.ensure_action_methods(db, report)
-
-    assert [s["step"] for s in sent["steps"]] == ["First step."]
-    assert action_plan_mod.uncovered_groups(report, build_action_plan(db, report)) == []
+    assert groups[0].steps[0].method is None
+    assert [f.name for f in groups[0].frameworks][:1] == ["Operating Model Canvas"]
 
 
 def test_a_declined_job_is_recorded_so_it_is_not_re_sent(llm_on, monkeypatch):
@@ -350,8 +353,8 @@ def test_a_declined_job_is_recorded_so_it_is_not_re_sent(llm_on, monkeypatch):
     db = _FillDb([])
     action_plan_mod.ensure_action_methods(db, report)
 
-    assert report.action_methods["Second job."] == []
-    assert action_plan_mod.uncovered_groups(report, build_action_plan(db, report)) == []
+    assert report.action_methods["Second job."] == {}
+    assert action_plan_mod.pending_steps(report, build_action_plan(db, report)) == []
 
 
 def test_a_failed_call_records_nothing_and_stays_retryable(llm_on, monkeypatch):
@@ -367,7 +370,7 @@ def test_a_failed_call_records_nothing_and_stays_retryable(llm_on, monkeypatch):
 
     assert report.action_methods == {}
     assert db.commits == 0
-    assert len(action_plan_mod.uncovered_groups(report, build_action_plan(db, report))) == 1
+    assert len(action_plan_mod.pending_steps(report, build_action_plan(db, report))) == 1
 
 
 def test_a_provider_that_raises_never_reaches_the_caller(llm_on, monkeypatch):
@@ -386,25 +389,47 @@ def test_a_provider_that_raises_never_reaches_the_caller(llm_on, monkeypatch):
 
 
 def test_the_parser_accepts_a_fenced_reply_and_marks_the_source():
-    reply = '```json\n{"1": [{"name": "Five Whys", "brief": "Ask why until it stops moving."}]}\n```'
+    reply = '```json\n{"1": {"name": "Five Whys", "brief": "Ask why until it stops moving."}}\n```'
     assert action_method_llm._parse(reply, {"1"}) == {
-        "1": [{"name": "Five Whys", "brief": "Ask why until it stops moving.", "source": "ally"}]
+        "1": {"name": "Five Whys", "brief": "Ask why until it stops moving.", "source": "ally"}
     }
+
+
+def test_the_parser_marks_a_reviewed_name_as_library():
+    """`source` is decided here, from the options that step was offered -- not
+    by the model, which could otherwise promote its own invention to reviewed
+    content simply by claiming it."""
+    reply = '{"1": {"name": "the mom test", "brief": "Ask what they did."}}'
+    out = action_method_llm._parse(reply, {"1"}, {"1": {"The Mom Test"}})
+    assert out["1"]["source"] == "library"          # case-insensitive match
+
+
+def test_the_parser_marks_an_invented_name_as_ally():
+    reply = '{"1": {"name": "Something New", "brief": "Do the thing."}}'
+    out = action_method_llm._parse(reply, {"1"}, {"1": {"The Mom Test"}})
+    assert out["1"]["source"] == "ally"
+
+
+def test_the_parser_takes_the_first_entry_when_a_list_comes_back():
+    """Models answer with a list anyway. Its first entry is the answer, not a
+    reason to leave the step with nothing."""
+    reply = '{"1": [{"name": "Five Whys", "brief": "Ask why."}, {"name": "Other"}]}'
+    assert action_method_llm._parse(reply, {"1"})["1"]["name"] == "Five Whys"
 
 
 def test_the_parser_drops_a_step_number_nobody_asked_about():
     """A method for a step that is not in the input is the shape a hallucinated
     step arrives in -- the founder would read advice for a move they were never
     given."""
-    reply = '{"1": [{"name": "Real"}], "9": [{"name": "Invented"}]}'
+    reply = '{"1": {"name": "Real"}, "9": {"name": "Invented"}}'
     assert set(action_method_llm._parse(reply, {"1"})) == {"1"}
 
 
-def test_the_parser_drops_a_nameless_method_and_caps_the_rest():
-    reply = ('{"1": [{"brief": "no name"}, {"name": "A"}, {"name": "B"}, '
-             '{"name": "C"}, {"name": "D"}]}')
-    out = action_method_llm._parse(reply, {"1"})
-    assert [m["name"] for m in out["1"]] == ["A", "B", "C"]
+def test_the_parser_drops_a_nameless_method():
+    """A brief with nothing to attach it to is not a method."""
+    reply = '{"1": {"brief": "no name"}, "2": {"name": "Real", "brief": "x"}}'
+    out = action_method_llm._parse(reply, {"1", "2"})
+    assert set(out) == {"2"}
 
 
 def test_the_parser_returns_nothing_for_an_unusable_reply():
@@ -470,13 +495,13 @@ def test_generated_methods_are_not_re_translated(llm_on):
     report = _fillable_report(
         solve=[{"intervention_id": None, "priority": 1, "next_actions": ["Do the thing."]}],
         methods={
-            "Do the thing.": [{"name": "Five Whys", "brief": "Ask why until it stops moving."}],
+            "Do the thing.": {"name": "Five Whys", "brief": "Ask why until it stops moving."},
             "_briefs": {"Five Whys": "SOMETHING ELSE"},
         },
     )
     groups = build_action_plan(_FillDb([]), report)
 
-    assert groups[0].frameworks[0].brief == "Ask why until it stops moving."
+    assert groups[0].steps[0].method.brief == "Ask why until it stops moving."
 
 
 def test_only_un_attempted_curated_briefs_are_sent(llm_on):
