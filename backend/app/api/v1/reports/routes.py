@@ -43,7 +43,9 @@ from app.api.v1.reports.schemas import (
     ShareCreated, ShareOut, SharedReportView, SharedSection,
 )
 from app.core.logger import logger
-from app.db.session import SessionLocal, get_db, set_admin_rls_context
+from app.db.session import (
+    SessionLocal, get_db, set_admin_rls_context, set_founder_rls_context,
+)
 from app.models import Founder, FounderReport
 
 
@@ -379,7 +381,33 @@ def full_report(
     )
 
 
-def _fill_dna_summaries(report_id: int) -> None:
+def _background_report(db: Session, report_id: int, founder_uuid) -> FounderReport | None:
+    """The report, read from a background session that can actually see it.
+
+    THE RLS CONTEXT IS THE POINT. Production connects as `ally_app`, for which
+    row-level security is on, and `founder_reports` is one of the tables
+    migration d91c6e4b72aa covers. A session with no founder context set sees
+    ZERO ROWS on it -- not an error, just nothing -- so `db.get(FounderReport,
+    id)` in a fresh background session returns None and the whole fill does
+    nothing, silently, forever.
+
+    Invisible in dev and CI, which connect as `postgres` and bypass RLS
+    entirely: every test passes and the feature never runs in production. That
+    is exactly what happened to the action-plan methods and the Founder DNA
+    previews -- both landed, both looked correct, and neither had ever
+    generated anything live.
+
+    The founder's own context rather than admin: the request that scheduled
+    this had a founder and already proved they own this report, so binding
+    their identity is the least-privilege way to say so.
+    """
+    if founder_uuid is None:
+        return None
+    set_founder_rls_context(db, str(founder_uuid))
+    return db.get(FounderReport, report_id)
+
+
+def _fill_dna_summaries(report_id: int, founder_uuid) -> None:
     """Generate this report's card previews, after its response has been sent.
 
     Its own session: the request's is closed by the time a background task runs.
@@ -388,7 +416,7 @@ def _fill_dna_summaries(report_id: int) -> None:
     """
     db = SessionLocal()
     try:
-        report = db.get(FounderReport, report_id)
+        report = _background_report(db, report_id, founder_uuid)
         if report is not None:
             # Reads FIRST: the card leads with the read and the summary is the
             # evidence under it, and a dimension with no read has no card at
@@ -447,7 +475,7 @@ def founder_dna(report_id: int, background: BackgroundTasks,
         section = SectionOut(key=section.key, heading=section.heading,
                              prose=section.prose, facts=facts)
     if pending_dimensions(report) or pending_reads(report):
-        background.add_task(_fill_dna_summaries, report.report_id)
+        background.add_task(_fill_dna_summaries, report.report_id, founder.user_id)
     return SectionSlice(report_id=report_id, section=section)
 
 
@@ -480,7 +508,7 @@ def recommendations(report_id: int, founder: Founder = Depends(get_founder_recor
     return SectionSlice(report_id=report_id, section=_section(n, "priority_actions"))
 
 
-def _fill_action_methods(report_id: int) -> None:
+def _fill_action_methods(report_id: int, founder_uuid) -> None:
     """Generate methods for this report's uncovered steps, after its response.
 
     Its own session: the request's is closed by the time a background task
@@ -489,7 +517,7 @@ def _fill_action_methods(report_id: int) -> None:
     """
     db = SessionLocal()
     try:
-        report = db.get(FounderReport, report_id)
+        report = _background_report(db, report_id, founder_uuid)
         if report is not None:
             ensure_action_methods(db, report)
     except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
@@ -524,7 +552,7 @@ def action_plan(report_id: int, background: BackgroundTasks,
     report = _owned_report(db, founder, report_id)
     groups = build_action_plan(db, report)
     if has_pending_work(report, groups):
-        background.add_task(_fill_action_methods, report.report_id)
+        background.add_task(_fill_action_methods, report.report_id, founder.user_id)
     return ActionPlanView(report_id=report_id, groups=groups)
 
 
