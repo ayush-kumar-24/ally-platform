@@ -259,11 +259,25 @@ class FakeSubRepo:
 
 
 class FakeCredits:
+    """Records what a plan grant hands the founder.
+
+    `start_plan_period` rather than `adjust`: granting a plan now starts a
+    credit PERIOD -- allowance, expiry and renewal date -- instead of adding a
+    one-off lump that could never renew. `adjust` is kept so a double passed
+    somewhere still expecting it fails loudly rather than silently recording
+    nothing.
+    """
+
     def __init__(self):
         self.grants = []
 
+    def start_plan_period(self, founder_id, allowance):
+        self.grants.append((founder_id, allowance))
+
     def adjust(self, founder_id, **kw):
-        self.grants.append((founder_id, kw["amount"]))
+        raise AssertionError(
+            "plan grants must call start_plan_period, not adjust -- an ADD "
+            "sets no renewal date, so the credits expire once and never return")
 
 
 def build(*, coupon=None, live=0, clock=NOW):

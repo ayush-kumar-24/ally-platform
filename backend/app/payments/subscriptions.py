@@ -35,7 +35,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.logger import logger
 from app.coupons.service import CouponService
-from app.credits.models import CreditOperation
 from app.credits.service import CreditService
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
@@ -49,7 +48,6 @@ from app.payments.subscription_repository import AutopaySubscription, Subscripti
 from app.plans.catalog import PLANS, PlanTier
 from app.plans.team import is_team_email
 
-_SYSTEM_ADMIN_ID = 0
 #: Monthly charges for ten years. Razorpay requires a finite count; nobody is
 #: meant to reach it, and the founder can cancel at any point before.
 _TOTAL_COUNT = 120
@@ -444,12 +442,18 @@ class SubscriptionService:
                              plan=local.plan_type, granted_at=now)
 
     def _grant_credits(self, founder_id: int, plan, reason: str) -> None:
+        """Start the plan's credit PERIOD, not a one-off lump.
+
+        This was `adjust(ADD)`, which moves a number and tells the account
+        nothing about next month. Settlement only renews once
+        `credits_renewal_date` has passed, and nothing in the app ever wrote
+        one -- so the credits granted here expired a month later and never came
+        back, on a subscription that was still being charged.
+        """
         if not plan.monthly_credits:
             return
         try:
-            self.credits.adjust(founder_id, admin_id=_SYSTEM_ADMIN_ID,
-                                operation=CreditOperation.ADD, amount=plan.monthly_credits,
-                                reason=reason)
+            self.credits.start_plan_period(founder_id, plan.monthly_credits)
         except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
             logger.error("subscriptions: plan granted but credit grant failed",
                          extra={"founder_id": founder_id, "error": str(exc)})

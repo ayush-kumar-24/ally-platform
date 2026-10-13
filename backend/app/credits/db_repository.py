@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 from app.credits.buckets import plan_movements
 from app.credits.errors import InsufficientCreditsError, UserNotFoundError
-from app.credits.expiry import CreditBucket, CreditState, settle
+from app.credits.expiry import CreditBucket, CreditState, settle, start_period
 from app.credits.models import CreditBalance, CreditOperation, CreditTransaction
 from app.credits.repository import CreditRepository
 
@@ -63,6 +63,20 @@ _UPDATE_SQL = """
     update founders
        set monthly_credits = :monthly,
            bonus_credits = :bonus,
+           credits_expires_at = :expires,
+           credits_renewal_date = :renews,
+           credits_balance = :total
+     where founder_id = :uid
+"""
+
+#: Starting a period also writes the ALLOWANCE, which _UPDATE_SQL does not.
+#: Settlement reads `monthly_credit_allowance` to know how much to grant on each
+#: renewal, so a period started without it renews to zero -- the balance comes
+#: back every month and is empty every month.
+_START_PERIOD_SQL = """
+    update founders
+       set monthly_credits = :monthly,
+           monthly_credit_allowance = :allowance,
            credits_expires_at = :expires,
            credits_renewal_date = :renews,
            credits_balance = :total
@@ -234,6 +248,39 @@ class SqlAlchemyCreditRepository(CreditRepository):
             expires_at=row["credits_expires_at"],
             renewal_date=row["credits_renewal_date"],
             monthly_allowance=int(row["monthly_credit_allowance"] or 0))
+
+    def start_plan_period(self, user_id: int, allowance: int,
+                          at: datetime) -> CreditBalance:
+        """Begin a fresh monthly period -- see the base class for why this is
+        not `apply(ADD)`.
+
+        Settles first, so an allowance that lapsed before the upgrade is
+        recorded as expiring rather than silently overwritten; the ledger stays
+        a single chain where every row's balance_before is the previous row's
+        balance_after.
+        """
+        try:
+            state = self._lock_state(user_id)
+            settled, _ = self._settle_locked(user_id, state, at)
+            before = settled.total
+            started = start_period(settled, allowance, at)
+            if started.monthly != settled.monthly:
+                self._write_row(
+                    user_id, admin_id=SYSTEM_ADMIN_ID, op=CreditOperation.RENEW.value,
+                    bucket=CreditBucket.MONTHLY.value,
+                    amount=started.monthly - settled.monthly,
+                    before=before, after=started.total,
+                    reason=f"Plan granted: {allowance} monthly credits", at=at)
+            self.db.execute(text(_START_PERIOD_SQL), {
+                "monthly": started.monthly, "allowance": started.monthly_allowance,
+                "expires": started.expires_at, "renews": started.renewal_date,
+                "total": started.total, "uid": user_id,
+            })
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return CreditBalance(user_id=user_id, balance=started.total)
 
     def list_transactions(self, user_id: int, *, limit: int = 50,
                           offset: int = 0) -> tuple[list[CreditTransaction], int]:

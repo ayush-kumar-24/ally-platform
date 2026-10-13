@@ -29,6 +29,25 @@ class CreditService:
         self.repository = repository
         self._now = clock or (lambda: datetime.now(timezone.utc))
 
+    def start_plan_period(self, user_id: int, allowance: int):
+        """Grant a plan's monthly credits and set the period that renews them.
+
+        What every plan grant should call instead of `adjust(ADD)`. ADD moves a
+        number and says nothing about next month; this writes the allowance,
+        the expiry and the renewal date, which is the only way settlement ever
+        grants again. Nothing in the app wrote a renewal date before this, so
+        credits expired thirty days after signup and never returned -- to
+        paying subscribers included.
+
+        No-ops for an allowance of zero rather than zeroing the bucket: the
+        free tier is a one-time signup grant by design (catalog: monthly_credits
+        is 0, signup_credits is not), and starting a period for it would take
+        away credits a founder still has.
+        """
+        if allowance <= 0:
+            return None
+        return self.repository.start_plan_period(user_id, allowance, self._now())
+
     def adjust(self, user_id: int, *, admin_id: int, operation: CreditOperation,
                amount: int, reason: str) -> CreditTransaction:
         """Apply a credit operation. Returns the ledger row (which carries the
