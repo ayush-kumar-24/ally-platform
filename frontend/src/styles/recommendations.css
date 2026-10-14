@@ -35,18 +35,30 @@
 }
 
 .rcm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 26px; }
-.rcm-item { display: flex; gap: 18px; padding-bottom: 26px; border-bottom: 1px solid var(--color-bd, #e7e0d6); }
+.rcm-item { display: block; padding-bottom: 26px; border-bottom: 1px solid var(--color-bd, #e7e0d6); }
 .rcm-item:last-child { border-bottom: none; padding-bottom: 0; }
 .rcm-num { font-family: var(--font-display); font-size: 13px; font-weight: 800; color: var(--color-emerald, #10B981); flex-shrink: 0; padding-top: 2px; }
+
+/* The steps inside one job. Tags sit above them and the methods below, so the
+   numbers are the only thing repeating -- which is the point of grouping. */
+.rcm-steps { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.rcm-steps > li { display: flex; gap: 14px; align-items: flex-start; }
+.rcm-step-body { flex: 1; min-width: 0; }
+
+/* The method sits under its own step, indented with it, so the pairing is
+   unmistakable -- this step, this thing to do. */
+.rcm-step-method { margin-top: 9px; padding: 10px 13px; }
+.rcm-step-method .rcm-src { margin-left: 0; display: block; margin-top: 5px; }
 .rcm-body p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; font-weight: 600; color: var(--color-forest, #1B4332); }
 .rcm-discuss { padding: 9px 16px; font-size: 12.5px; }
 .rcm-discuss svg { width: 14px; height: 14px; }
 
 /* --- one card per next step: the move, what kind it is, and the method --- */
 
-.rcm-body .rcm-step { margin: 0 0 10px; }
+.rcm-body .rcm-step { margin: 0; }
 
 .rcm-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.rcm-body > .rcm-tags { margin-bottom: 12px; }
 .rcm-kind, .rcm-focus {
   font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
   padding: 4px 9px; border-radius: 999px; white-space: nowrap;

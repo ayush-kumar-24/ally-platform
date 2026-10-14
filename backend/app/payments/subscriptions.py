@@ -33,9 +33,8 @@ from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.coupons.service import CouponService
-from app.credits.models import CreditOperation
 from app.credits.service import CreditService
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
@@ -49,7 +48,6 @@ from app.payments.subscription_repository import AutopaySubscription, Subscripti
 from app.plans.catalog import PLANS, PlanTier
 from app.plans.team import is_team_email
 
-_SYSTEM_ADMIN_ID = 0
 #: Monthly charges for ten years. Razorpay requires a finite count; nobody is
 #: meant to reach it, and the founder can cancel at any point before.
 _TOTAL_COUNT = 120
@@ -62,6 +60,19 @@ RENEWAL_GRACE = timedelta(days=3)
 #: on the mandate screen is not chased; short enough that a lost webhook costs
 #: them minutes rather than their whole trial.
 RECONCILE_AFTER = timedelta(minutes=10)
+
+#: Razorpay's subscription status -> the webhook event that reports it. Lets
+#: `reconcile_renewals` hand a status it found by polling to the very code
+#: that handles the webhook, instead of a second copy of those rules that
+#: could drift from it. `authenticated` and `active` are absent on purpose:
+#: a live subscription needs no lifecycle change, and its charges are
+#: settled by the invoice replay above it.
+_STATUS_EVENTS = {
+    "halted": "subscription.halted",
+    "cancelled": "subscription.cancelled",
+    "completed": "subscription.completed",
+    "paused": "subscription.paused",
+}
 #: The "your trial ends soon" email goes out this far ahead of the first charge.
 REMINDER_LEAD = timedelta(days=2)
 
@@ -138,7 +149,7 @@ class SubscriptionService:
         except PaymentGatewayError as exc:
             logger.error("subscriptions: could not create trial subscription",
                          extra={"founder_id": founder_id, "gateway_status": exc.status_code,
-                                "gateway_message": exc.gateway_message, "error": str(exc)})
+                                "gateway_message": exc.gateway_message, **error_fields(exc)})
             raise PaymentGatewayUnavailableError() from exc
 
         gateway_sub_id = sub["id"]
@@ -273,7 +284,7 @@ class SubscriptionService:
                                              at_cycle_end=not in_trial)
         except PaymentGatewayError as exc:
             logger.error("subscriptions: cancel failed at gateway",
-                         extra={"founder_id": founder_id, "error": str(exc),
+                         extra={"founder_id": founder_id, **error_fields(exc),
                                 "subscription": sub.gateway_subscription_id})
             raise PaymentGatewayUnavailableError() from exc
         now = self._now()
@@ -374,7 +385,7 @@ class SubscriptionService:
             self.repository.db.commit()
         except Exception as exc:  # noqa: BLE001 -- the grant above must stand
             logger.error("subscriptions: trial granted but coupon not confirmed",
-                         extra={"payment_id": pending["payment_id"], "error": str(exc)})
+                         extra={"payment_id": pending["payment_id"], **error_fields(exc)})
         self._grant_credits(founder_id, plan, f"{plan.name} trial started ({gid})")
         logger.info("subscriptions: trial activated",
                     extra={"founder_id": founder_id, "subscription": gid,
@@ -431,15 +442,21 @@ class SubscriptionService:
                              plan=local.plan_type, granted_at=now)
 
     def _grant_credits(self, founder_id: int, plan, reason: str) -> None:
+        """Start the plan's credit PERIOD, not a one-off lump.
+
+        This was `adjust(ADD)`, which moves a number and tells the account
+        nothing about next month. Settlement only renews once
+        `credits_renewal_date` has passed, and nothing in the app ever wrote
+        one -- so the credits granted here expired a month later and never came
+        back, on a subscription that was still being charged.
+        """
         if not plan.monthly_credits:
             return
         try:
-            self.credits.adjust(founder_id, admin_id=_SYSTEM_ADMIN_ID,
-                                operation=CreditOperation.ADD, amount=plan.monthly_credits,
-                                reason=reason)
+            self.credits.start_plan_period(founder_id, plan.monthly_credits)
         except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
             logger.error("subscriptions: plan granted but credit grant failed",
-                         extra={"founder_id": founder_id, "error": str(exc)})
+                         extra={"founder_id": founder_id, **error_fields(exc)})
 
     def _gateway_plan_id(self, tier: PlanTier, price_inr: int, name: str) -> str:
         plan_id = self.repository.get_gateway_plan(tier=tier.value, amount_inr=price_inr,
@@ -504,7 +521,7 @@ class SubscriptionService:
                 logger.warning(
                     "subscriptions: could not re-read an unsettled trial",
                     extra={"subscription": gid, "founder_id": row["founder_id"],
-                           "gateway_status": exc.status_code, "error": str(exc)})
+                           "gateway_status": exc.status_code, **error_fields(exc)})
                 continue
 
             status = entity.get("status")
@@ -542,7 +559,7 @@ class SubscriptionService:
                 self.repository.db.rollback()
                 logger.error("subscriptions: reconcile could not activate a trial",
                              extra={"subscription": gid,
-                                    "founder_id": row["founder_id"], "error": str(exc)})
+                                    "founder_id": row["founder_id"], **error_fields(exc)})
                 continue
 
             if result.outcome is WebhookOutcome.CAPTURED:
@@ -558,6 +575,114 @@ class SubscriptionService:
                            extra={"activated": activated, "checked": checked})
         return {"checked": checked, "activated": activated,
                 "not_ready": not_ready, "errors": errors}
+
+    def reconcile_renewals(self, *, limit: int = 50) -> dict:
+        """Settle renewals and lapses Razorpay knows about and we do not.
+
+        WHY THIS EXISTS. `reconcile_unsettled_trials` rescues a founder whose
+        ACTIVATION was lost. Everything after activation -- every monthly
+        charge, every failed charge, every cancellation made at the bank
+        rather than in this app -- still arrives by webhook and by nothing
+        else. In this deployment that is not a redundancy argument, it is a
+        single point of failure: `subscription.charged` has never once been
+        delivered here. Zero rows in webhook_logs, zero POSTs in the access
+        logs, across every payment this app has taken.
+
+        Left alone, day 8 of the first real trial does this: Razorpay debits
+        ₹999 under the mandate, nothing tells us, `expires_at` stays at the
+        trial's end, and `expire_ended` -- running in this same sweep -- reads
+        that stale date and moves a founder who has just paid us back to Free.
+        We would take the money and remove the plan in the same minute. The
+        opposite case is quieter and also wrong: a founder whose renewal
+        FAILED stays Pro indefinitely, because `subscription.halted` is the
+        only thing that would have told us and it is lost too.
+
+        So ask Razorpay, the same way the trial sweep does. Two reads per
+        founder, only for founders whose period has actually run out:
+
+          * every paid invoice we have no payment row for is replayed through
+            `_record_charge`, the identical path the webhook would have taken.
+            It no-ops on a payment id already recorded, so running this twice
+            costs two API calls and changes nothing.
+          * a subscription Razorpay now calls halted, cancelled, completed or
+            paused is replayed through `handle_event` under the event name
+            that status corresponds to -- again the webhook's own code.
+
+        Nothing here re-implements the webhook. It replays it. That is the
+        point: the behaviour a founder gets must not depend on which route the
+        news arrived by, and the tests for those paths already exist.
+
+        Runs BEFORE `expire_ended` in the sweep, deliberately. See
+        `renewals_due`.
+        """
+        if self.gateway is None:
+            return {"checked": 0, "charges": 0, "lifecycle": 0, "errors": 0}
+
+        due = self._now() - RENEWAL_GRACE
+        subs = self.repository.renewals_due(due_before=due, limit=limit)
+        checked = charges = lifecycle = errors = 0
+
+        for sub in subs:
+            gid = sub.gateway_subscription_id
+            checked += 1
+            try:
+                entity = self.gateway.fetch_subscription(gid)
+                invoices = self.gateway.fetch_subscription_invoices(gid)
+            except PaymentGatewayError as exc:
+                errors += 1
+                logger.warning(
+                    "subscriptions: could not re-read a due renewal",
+                    extra={"subscription": gid, "founder_id": sub.founder_id,
+                           "gateway_status": exc.status_code, **error_fields(exc)})
+                continue
+
+            for invoice in invoices:
+                gpid = invoice.get("payment_id")
+                if not gpid or invoice.get("status") != "paid":
+                    continue
+                if self.repository.payment_recorded(gpid):
+                    continue
+                try:
+                    result = self._record_charge(
+                        entity, {"id": gpid, "amount": invoice.get("amount")})
+                except Exception as exc:                   # noqa: BLE001
+                    errors += 1
+                    self.repository.db.rollback()
+                    logger.error("subscriptions: reconcile could not record a charge",
+                                 extra={"subscription": gid, "founder_id": sub.founder_id,
+                                        "payment": gpid, **error_fields(exc)})
+                    continue
+                if result.outcome is WebhookOutcome.CAPTURED:
+                    charges += 1
+                    logger.warning(
+                        "subscriptions: renewal recorded by reconcile, not by webhook",
+                        extra={"subscription": gid, "founder_id": sub.founder_id,
+                               "payment": gpid})
+
+            event = _STATUS_EVENTS.get(str(entity.get("status")))
+            if event is None:
+                continue
+            try:
+                self.handle_event(event, {"payload": {"subscription": {"entity": entity}}})
+            except Exception as exc:                       # noqa: BLE001
+                errors += 1
+                self.repository.db.rollback()
+                logger.error("subscriptions: reconcile could not apply a lifecycle change",
+                             extra={"subscription": gid, "founder_id": sub.founder_id,
+                                    "event": event, **error_fields(exc)})
+                continue
+            lifecycle += 1
+            logger.warning(
+                "subscriptions: lifecycle change found by reconcile, not by webhook",
+                extra={"subscription": gid, "founder_id": sub.founder_id,
+                       "event": event, "was": sub.status})
+
+        if charges or lifecycle:
+            logger.warning("subscriptions: reconcile settled renewals the webhook missed",
+                           extra={"charges": charges, "lifecycle": lifecycle,
+                                  "checked": checked})
+        return {"checked": checked, "charges": charges,
+                "lifecycle": lifecycle, "errors": errors}
 
     def expire_ended(self) -> dict:
         """Move founders whose autopay access has ended back to Free.
@@ -615,7 +740,7 @@ class SubscriptionService:
                            dedup_key=f"trial_ending:{sub.gateway_subscription_id}")
                 except Exception as exc:  # noqa: BLE001 -- the email is what matters
                     logger.warning("subscriptions: trial reminder bell failed",
-                                   extra={"error": str(exc)})
+                                   extra={**error_fields(exc)})
             self.repository.update_subscription(sub.subscription_id, reminder_sent_at=now)
             sent += int(bool(delivered))
         return {"reminders_sent": sent}

@@ -30,6 +30,8 @@ from typing import Callable
 
 from fastapi import Depends, HTTPException, Request, status
 
+from app.core.client_ip import client_ip
+
 
 class _SlidingWindowLimiter:
     """One counter per (bucket) key, a rolling window of hit timestamps.
@@ -76,13 +78,9 @@ _limiter = _SlidingWindowLimiter()
 
 
 def _client_ip(request: Request) -> str:
-    # App Runner (and any proxy in front of it) sets X-Forwarded-For; trust
-    # only the first hop, which is the actual client. Falls back to the raw
-    # peer address for local dev / tests, where there is no proxy.
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    # The address our own proxy chain recorded, not the client-supplied first
+    # X-Forwarded-For entry (D-108, app/core/client_ip.py).
+    return client_ip(request) or "unknown"
 
 
 def ip_rate_limit(*, key: str, limit: int, window_seconds: float):

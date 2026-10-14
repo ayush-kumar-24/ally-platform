@@ -20,7 +20,7 @@ from datetime import datetime
 
 from app.credits.buckets import plan_movements
 from app.credits.errors import InsufficientCreditsError, UserNotFoundError
-from app.credits.expiry import CreditBucket, CreditState, settle
+from app.credits.expiry import CreditBucket, CreditState, settle, start_period
 from app.credits.models import CreditBalance, CreditOperation, CreditTransaction
 
 SYSTEM_ADMIN_ID = 0
@@ -44,6 +44,25 @@ class CreditRepository(abc.ABC):
                           offset: int = 0) -> tuple[list[CreditTransaction], int]:
         """Newest first. Returns (page, total). Does not settle -- reading history
         must never mutate it."""
+
+    @abc.abstractmethod
+    def start_plan_period(self, user_id: int, allowance: int,
+                          at: datetime) -> CreditBalance:
+        """Begin a fresh monthly credit period, as granting a plan must.
+
+        Distinct from `apply(ADD)`, which drops a one-off lump into the balance
+        and tells the account NOTHING about what should arrive next month. This
+        writes the three things that make a renewal possible at all:
+        `monthly_credit_allowance`, `credits_expires_at` and
+        `credits_renewal_date`. Settlement only ever renews when that last one
+        has passed, so without this the monthly bucket expires once and never
+        comes back.
+
+        That is not hypothetical. Nothing in the app wrote a renewal date --
+        signup does not, `grant_plan` does not, the admin panel does not -- so
+        every founder's credits expired thirty days after signup, permanently.
+        A Pro subscriber hit `402 Out of credits` on a plan including 240
+        credits a month, and was told their free trial had ended."""
 
 
 def resolve_delta(operation: CreditOperation, requested: int, current: int) -> int:
@@ -192,3 +211,19 @@ class InMemoryCreditRepository(CreditRepository):
         with self._lock:
             mine = [r for r in reversed(self._rows) if r.user_id == user_id]
             return mine[offset:offset + limit], len(mine)
+
+    def start_plan_period(self, user_id: int, allowance: int,
+                          at: datetime) -> CreditBalance:
+        with self._lock:
+            state = self._require(user_id)
+            settled, _ = self._settle_locked(user_id, state, at)
+            before = settled.total
+            started = start_period(settled, allowance, at)
+            if started.monthly != settled.monthly:
+                self._append(user_id, admin_id=SYSTEM_ADMIN_ID,
+                             op=CreditOperation.RENEW,
+                             amount=started.monthly - settled.monthly,
+                             before=before, after=started.total,
+                             reason=f"Plan granted: {allowance} monthly credits", at=at)
+            self._states[user_id] = started
+            return CreditBalance(user_id=user_id, balance=started.total)

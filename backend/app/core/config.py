@@ -1,6 +1,13 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import ENV_FILE
+
+KNOWN_ENVIRONMENTS = frozenset({"local", "development", "test", "staging", "production"})
+# Where AUTH_PROVIDER=dev may run (D-61). "development" is included because it is
+# this repo's default and what local setups and CI use; staging and production
+# never.
+DEV_AUTH_ENVIRONMENTS = frozenset({"local", "development", "test"})
 
 
 class Settings(BaseSettings):
@@ -15,7 +22,20 @@ class Settings(BaseSettings):
     # --- App ---
     APP_NAME: str = "Ally Backend API"
     VERSION: str = "1.0.0"
-    ENVIRONMENT: str = "development"  # development | staging | production
+
+    # The git commit this image was built from, baked in by the Dockerfile's
+    # BUILD_SHA build-arg (see backend/Dockerfile and the deploy workflow's
+    # docker build line). Empty outside a CI-built image -- a dev server and a
+    # plain local `docker build` both leave it unset, and /api/v1/health then
+    # reports "unknown" rather than naming a commit it was not built from.
+    #
+    # This exists because "the deploy succeeded" and "/health returns 200" are
+    # both true of a STALE build, which is how 2026-10-12 was spent.
+    BUILD_SHA: str = ""
+    # local | development | test | staging | production. Anything else is
+    # refused at boot (D-61): a typo here must not silently run a deployment
+    # with development behaviour (dev auth, the local key provider).
+    ENVIRONMENT: str = "development"
 
     # --- Database ---
     # Supabase today, AWS RDS later -- only this value changes when that happens.
@@ -67,6 +87,10 @@ class Settings(BaseSettings):
     # nothing about user tokens; they are signed by a different key entirely.
     SUPABASE_URL: str = ""
     SUPABASE_JWT_SECRET: str = ""
+    # D-61: the issuer a Supabase login token must carry. Blank = derived from
+    # SUPABASE_URL as "{SUPABASE_URL}/auth/v1", which is what Supabase issues.
+    # Set it explicitly only if the project uses a custom auth domain.
+    SUPABASE_JWT_ISSUER: str = ""
 
     # Shared secret Supabase sends back on its Auth webhook (configured on the
     # Supabase project's "Send webhook" auth hook). Verified against the
@@ -139,6 +163,23 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    # D-61: our tokens carry `iss` and `aud`, so a token signed with the same
+    # SECRET_KEY for some other purpose is not a session. Tokens minted before
+    # this existed have neither claim; they are still accepted until
+    # JWT_REQUIRE_ISS_AUD is turned on -- do that once REFRESH_TOKEN_EXPIRE_DAYS
+    # have passed since deploying it, or every existing session is signed out.
+    # A token that DOES carry iss/aud is always checked.
+    # D-105 / RC-10: refuse an admin chat read that carries no X-Admin-Reason
+    # (>= 10 characters). Off until the admin frontend sends one; every read
+    # is audited either way, with the reason when given.
+    ADMIN_REQUIRE_CHAT_READ_REASON: bool = False
+    # D-108: how many proxies WE run append to X-Forwarded-For (ALB = 1,
+    # CloudFront + ALB = 2). The client address is that many entries from the
+    # right. See app/core/client_ip.py.
+    TRUSTED_PROXY_HOPS: int = 2
+    JWT_ISSUER: str = "ally-backend"
+    JWT_AUDIENCE: str = "ally-app"
+    JWT_REQUIRE_ISS_AUD: bool = False
 
     # The refresh token used to be returned in the /auth/session and /auth/
     # resume JSON bodies, same as the access token -- which meant the only
@@ -818,6 +859,72 @@ class Settings(BaseSettings):
     # The hour a task with a date but no time is scheduled at, so the reminder
     # above lands in the morning rather than at 23:30 the previous night.
     CALENDAR_DEFAULT_TASK_HOUR: int = 9
+
+    # --- Application-level encryption (app/core/crypto) ---
+    # Day 2 crypto foundation; design in docs/security/KEY_MANAGEMENT_DESIGN.md.
+    # All blank by default, which means "not configured": nothing encrypts with
+    # the central service and every caller keeps its previous behaviour.
+    #   ALLY_KEY_PROVIDER  "" (off) | "local" (dev/test/CI only; refused in
+    #                      production) | "kms" (staging/production)
+    ALLY_KEY_PROVIDER: str = ""
+    # KMS customer master keys (ARN or alias ARN). Data keys for founder content
+    # are wrapped under DATA, OAuth tokens under INTEGRATION, and the index
+    # secrets used for token hashes / blind indexes under INDEX.
+    ALLY_KMS_DATA_KEY_ARN: str = ""
+    ALLY_KMS_INTEGRATION_KEY_ARN: str = ""
+    ALLY_KMS_INDEX_KEY_ARN: str = ""
+    # Blank = the standard AWS region resolution (task role / AWS_REGION).
+    ALLY_KMS_REGION: str = ""
+    # "1:<base64 CiphertextBlob>,2:<...>" -- 32-byte index secrets encrypted
+    # under ALLY_KMS_INDEX_KEY_ARN. Ciphertext, not a secret, but managed with
+    # the other crypto settings. Runbook: KEY_MANAGEMENT_DESIGN.md section 10.
+    ALLY_INDEX_KEYS_WRAPPED: str = ""
+    # Index-key version new hashes use. 0 = the newest one available.
+    ALLY_INDEX_KEY_VERSION: int = 0
+    # Local provider only: base64 of 32 random bytes. NEVER a production value.
+    ALLY_LOCAL_MASTER_KEY: str = ""
+    # In-process cache of unwrapped data keys (bounded, time-limited).
+    ALLY_DEK_CACHE_TTL_SECONDS: int = 300
+    ALLY_DEK_CACHE_MAX: int = 2048
+
+    # --- Data retention (app/lifecycle/retention.py, Day 4) ---
+    # Design: docs/security/RETENTION_AND_ERASURE_POLICY.md section 2. Every
+    # period is a [PRODUCT/LEGAL DECISION] (P-1, P-3), so NONE has a default:
+    # unset means the matching purge job does nothing and says why. 0 means
+    # "never purge"; for raw chat that is refused when ENVIRONMENT=production
+    # (DATA_LIFECYCLE.md RC-1). Engineering proposals, for whoever decides:
+    #   RAW_CHAT_RETENTION_DAYS        90   since a conversation's last message
+    #   TELEMETRY_RETENTION_DAYS       90   llm_call_log, rag_retrieval_log,
+    #                                       analytics_events
+    #   USAGE_COUNTER_RETENTION_DAYS   395  daily_token_usage, plan_call_usage,
+    #                                       user_token_usage (13 months, billing)
+    #   WEBHOOK_LOG_RETENTION_DAYS     90
+    RAW_CHAT_RETENTION_DAYS: int | None = None
+    TELEMETRY_RETENTION_DAYS: int | None = None
+    USAGE_COUNTER_RETENTION_DAYS: int | None = None
+    WEBHOOK_LOG_RETENTION_DAYS: int | None = None
+    # Memory lifecycle periods are set by MEMORY_CONTRACT.md (a DECISION, not a
+    # product question): archived memories are deleted 30 days after archiving.
+    MEMORY_ARCHIVED_RETENTION_DAYS: int = 30
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def _known_environment(cls, value):
+        name = str(value or "").strip().lower()
+        if name not in KNOWN_ENVIRONMENTS:
+            raise ValueError(f"ENVIRONMENT must be one of {sorted(KNOWN_ENVIRONMENTS)}")
+        return name
+
+    @field_validator("RAW_CHAT_RETENTION_DAYS", "TELEMETRY_RETENTION_DAYS",
+                     "USAGE_COUNTER_RETENTION_DAYS", "WEBHOOK_LOG_RETENTION_DAYS",
+                     mode="before")
+    @classmethod
+    def _blank_period_is_unset(cls, value):
+        """`RAW_CHAT_RETENTION_DAYS=` in an env file means "not decided yet",
+        not a startup failure."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     # How long a synced task event occupies on the calendar. Short on purpose:
     # a task is a prompt, not a meeting, and hour-long blocks for every to-do
     # would make a founder's calendar unreadable.

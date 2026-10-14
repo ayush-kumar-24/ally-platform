@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
+from app.db.session import set_founder_rls_context
 from app.models.schema import ReportShares
 
 
@@ -122,23 +123,21 @@ class ReportsRepository:
         return bool(result.rowcount)
 
     def get_active_share(self, db: Session, token: str) -> ReportShares | None:
-        share = db.execute(
-            text("select share_id, founder_id, report_id, is_active, expires_at "
-                 "from report_shares where share_token = :t"),
-            {"t": token},
-        ).mappings().first()
-        if share is None or not share["is_active"]:
+        """The active, unexpired share for `token`, or None -- and, on success,
+        this session is bound to the share OWNER's RLS context (D-102).
+
+        Resolution happens in public.resolve_report_share (SECURITY DEFINER),
+        which also records the access. Nothing here needs, or sets, the admin
+        context.
+        """
+        row = db.execute(text("SELECT share_id, founder_uuid FROM resolve_report_share(:t)"),
+                         {"t": token}).first()
+        if row is None or row.founder_uuid is None:
+            db.rollback()
             return None
-        if share["expires_at"] is not None and share["expires_at"] <= datetime.now(timezone.utc):
-            return None
-        # bump access counter (best-effort)
-        db.execute(
-            text("update report_shares set access_count = access_count + 1, "
-                 "last_accessed_at = now() where share_id = :id"),
-            {"id": share["share_id"]},
-        )
-        db.commit()
-        return db.get(ReportShares, share["share_id"])
+        db.commit()  # the access counter
+        set_founder_rls_context(db, str(row.founder_uuid))
+        return db.get(ReportShares, row.share_id)
 
 
 reports_repository = ReportsRepository()

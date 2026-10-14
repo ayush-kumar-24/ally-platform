@@ -27,7 +27,7 @@ from app.api.v1.ally.execution.schemas import (
     RoutingDecision,
     TokenUsage,
 )
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 
 class AIExecutionService:
@@ -82,7 +82,7 @@ class AIExecutionService:
             except ResponseValidationError as exc:
                 logger.warning(
                     "ai response failed validation; returning empty",
-                    extra={"stage": "ai_execution", "error": str(exc)},
+                    extra={"stage": "ai_execution", **error_fields(exc)},
                 )
                 return self._empty(
                     decision, attempts=attempts, error=f"validation: {exc}",

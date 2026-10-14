@@ -26,7 +26,7 @@ from app.api.v1.ally.kg.schemas import (
     TraversalResult,
 )
 from app.api.v1.ally.kg.traversal import neighbors, shortest_path, traverse
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 _DEFAULT_MAX_DEPTH = 5
 
@@ -50,7 +50,7 @@ class KnowledgeGraphService:
         except Exception as exc:  # fail closed -- never fabricate a graph
             logger.warning(
                 "knowledge-graph traversal failed; returning empty view",
-                extra={"stage": "kg_expand", "error": str(exc)},
+                extra={"stage": "kg_expand", **error_fields(exc)},
             )
             return self._empty(ids)
         return self._view(result, ids)

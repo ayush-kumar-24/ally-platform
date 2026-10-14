@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_founder_record
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.db.session import get_db
 from app.models import Founder
 from app.quotes.jobs import ensure_today
@@ -52,7 +52,7 @@ def today(
     try:
         picks = ensure_today(db, founder.founder_id)
     except Exception as exc:  # a quote card is never worth a 500
-        logger.warning("daily quotes unavailable", extra={"error": str(exc)})
+        logger.warning("daily quotes unavailable", extra={**error_fields(exc)})
         return DailyQuotes()
 
     out: list[DailyQuote] = []

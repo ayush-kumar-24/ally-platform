@@ -41,6 +41,7 @@ from app.api.v1.chat.schemas import (
     FeedbackRequest,
     MessageRequest,
     RenameConversationRequest,
+    ConversationMemoryRequest,
     StreamRequest,
 )
 
@@ -112,6 +113,7 @@ def post_message(
         # the provider is called if the turn cannot fit -- so a founder can no
         # longer end the day past a ceiling they were already warned about.
         token_budget=gate.remaining_tokens(),
+        remember=payload.remember,
     ))
 
     # Charge for real usage, not an estimate -- the true token count only exists
@@ -148,6 +150,7 @@ def post_stream(
         # stay open on the streaming path -- which is the path that matters.
         knowledge_enabled=gate.knowledge_enabled,
         token_budget=gate.remaining_tokens(),
+        remember=payload.remember,
     )
     # The generator appends its StreamingResponse here once the stream ends;
     # sse_event_stream turns that into the closing `summary` event, which is how
@@ -274,6 +277,21 @@ def get_conversation_messages(
     )
 
 
+@router.put("/conversations/{conversation_id}/memory", response_model=ConversationResponse,
+            summary="Turn founder memory on or off for one conversation")
+def set_conversation_memory(
+    conversation_id: str,
+    payload: ConversationMemoryRequest,
+    founder_id: int = Depends(get_current_founder_id),
+    service=Depends(get_conversation_service),
+) -> ConversationResponse:
+    """Conversation-level "don't remember this" (DATA_LIFECYCLE.md RC-9).
+    Ownership is checked before anything is read or changed."""
+    owned_conversation(service, conversation_id, founder_id)
+    return ConversationResponse.from_domain(
+        service.set_memory_opt_out(conversation_id, not payload.remember))
+
+
 @router.patch("/conversations/{conversation_id}", response_model=ConversationResponse,
               summary="Rename a conversation")
 def rename_conversation(
@@ -324,10 +342,11 @@ def archive_conversation(
     on the same resource, and because `mode` defaulting to archive keeps every
     existing caller doing exactly what it did before.
 
-    Both are recoverable server-side -- delete sets status=DELETED, it does not
-    drop rows (purge is a separate repository call nothing here exposes). From
-    the founder's side delete is still final: nothing in the UI restores a
-    deleted conversation, and that is the promise the word makes.
+    Archive is reversible (`/restore`). Delete is a HARD delete (RC-2, D-21):
+    the messages, attachments (rows and stored objects), suggestions and
+    retrieval-log rows go in one transaction, and this answers only after it
+    has committed. The response is the conversation as it was, marked deleted;
+    afterwards it is 404 everywhere, `/restore` included.
     """
     owned_conversation(service, conversation_id, founder_id)
     conversation = (service.delete_conversation(conversation_id) if mode == "delete"
@@ -397,14 +416,26 @@ def list_conversation_attachments(
 
 
 @router.delete("/attachments/{attachment_id}", response_model=AttachmentResponse,
-               summary="Archive an attachment")
+               summary="Archive or delete an attachment")
 def archive_attachment(
     attachment_id: str,
+    mode: str = Query(default="archive", pattern="^(archive|delete)$"),
     founder_id: int = Depends(get_current_founder_id),
     service=Depends(get_attachment_service),
 ) -> AttachmentResponse:
+    """Archive by default (reversible: the composer's optimistic remove rolls
+    back through `/restore`); `?mode=delete` hard-deletes the row and its
+    stored object (RC-6, D-25).
+
+    DATA_LIFECYCLE.md RC-6 makes delete the default and moves archive behind
+    `?mode=archive`. That flip waits for the frontend composer to stop relying
+    on DELETE being undoable; until then the default stays archive so nothing
+    the founder sees changes underneath them.
+    """
     owned_attachment(service, attachment_id, founder_id)
-    return AttachmentResponse.from_domain(service.archive_attachment(attachment_id))
+    attachment = (service.delete_attachment(attachment_id) if mode == "delete"
+                  else service.archive_attachment(attachment_id))
+    return AttachmentResponse.from_domain(attachment)
 
 
 @router.post("/attachments/{attachment_id}/link", response_model=AttachmentResponse,

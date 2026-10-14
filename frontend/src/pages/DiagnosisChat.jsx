@@ -390,7 +390,10 @@ export default function DiagnosisChat() {
     return (
       <div
         style={{
-          height: 'calc(100vh - 64px)', display: 'flex', flexDirection: 'column',
+          /* 100% of #main-content, like the chat below -- the guessed
+             calc(100vh - 64px) overshot it (and, with the app scaled to the
+             screen, overshot it by a fifth on a large monitor). */
+          height: '100%', display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'center', textAlign: 'center',
           gap: '16px', padding: '32px', maxWidth: '480px', margin: '0 auto',
         }}

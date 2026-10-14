@@ -25,7 +25,7 @@ from app.api.v1.ally.rag.schemas import (
     RetrievalRequest,
     RetrievalResult,
 )
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 _ZERO = Decimal("0")
 
@@ -73,7 +73,7 @@ class RetrievalService:
         except Exception as exc:  # fail closed -- never fabricate knowledge
             logger.warning(
                 "retrieval failed; returning empty result",
-                extra={"stage": "rag_retrieval", "error": str(exc)},
+                extra={"stage": "rag_retrieval", **error_fields(exc)},
             )
             return self._empty(query, filters=filters, enabled=True)
 

@@ -17,7 +17,6 @@ import pathlib
 
 import pytest
 
-from app.credits.models import CreditOperation
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
     InvalidCheckoutError,
@@ -173,15 +172,29 @@ class _FakeDbHandle:
 
 
 class FakeCredits:
-    def __init__(self, *, raise_on_adjust=None):
-        self.grants = []
-        self.raise_on_adjust = raise_on_adjust
+    """Records what a captured payment hands the founder.
 
-    def adjust(self, founder_id, *, admin_id, operation, amount, reason):
-        if self.raise_on_adjust:
-            raise self.raise_on_adjust
-        self.grants.append({"founder_id": founder_id, "admin_id": admin_id,
-                            "operation": operation, "amount": amount, "reason": reason})
+    `start_plan_period`, not `adjust`: a payment buys a MONTH, so the grant has
+    to write the allowance, the expiry and the renewal date. `adjust(ADD)` only
+    moved a number -- settlement never renews without a renewal date, so the
+    credits a founder paid for expired once and never returned. `adjust` is
+    kept here and raises, so this double cannot quietly record a grant made the
+    old way.
+    """
+
+    def __init__(self, *, raise_on_grant=None):
+        self.grants = []
+        self.raise_on_grant = raise_on_grant
+
+    def start_plan_period(self, founder_id, allowance):
+        if self.raise_on_grant:
+            raise self.raise_on_grant
+        self.grants.append({"founder_id": founder_id, "allowance": allowance})
+
+    def adjust(self, founder_id, **kw):
+        raise AssertionError(
+            "a plan grant must call start_plan_period, not adjust -- an ADD "
+            "sets no renewal date, so the credits expire once and never return")
 
 
 _UNSET = object()
@@ -480,12 +493,11 @@ def test_captured_payment_grants_the_plan_and_credits():
     assert len(repo.subscriptions_created) == 1
     assert repo.subscriptions_created[0]["plan_type"] == "starter"
     assert credits.grants[0]["founder_id"] == 42
-    assert credits.grants[0]["operation"] == CreditOperation.ADD
     # Read from the catalog, not pinned to a literal: the grant IS the catalog's
     # monthly_credits, and a hard-coded copy here only asserts that someone
     # remembered to edit two places. This number moved once already when the
     # Rs 450 tier's daily ceiling changed and its credit grant had to follow.
-    assert credits.grants[0]["amount"] == PLANS[PlanTier.STARTER].monthly_credits
+    assert credits.grants[0]["allowance"] == PLANS[PlanTier.STARTER].monthly_credits
 
 
 def test_basic_is_recorded_as_a_one_time_subscription_with_no_expiry():
@@ -655,7 +667,7 @@ def test_a_credit_grant_failure_does_not_undo_the_plan_grant():
     """The plan is the thing that matters most and is already committed by
     the time credits are attempted -- a credit-service hiccup must not roll
     it back or crash the whole webhook."""
-    service, repo, _ = _service(credits=FakeCredits(raise_on_adjust=RuntimeError("ledger down")))
+    service, repo, _ = _service(credits=FakeCredits(raise_on_grant=RuntimeError("ledger down")))
     service.start_checkout(42, PlanTier.STARTER)
     body = _captured_event(order_id="order_1", payment_id="pay_1", tier="starter")
 
@@ -727,7 +739,7 @@ def test_confirm_grants_the_plan_without_waiting_for_the_webhook():
 
     assert result.outcome == WebhookOutcome.CAPTURED
     assert repo.plans_granted == [(42, "starter")]
-    assert credits.grants[0]["amount"] == PLANS[PlanTier.STARTER].monthly_credits
+    assert credits.grants[0]["allowance"] == PLANS[PlanTier.STARTER].monthly_credits
     # The grant hangs on Razorpay's own answer, not on the caller's claim.
     assert gateway.fetched == ["pay_1"]
 

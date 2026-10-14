@@ -22,7 +22,7 @@ from app.api.v1.entitlement_gates import require_recommendations, require_report
 from app.core.container import container
 from app.plans.catalog import Feature
 from app.api.v1.reports.action_plan import (
-    build_action_plan, ensure_action_methods, uncovered_steps,
+    build_action_plan, ensure_action_methods, has_pending_work,
 )
 from app.api.v1.reports.document import build_report_document
 from app.api.v1.reports.dna_summaries import (
@@ -43,7 +43,11 @@ from app.api.v1.reports.schemas import (
     ShareCreated, ShareOut, SharedReportView, SharedSection,
 )
 from app.core.logger import logger
-from app.db.session import SessionLocal, get_db, set_admin_rls_context
+from app.db.session import (
+    SessionLocal,
+    get_db,
+    set_founder_rls_context,
+)
 from app.models import Founder, FounderReport
 
 
@@ -65,34 +69,19 @@ def _resolve_share_or_404(db: Session, token: str, *, route: str):
     404 to the visitor, a named cause in our logs. The token itself is never
     logged -- it is the credential.
     """
-    # THE SHARE ROUTES ARE SYSTEM ACTORS AND MUST SAY SO TO THE DATABASE.
+    # THE SHARE ROUTES HAVE NO FOUNDER IDENTITY, BY DESIGN: a share link is
+    # opened by an investor, a co-founder, a stranger -- nobody signed in. Under
+    # row-level security (`founder_id = get_founder_id() OR app.current_admin`)
+    # such a request sees no rows at all, so these routes used to switch on the
+    # ADMIN context: every founder's rows, guarded only by the code that ran
+    # after it never widening.
     #
-    # This is the one read in the product with no founder identity by design:
-    # a share link is opened by an investor, a co-founder, a stranger -- nobody
-    # who is signed in. So `get_founder_record` is deliberately not a dependency
-    # here, and therefore `set_founder_rls_context` never runs.
-    #
-    # But `report_shares` and `founder_reports` are both founder-scoped under
-    # row-level security (migration d91c6e4b72aa), whose policy is
-    # `founder_id = get_founder_id() OR app.current_admin`. With neither set,
-    # get_founder_id() is NULL, the comparison is NULL, and the policy hides
-    # EVERY row -- so the lookup below found nothing and every share link on
-    # earth answered "This shared report is not available." The row was always
-    # there. This connection simply could not see it.
-    #
-    # Not observable in local development, which connects as a BYPASSRLS
-    # superuser and never exercises the policy. Only production runs as
-    # `ally_app`, which is why this was reproducible for founders and not here.
-    #
-    # THE TOKEN IS THE ACCESS CONTROL, and it always was: a 32-character random
-    # value, looked up exactly, returning one share and its one report. Nothing
-    # here accepts a founder_id, lists anything, or widens with user input --
-    # so admin context grants this request no reach beyond the row whose token
-    # the visitor already holds. Same reasoning, and the same call, as the
-    # Razorpay webhook, which is the other genuine system actor in the app.
-    # Transaction-local, so it dies with this request.
-    set_admin_rls_context(db)
-
+    # D-102: the token is resolved by public.resolve_report_share (SECURITY
+    # DEFINER, migration f3c8a5d2e714), which returns the share and its OWNER's
+    # identity for an active, unexpired token and nothing otherwise. This
+    # request then runs as that founder -- it can read the one founder whose
+    # link was opened, and no one else. The token is still the credential and
+    # is still never logged.
     share = reports_repository.get_active_share(db, token)
     if share is None:
         # Covers all three of unknown / revoked / expired: get_active_share
@@ -133,10 +122,10 @@ public_router = APIRouter(prefix="/reports", tags=["reports"])
 # --- helpers ----------------------------------------------------------------
 def _owned_report(db: Session, founder: Founder, report_id: int) -> FounderReport:
     report = db.get(FounderReport, report_id)
-    if report is None:
+    # Missing and foreign answer identically (D-100): a 403 told the caller the
+    # id exists and belongs to somebody else.
+    if report is None or report.founder_id != founder.founder_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found.")
-    if report.founder_id != founder.founder_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This report belongs to another founder.")
     return report
 
 
@@ -379,7 +368,33 @@ def full_report(
     )
 
 
-def _fill_dna_summaries(report_id: int) -> None:
+def _background_report(db: Session, report_id: int, founder_uuid) -> FounderReport | None:
+    """The report, read from a background session that can actually see it.
+
+    THE RLS CONTEXT IS THE POINT. Production connects as `ally_app`, for which
+    row-level security is on, and `founder_reports` is one of the tables
+    migration d91c6e4b72aa covers. A session with no founder context set sees
+    ZERO ROWS on it -- not an error, just nothing -- so `db.get(FounderReport,
+    id)` in a fresh background session returns None and the whole fill does
+    nothing, silently, forever.
+
+    Invisible in dev and CI, which connect as `postgres` and bypass RLS
+    entirely: every test passes and the feature never runs in production. That
+    is exactly what happened to the action-plan methods and the Founder DNA
+    previews -- both landed, both looked correct, and neither had ever
+    generated anything live.
+
+    The founder's own context rather than admin: the request that scheduled
+    this had a founder and already proved they own this report, so binding
+    their identity is the least-privilege way to say so.
+    """
+    if founder_uuid is None:
+        return None
+    set_founder_rls_context(db, str(founder_uuid))
+    return db.get(FounderReport, report_id)
+
+
+def _fill_dna_summaries(report_id: int, founder_uuid) -> None:
     """Generate this report's card previews, after its response has been sent.
 
     Its own session: the request's is closed by the time a background task runs.
@@ -388,7 +403,7 @@ def _fill_dna_summaries(report_id: int) -> None:
     """
     db = SessionLocal()
     try:
-        report = db.get(FounderReport, report_id)
+        report = _background_report(db, report_id, founder_uuid)
         if report is not None:
             # Reads FIRST: the card leads with the read and the summary is the
             # evidence under it, and a dimension with no read has no card at
@@ -397,7 +412,9 @@ def _fill_dna_summaries(report_id: int) -> None:
             ensure_dna_reads(db, report)
             ensure_dna_summaries(db, report)
     except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
-        logger.warning("founder DNA summary task failed for report %s: %s", report_id, exc)
+        # Class name only: the exception text can carry report content.
+        logger.warning("founder DNA summary task failed for report %s: %s", report_id,
+                       type(exc).__name__)
     finally:
         db.close()
 
@@ -447,7 +464,7 @@ def founder_dna(report_id: int, background: BackgroundTasks,
         section = SectionOut(key=section.key, heading=section.heading,
                              prose=section.prose, facts=facts)
     if pending_dimensions(report) or pending_reads(report):
-        background.add_task(_fill_dna_summaries, report.report_id)
+        background.add_task(_fill_dna_summaries, report.report_id, founder.user_id)
     return SectionSlice(report_id=report_id, section=section)
 
 
@@ -480,7 +497,7 @@ def recommendations(report_id: int, founder: Founder = Depends(get_founder_recor
     return SectionSlice(report_id=report_id, section=_section(n, "priority_actions"))
 
 
-def _fill_action_methods(report_id: int) -> None:
+def _fill_action_methods(report_id: int, founder_uuid) -> None:
     """Generate methods for this report's uncovered steps, after its response.
 
     Its own session: the request's is closed by the time a background task
@@ -489,7 +506,7 @@ def _fill_action_methods(report_id: int) -> None:
     """
     db = SessionLocal()
     try:
-        report = db.get(FounderReport, report_id)
+        report = _background_report(db, report_id, founder_uuid)
         if report is not None:
             ensure_action_methods(db, report)
     except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
@@ -522,10 +539,10 @@ def action_plan(report_id: int, background: BackgroundTasks,
     none; the next view picks up what was generated.
     """
     report = _owned_report(db, founder, report_id)
-    steps = build_action_plan(db, report)
-    if uncovered_steps(report, steps):
-        background.add_task(_fill_action_methods, report.report_id)
-    return ActionPlanView(report_id=report_id, steps=steps)
+    groups = build_action_plan(db, report)
+    if has_pending_work(report, groups):
+        background.add_task(_fill_action_methods, report.report_id, founder.user_id)
+    return ActionPlanView(report_id=report_id, groups=groups)
 
 
 @router.get("/{report_id}/document", response_class=HTMLResponse)

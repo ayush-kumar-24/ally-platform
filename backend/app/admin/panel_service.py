@@ -57,6 +57,15 @@ _FIELD_CAPABILITY: dict[str, Capability] = {
 }
 
 
+def _check_chat_read_reason(reason: str | None) -> None:
+    """RC-10: a raw-chat read states why. Enforced once the admin frontend
+    sends the reason (ADMIN_REQUIRE_CHAT_READ_REASON); recorded whenever given."""
+    from app.core.config import settings
+    if settings.ADMIN_REQUIRE_CHAT_READ_REASON and len((reason or "").strip()) < 10:
+        raise InvalidSearchError("reading a conversation needs a reason (X-Admin-Reason, "
+                                 "at least 10 characters)")
+
+
 class AdminPanelService:
     def __init__(
         self,
@@ -98,11 +107,27 @@ class AdminPanelService:
         return self.users.search(filters or UserFilters(), page=page, page_size=page_size,
                                  sort_by=sort_by, descending=descending)
 
-    def get_user(self, admin, founder_id: int) -> UserDetail:
+    def audit_read(self, admin, *, action: str, resource: str, target_user_id: int | None,
+                   reason: str | None = None, ip_address: str | None = None) -> None:
+        """One admin_audit_log row for a read of ONE founder's data (D-105).
+
+        Ids and the admin's reason only -- never what was read. Written before
+        the data is returned and, like every audit write here, an audit
+        failure fails the read: an unaudited read of a founder's data is the
+        thing this exists to prevent.
+        """
+        self.audit.record(admin=admin, action=action, resource=resource,
+                          target_user_id=target_user_id, ip_address=ip_address,
+                          reason=(reason or None) and reason.strip()[:500])
+
+    def get_user(self, admin, founder_id: int, *, reason: str | None = None,
+                 ip_address: str | None = None) -> UserDetail:
         require(admin.role, Capability.VIEW_USERS)
         detail = self.users.get_detail(founder_id)
         if detail is None:
             raise AdminFounderNotFoundError(founder_id)
+        self.audit_read(admin, action="user.view", resource=f"founder:{founder_id}",
+                        target_user_id=founder_id, reason=reason, ip_address=ip_address)
         return detail
 
     def system_health(self, admin):
@@ -189,6 +214,7 @@ class AdminPanelService:
             raise TeamAccountPlanLockedError(before.email)
         after = self.users.update_fields(founder_id, {"plan_type": plan_tier.value},
                                          at=self._now())
+        self._start_plan_credits(founder_id, plan_tier)
         # No subscription row is written. One would be a payment record for a
         # payment that did not happen this way, and the panel already shows the
         # real ones. What changed is the founder's access, and that is audited.
@@ -320,6 +346,38 @@ class AdminPanelService:
 
     # --- credits ----------------------------------------------------------
 
+    def _start_plan_credits(self, founder_id: int, tier) -> None:
+        """Give an admin-assigned plan the credits it includes, and a period.
+
+        An admin-set plan wrote `founders.plan_type` and nothing else -- so a
+        founder put on Pro by the panel had the Pro gates but none of the 240
+        credits a month Pro includes, and `402 Out of credits` the moment their
+        signup grant expired. That is how a paying teammate ends up being told
+        their free trial ended.
+
+        No-ops for the free tier, whose signup grant is one-time by design.
+
+        Never raises: the plan change is already written and audited, and a
+        credit grant that fails must not undo it. Logged loudly instead -- the
+        founder is on the right plan and short of credits until someone tops
+        them up, which is recoverable; losing the plan is not.
+        """
+        # Local import, same as set_plan above: the catalog is not a panel concern.
+        from app.plans.catalog import PLANS, PlanTier
+
+        from app.core.logger import error_fields, logger
+
+        try:
+            plan = PLANS[PlanTier(tier)]
+        except (KeyError, ValueError):
+            return
+        try:
+            self.credits.start_plan_period(founder_id, plan.monthly_credits)
+        except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
+            logger.error("admin: plan set but credit period not started",
+                         extra={"founder_id": founder_id, "plan": str(tier),
+                                **error_fields(exc)})
+
     def adjust_credits(self, admin, founder_id: int, *, operation: CreditOperation,
                        amount: int, reason: str, ip: str | None = None) -> CreditTransaction:
         """Super Admin only -- enforced here, so no route can grant it by omission."""
@@ -424,6 +482,12 @@ class AdminPanelService:
         changed: dict[str, Any] = {}
         if plan is not None:
             self.users.update_fields(founder_id, {"plan_type": plan}, at=self._now())
+            # Only when the admin has NOT named a figure in the same call. They
+            # did the arithmetic deliberately; adding the plan's allowance on
+            # top would quietly hand out more than was asked for, and the
+            # number in the audit log would not be the number granted.
+            if monthly_credits is None:
+                self._start_plan_credits(founder_id, plan)
             changed["plan"] = plan
         if expires_at is not None:
             # Report whether it actually landed -- a founder with no subscription row
@@ -450,12 +514,17 @@ class AdminPanelService:
     # --- conversation viewer (read-only) -----------------------------------
 
     def list_conversations(self, admin, founder_id: int, *, limit: int = 50,
-                           offset: int = 0):
+                           offset: int = 0, reason: str | None = None,
+                           ip_address: str | None = None):
         require(admin.role, Capability.VIEW_CHATS)
+        _check_chat_read_reason(reason)
         self._require_user(founder_id)
+        self.audit_read(admin, action="chat.list", resource=f"founder:{founder_id}",
+                        target_user_id=founder_id, reason=reason, ip_address=ip_address)
         return self.conversations.list_for_founder(founder_id, limit=limit, offset=offset)
 
-    def view_conversation(self, admin, conversation_id: str):
+    def view_conversation(self, admin, conversation_id: str, *, reason: str | None = None,
+                          ip_address: str | None = None):
         """Read a conversation's messages.
 
         Support holds VIEW_CHATS and can read this. There is deliberately no write
@@ -464,7 +533,13 @@ class AdminPanelService:
         the mutation at all rather than to guard one.
         """
         require(admin.role, Capability.VIEW_CHATS)
-        return self.conversations.get_with_messages(conversation_id)
+        _check_chat_read_reason(reason)
+        view = self.conversations.get_with_messages(conversation_id)
+        if view is not None:
+            self.audit_read(admin, action="chat.view", resource=f"conversation:{conversation_id}",
+                            target_user_id=view.founder_id, reason=reason,
+                            ip_address=ip_address)
+        return view
 
     # --- feedback (read-only) -----------------------------------------------
 

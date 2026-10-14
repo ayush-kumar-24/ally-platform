@@ -219,9 +219,10 @@ def test_archive_delete_restore_persist(founder_id):
     db.commit()
     assert s.get_conversation(conv.conversation_id).status is ConversationStatus.ACTIVE
 
-    s.delete_conversation(conv.conversation_id)
-    db.commit()
-    assert s.get_conversation(conv.conversation_id).status is ConversationStatus.DELETED
+    # Delete is hard (RC-2): afterwards the conversation does not exist.
+    assert s.delete_conversation(conv.conversation_id).status is ConversationStatus.DELETED
+    assert db.execute(text("select count(*) from conversations where external_id=:c"),
+                      {"c": conv.conversation_id}).scalar() == 0
     db.close()
 
 

@@ -62,7 +62,9 @@ def sweep(monkeypatch):
             if founder_id in fail_on:
                 raise RuntimeError("integrity error")
             result = MagicMock()
+            result.status = "executed"
             result.hard_deleted = {"answers": 3}
+            result.objects_remaining = 0
             return result
 
         executor = MagicMock()

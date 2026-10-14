@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 
 class ObjectStorageError(Exception):
@@ -72,7 +72,7 @@ class S3ObjectStorage:
             # A missing object is not fatal: callers list-by-name or 404
             # gracefully rather than this raising into a 500.
             logger.warning("object_storage: S3 get failed",
-                           extra={"stage": "s3_get", "key": key, "error": str(exc)})
+                           extra={"stage": "s3_get", "key": key, **error_fields(exc)})
             return None
 
     def delete(self, key: str) -> None:
@@ -80,6 +80,25 @@ class S3ObjectStorage:
             self._client.delete_object(Bucket=self.bucket, Key=key)
         except Exception as exc:  # noqa: BLE001
             raise ObjectStorageError(f"s3: delete failed for {key!r}: {exc}") from exc
+
+    def list_keys(self, prefix: str) -> list[str]:
+        """Every key under `prefix`. Used by erasure to find objects no database
+        row names any more (e.g. an avatar replaced while S3 was failing).
+
+        Needs s3:ListBucket on the bucket for this prefix -- [UNKNOWN] whether the
+        ECS task role has it (J-6). A refusal raises, and the caller keeps the
+        prefix queued rather than treating "could not look" as "nothing there".
+        """
+        if not prefix or not prefix.endswith("/"):
+            raise ObjectStorageError("s3: refusing to list a prefix that is not a directory")
+        try:
+            keys: list[str] = []
+            for page in self._client.get_paginator("list_objects_v2").paginate(
+                    Bucket=self.bucket, Prefix=prefix):
+                keys.extend(obj["Key"] for obj in page.get("Contents", []) or [])
+            return keys
+        except Exception as exc:  # noqa: BLE001 -- boto raises many shapes
+            raise ObjectStorageError(f"s3: list failed ({type(exc).__name__})") from exc
 
     def ping(self) -> None:
         """Cheap reachability + auth probe for the Health page -- confirms the
@@ -115,5 +134,5 @@ def build_object_storage() -> ObjectStorage | None:
         # Misconfiguration must not take the feature down -- log loudly and
         # let the caller fall back.
         logger.error("object_storage: S3 configured but unusable; falling back",
-                     extra={"stage": "s3_init", "error": str(exc)})
+                     extra={"stage": "s3_init", **error_fields(exc)})
         return None

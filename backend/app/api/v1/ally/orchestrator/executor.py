@@ -27,7 +27,7 @@ from app.api.v1.ally.orchestrator.schemas import (
     PipelineMetrics,
     PipelineTrace,
 )
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 # Step names (also the values recorded in the trace's completed_steps).
 BUILD_CONTEXT = "build_context"
@@ -101,7 +101,7 @@ class PipelineExecutor:
             completed.append(RETRIEVE_MEMORY)
         except Exception as exc:
             logger.warning("orchestrator: memory retrieval failed; continuing",
-                           extra={"stage": RETRIEVE_MEMORY, "error": str(exc)})
+                           extra={"stage": RETRIEVE_MEMORY, **error_fields(exc)})
 
         # 4. Retrieve diagnosis-aware knowledge (M3) -- continue on failure.
         try:
@@ -109,7 +109,7 @@ class PipelineExecutor:
             completed.append(RETRIEVE_KNOWLEDGE)
         except Exception as exc:
             logger.warning("orchestrator: retrieval failed; continuing",
-                           extra={"stage": RETRIEVE_KNOWLEDGE, "error": str(exc)})
+                           extra={"stage": RETRIEVE_KNOWLEDGE, **error_fields(exc)})
 
         # 5. Expand knowledge graph (M4) -- continue on failure.
         try:
@@ -117,7 +117,7 @@ class PipelineExecutor:
             completed.append(EXPAND_GRAPH)
         except Exception as exc:
             logger.warning("orchestrator: graph expansion failed; continuing",
-                           extra={"stage": EXPAND_GRAPH, "error": str(exc)})
+                           extra={"stage": EXPAND_GRAPH, **error_fields(exc)})
 
         # 6. Build final prompt (M2) -- required; failure ends the pipeline.
         try:
@@ -143,7 +143,7 @@ class PipelineExecutor:
             completed.append(PERSIST_MEMORY)
         except Exception as exc:
             logger.warning("orchestrator: memory persist failed; continuing",
-                           extra={"stage": PERSIST_MEMORY, "error": str(exc)})
+                           extra={"stage": PERSIST_MEMORY, **error_fields(exc)})
 
         failed_step = None if ai.ok else EXECUTE_AI
         error = None if ai.ok else (ai.error or "ai_execution_failed")

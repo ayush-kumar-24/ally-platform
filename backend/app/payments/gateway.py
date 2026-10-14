@@ -80,6 +80,8 @@ class PaymentGateway(Protocol):
 
     def fetch_subscription(self, subscription_id: str) -> dict: ...
 
+    def fetch_subscription_invoices(self, subscription_id: str) -> list[dict]: ...
+
     def cancel_subscription(self, subscription_id: str, *, at_cycle_end: bool) -> dict: ...
 
     def verify_subscription_signature(
@@ -277,6 +279,25 @@ class RazorpayGateway:
 
     def fetch_subscription(self, subscription_id: str) -> dict:
         return self._call("GET", f"/subscriptions/{subscription_id}", "subscription fetch")
+
+    def fetch_subscription_invoices(self, subscription_id: str) -> list[dict]:
+        """Every invoice Razorpay has raised against a subscription.
+
+        The subscription entity alone says a founder has been charged -- it
+        carries `paid_count` and moves `current_end` forward -- but it never
+        names the payment, and `_record_charge` needs that id: it is the only
+        thing that makes recording a charge idempotent, and the only link
+        between a row in `payments` and the money Razorpay actually took. An
+        invoice carries it.
+
+        Newest first and capped: a renewal we never heard about is days old at
+        worst, so the whole history is not worth paging through on a sweep
+        that runs every few minutes.
+        """
+        data = self._call("GET", f"/invoices?subscription_id={subscription_id}&count=10",
+                          "subscription invoice fetch")
+        items = data.get("items")
+        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
 
     def cancel_subscription(self, subscription_id: str, *, at_cycle_end: bool) -> dict:
         return self._call("POST", f"/subscriptions/{subscription_id}/cancel",

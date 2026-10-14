@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import (
     ACCESS,
     REFRESH,
+    AccountErasedError,
     AccountSuspendedError,
     AuthError,
     AuthUser,
@@ -49,6 +50,7 @@ from app.core.auth import (
     get_session_store,
     get_upstream_identity,
     identity_from_claims,
+    identity_is_erased,
     is_account_active,
     record_last_active,
 )
@@ -174,6 +176,11 @@ def start_session(
     changing AUTH_PROVIDER does not sign existing sessions out -- it only
     changes what this one endpoint will accept.
     """
+    # An erased account's upstream token (minted before erasure deleted the IdP
+    # user) must not provision a fresh founder row for it (D-91).
+    if identity_is_erased(db, identity.id):
+        raise AccountErasedError()
+
     ip = request.client.host if request.client else "0.0.0.0"
     founder, created, waitlisted = ensure_founder_or_waitlist(identity, db, ip_address=ip)
 

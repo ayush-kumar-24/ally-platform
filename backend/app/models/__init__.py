@@ -31,6 +31,14 @@ from app.models.suggestions import SuggestionFeedbackRow, SuggestionRow
 # table Alembic proposes to DROP.
 from app.launch.service import LaunchStateRow  # noqa: F401
 
+# Wrapped per-founder data keys for app/core/crypto (Day 2 crypto foundation).
+# Registered here for the same reason: a table Alembic cannot see is a table it
+# proposes to drop.
+from app.core.crypto.models import FounderDataKeyRow  # noqa: F401
+
+# Day 4 lifecycle: the stored-object deletion retry queue.
+from app.lifecycle.models import ErasedIdentityRow, PendingObjectDeletionRow  # noqa: F401
+
 # Existing code (api/deps.py, profile routes) refers to `Founder`.
 Founder = Founders
 

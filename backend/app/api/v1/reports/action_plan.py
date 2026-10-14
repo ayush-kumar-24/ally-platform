@@ -62,10 +62,10 @@ from sqlalchemy.orm import Session
 
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.api.v1.reasoning.engines.action_method_llm import methods_for_steps
+from app.api.v1.reasoning.engines.action_method_llm import methods_for_steps, plain_briefs
 from app.api.v1.reports.generator import capped_action_lines
 from app.api.v1.reports.payload import action_items
-from app.api.v1.reports.schemas import PlanFramework, PlanStep
+from app.api.v1.reports.schemas import PlanFramework, PlanGroup, PlanStep
 from app.core.config import settings
 from app.core.logger import logger
 from app.models import Intervention
@@ -133,13 +133,18 @@ def _intervention_meta(db: Session, ids: Sequence[int]) -> dict[int, dict]:
     }
 
 
-def build_action_plan(db: Session, report) -> list[PlanStep]:
-    """One entry per next-step line the founder was shown, carrying its method.
+def build_action_plan(db: Session, report) -> list[PlanGroup]:
+    """One group per intervention: its steps, and the one method set behind them.
 
-    One line per entry, not one intervention per entry: the 3+3 cap can take
-    all three of its lines from a single intervention, so an
-    intervention-per-card view would collapse three visible steps into one card
-    and leave the other two unexplained.
+    Grouped, not one entry per step. An intervention carries several
+    next-steps and a SINGLE set of recommended frameworks, so a flat
+    step-per-card view printed the same two methods and the same two tags
+    under every step -- which is what a founder saw on 2026-10-13 when all
+    three of their steps came from one intervention.
+
+    Steps keep their order inside the group, and the groups keep the engine's
+    order, so the page can number them 1..N straight through and land on
+    exactly the lines the Next-steps page shows.
     """
     sides = (
         ("confirm", capped_action_lines(action_items(report.confirm_actions))),
@@ -150,29 +155,55 @@ def build_action_plan(db: Session, report) -> list[PlanStep]:
     )
 
     generated = _cached_methods(report)
-    steps: list[PlanStep] = []
+    plain = _cached_briefs(report)
+
+    out: list[PlanGroup] = []
     for kind, groups in sides:
         for group in groups:
             info = meta.get(group["intervention_id"]) or {}
-            for line in group["next_actions"]:
-                text = str(line).strip()
-                if not text:
-                    continue
-                # Curated first, always. The generated cache is consulted only
-                # where the library said nothing, so a reviewed method can
-                # never be displaced by one the model wrote.
-                frameworks = info.get("frameworks") or generated.get(text) or []
-                steps.append(PlanStep(
-                    step=text,
-                    type=kind,
-                    priority=group["priority"],
-                    focus=info.get("focus"),
-                    frameworks=frameworks,
-                ))
-    return steps
+            lines = [text for text in
+                     (str(line).strip() for line in group["next_actions"]) if text]
+            if not lines:
+                continue
+            # One method per step, chosen for that step. The library attaches
+            # its methods to the whole intervention, which here covers every
+            # line in this group -- so showing the same list under each is the
+            # only thing a per-step view could do without this.
+            steps = [PlanStep(step=text, method=generated.get(text)) for text in lines]
+            out.append(PlanGroup(
+                steps=steps,
+                type=kind,
+                priority=group["priority"],
+                focus=info.get("focus"),
+                # The whole job's reviewed methods. Shown only while no step
+                # has its own yet -- a list for the job beats nothing, and it
+                # is what the page showed before per-step methods existed.
+                frameworks=_in_plain_english(info.get("frameworks") or [], plain),
+            ))
+    return out
 
 
-def _cached_methods(report) -> dict[str, list[PlanFramework]]:
+def _in_plain_english(frameworks: Sequence[PlanFramework],
+                      plain: Mapping[str, str]) -> list[PlanFramework]:
+    """Swap each curated brief for its plain-English rewrite, where one exists.
+
+    The NAME never changes -- "The Mom Test" is what a founder googles, and
+    renaming it would cut them off from everything written about it. Only the
+    one-line explanation is rewritten, and only when a rewrite is cached; a
+    name with no rewrite keeps the curated wording rather than losing its
+    explanation.
+
+    Generated methods are skipped: they were written in plain language to
+    begin with, and re-translating them would be a model paraphrasing itself.
+    """
+    out: list[PlanFramework] = []
+    for f in frameworks:
+        simple = plain.get(f.name) if f.source == "library" else None
+        out.append(f.model_copy(update={"brief": simple}) if simple else f)
+    return out
+
+
+def _cached_methods(report) -> dict[str, PlanFramework]:
     """Generated methods stored on this report, keyed by the step they explain.
 
     Keyed by TEXT rather than by position: the 3+3 cap and the ordering can
@@ -184,44 +215,115 @@ def _cached_methods(report) -> dict[str, list[PlanFramework]]:
     stored = getattr(report, "action_methods", None)
     if not isinstance(stored, dict):
         return {}
-    out: dict[str, list[PlanFramework]] = {}
-    for step, methods in stored.items():
-        if not isinstance(methods, list):
+    out: dict[str, PlanFramework] = {}
+    for step, method in stored.items():
+        if str(step).startswith("_"):
+            continue                      # reserved keys, e.g. _briefs
+        # A list is accepted for reports written before this held one method
+        # per step; its first entry is what that step would have shown anyway.
+        if isinstance(method, list):
+            method = method[0] if method else None
+        if not isinstance(method, Mapping):
             continue
-        cards = []
-        for m in methods:
-            if not isinstance(m, Mapping):
-                continue
-            name = str(m.get("name") or "").strip()
-            if not name:
-                continue
-            brief = str(m.get("brief") or "").strip() or None
-            cards.append(PlanFramework(name=name, brief=brief, source="ally"))
-        if cards:
-            out[str(step)] = cards
+        name = str(method.get("name") or "").strip()
+        if not name:
+            continue
+        brief = str(method.get("brief") or "").strip() or None
+        source = "library" if method.get("source") == "library" else "ally"
+        out[str(step)] = PlanFramework(name=name, brief=brief, source=source)
     return out
 
 
-def uncovered_steps(report, steps: Sequence[PlanStep]) -> list[PlanStep]:
-    """Steps with no method yet and no attempt on record -- what a fill sends.
+#: Where the plain-English briefs live inside `action_methods`.
+#:
+#: An underscore-prefixed key beside the step entries, rather than a second
+#: column or a nested shape. `_cached_methods` skips it for free -- it only
+#: accepts values that are lists, and this one is a dict -- so reports written
+#: before this existed keep working with no migration and no version flag.
+#: Same convention as `founder_dna["_summaries"]`, for the same reason.
+_BRIEFS_KEY = "_briefs"
+
+
+def _cached_briefs(report) -> dict[str, str]:
+    """Plain-English rewrites stored on this report, keyed by method name."""
+    stored = getattr(report, "action_methods", None)
+    if not isinstance(stored, dict):
+        return {}
+    briefs = stored.get(_BRIEFS_KEY)
+    if not isinstance(briefs, Mapping):
+        return {}
+    return {str(name): str(text).strip()
+            for name, text in briefs.items()
+            if str(name).strip() and str(text).strip()}
+
+
+def pending_briefs(report, groups: Sequence[PlanGroup]) -> dict[str, str]:
+    """Curated briefs with no rewrite attempt on record -- what a fill sends.
+
+    Only `source == "library"` entries: a generated method was already written
+    in plain language, and asking the model to simplify its own prose is both
+    pointless and a way to lose meaning on a second pass.
+
+    "No attempt on record" is what stops this running forever. A brief the
+    model declines is stored as an empty string, which `_cached_briefs` drops,
+    so without checking the raw key a declined one would look identical to a
+    never-tried one and be re-sent on every view.
+    """
+    if not settings.ACTION_PLAN_METHODS_LLM:
+        return {}
+    stored = getattr(report, "action_methods", None)
+    stored = stored if isinstance(stored, dict) else {}
+    attempted = stored.get(_BRIEFS_KEY)
+    attempted = attempted if isinstance(attempted, Mapping) else {}
+    return {
+        f.name: f.brief
+        for g in groups for f in g.frameworks
+        if f.source == "library" and f.brief and f.name not in attempted
+    }
+
+
+def pending_steps(report, groups: Sequence[PlanGroup]) -> list[dict]:
+    """Steps with no method of their own yet -- exactly what a fill sends.
 
     Public so the endpoint can decide whether there is any work AT ALL before
     scheduling a background task that would open a session only to find none.
 
-    "No attempt on record" is the half that stops this running forever: a step
-    the model declines is stored as an empty list, which `_cached_methods`
-    drops, so without checking the raw key a declined step would look identical
-    to a never-tried one and be re-sent on every single view.
+    EVERY step without one, not only the steps whose intervention has nothing.
+    That is the change: a reviewed method list belongs to the intervention, so
+    on a job of three steps the library has no opinion about which of its
+    methods fits which step. Picking one per step is the judgement the curation
+    never made, and the reviewed names are handed over as `options` so the
+    answer is a choice among them wherever one fits.
+
+    "No attempt on record" is what stops this running forever: a step the model
+    declines is stored as an empty dict, which `_cached_methods` drops, so
+    without checking the raw key a declined step would look identical to a
+    never-tried one and be re-sent on every view.
     """
     if not settings.ACTION_PLAN_METHODS_LLM:
         return []
     attempted = getattr(report, "action_methods", None)
     attempted = attempted if isinstance(attempted, dict) else {}
-    return [s for s in steps if not s.frameworks and s.step not in attempted]
+    out: list[dict] = []
+    for group in groups:
+        options = [{"name": f.name, "brief": f.brief} for f in group.frameworks]
+        for step in group.steps:
+            if step.method is not None or step.step in attempted:
+                continue
+            out.append({"step": step.step, "type": group.type,
+                        "focus": group.focus, "options": options})
+    return out
+
+
+def has_pending_work(report, groups: Sequence[PlanGroup]) -> bool:
+    """Whether a background fill has anything to do for this report at all."""
+    return bool(pending_steps(report, groups) or pending_briefs(report, groups))
 
 
 def ensure_action_methods(db: Session, report) -> None:
-    """Fill in methods for this report's uncovered steps. Never raises.
+    """Fill in what this report is missing: methods, and plain-English briefs.
+
+    Never raises.
 
     Off the request path -- see the module docstring. One call for the whole
     plan, and one plan per report: six steps cost one call, and a founder who
@@ -232,36 +334,61 @@ def ensure_action_methods(db: Session, report) -> None:
     request is the same with or without it, and a failure to store is swallowed
     -- the page renders the curated methods and the honest empty line.
     """
-    steps = build_action_plan(db, report)
-    missing = uncovered_steps(report, steps)
-    if not missing:
+    groups = build_action_plan(db, report)
+    missing = pending_steps(report, groups)
+    briefs = pending_briefs(report, groups)
+    if not missing and not briefs:
         return
+
+    stored = getattr(report, "action_methods", None)
+    stored = dict(stored) if isinstance(stored, dict) else {}
+    changed = False
 
     try:
         provider = provider_for_task(
             db, LLMTask.ACTION_PLAN_METHOD, founder_id=report.founder_id,
         )
-        produced = methods_for_steps(
-            provider,
-            [{"step": s.step, "type": s.type, "focus": s.focus} for s in missing],
-        )
     except Exception as exc:  # noqa: BLE001 -- a cache fill, never a page
         logger.warning("action-plan methods unavailable: %s", exc)
         return
 
-    # An empty result means two different things and they must not be confused.
-    # A failed CALL returns {} and deserves a retry on the next view; a
-    # successful call that produced nothing usable ALSO returns {}, and
-    # retrying that forever is the bug this rule exists to prevent. There is no
-    # way to tell them apart from here, so nothing-at-all is treated as the
-    # failure, while a partial result records the declines as empty lists.
-    if not produced:
+    if missing:
+        try:
+            produced = methods_for_steps(provider, missing)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("action-plan method fill failed: %s", exc)
+            produced = {}
+        # An empty result means two different things and they must not be
+        # confused. A failed CALL returns {} and deserves a retry on the next
+        # view; a successful call that produced nothing usable ALSO returns {},
+        # and retrying that forever is the bug this rule exists to prevent.
+        # There is no way to tell them apart from here, so nothing-at-all is
+        # treated as the failure, while a partial result records the declines.
+        if produced:
+            for i, step in enumerate(missing):
+                stored[step["step"]] = produced.get(i, {})
+            changed = True
+
+    if briefs:
+        try:
+            rewritten = plain_briefs(provider, briefs)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("plain-language brief fill failed: %s", exc)
+            rewritten = {}
+        # Same rule, same reason. A name the model passed on is recorded as an
+        # empty string so it is asked once; a call that produced nothing at all
+        # records nothing and stays retryable.
+        if rewritten:
+            existing = stored.get(_BRIEFS_KEY)
+            existing = dict(existing) if isinstance(existing, Mapping) else {}
+            for name in briefs:
+                existing[name] = rewritten.get(name, "")
+            stored[_BRIEFS_KEY] = existing
+            changed = True
+
+    if not changed:
         return
 
-    stored = getattr(report, "action_methods", None)
-    stored = dict(stored) if isinstance(stored, dict) else {}
-    for i, step in enumerate(missing):
-        stored[step.step] = produced.get(i, [])
     report.action_methods = stored
     flag_modified(report, "action_methods")
     try:

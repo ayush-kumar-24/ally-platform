@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import io
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 _MAX_PDF_PAGES = 200  # guard against pathological page counts, not the 25 MiB cap
 
@@ -33,7 +33,7 @@ def extract_pdf_text(content: bytes) -> str | None:
         return text.strip() or None
     except Exception as exc:  # noqa: BLE001 -- fail closed, never raise
         logger.warning("attachments: PDF text extraction failed",
-                        extra={"stage": "extract_pdf", "error": str(exc)})
+                        extra={"stage": "extract_pdf", **error_fields(exc)})
         return None
 
 
@@ -50,5 +50,5 @@ def extract_docx_text(content: bytes) -> str | None:
         return text.strip() or None
     except Exception as exc:  # noqa: BLE001 -- fail closed, never raise
         logger.warning("attachments: DOCX text extraction failed",
-                        extra={"stage": "extract_docx", "error": str(exc)})
+                        extra={"stage": "extract_docx", **error_fields(exc)})
         return None

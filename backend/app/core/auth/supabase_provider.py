@@ -52,6 +52,7 @@ class SupabaseAuthProvider(AuthProvider):
         jwt_secret: str = "",
         supabase_url: str = "",
         audience: str = "authenticated",
+        issuer: str = "",
     ):
         if not jwt_secret and not supabase_url:
             raise RuntimeError(
@@ -66,6 +67,10 @@ class SupabaseAuthProvider(AuthProvider):
             else ""
         )
         self._audience = audience
+        # D-61: the token's `iss` must be this project's auth server. Derived
+        # from SUPABASE_URL unless set explicitly; with neither (legacy HS256
+        # secret only, no URL) there is nothing to check against.
+        self._issuer = issuer or (f"{supabase_url.rstrip('/')}/auth/v1" if supabase_url else "")
         self._keys: dict[str, dict] = {}
         self._fetched_at = 0.0
         self._lock = threading.Lock()
@@ -84,7 +89,7 @@ class SupabaseAuthProvider(AuthProvider):
             except (httpx.HTTPError, ValueError) as exc:
                 # Keep whatever is cached: a transient network blip should not
                 # sign everyone out mid-session.
-                logger.warning("JWKS fetch failed", extra={"error": str(exc)})
+                logger.warning("JWKS fetch failed", extra={"error_type": type(exc).__name__})
                 return
             self._keys = {k["kid"]: k for k in keys if k.get("kid")}
             self._fetched_at = time.monotonic()
@@ -131,15 +136,18 @@ class SupabaseAuthProvider(AuthProvider):
                 key,
                 algorithms=algorithms,
                 audience=self._audience,
+                issuer=self._issuer or None,
                 # Without require_aud, a token that simply omits `aud` skips the
                 # audience check entirely and is accepted. Same for exp: a token
                 # with no expiry would never go stale. Demand both.
-                options={"require_aud": True, "require_exp": True, "require_sub": True},
+                options={"require_aud": True, "require_exp": True, "require_sub": True,
+                         "require_iss": bool(self._issuer)},
             )
         except JWTError as exc:
             # Deliberately vague to the caller -- the detail goes to logs, not the client.
             logger.warning(
-                "Supabase token rejected", extra={"error": str(exc), "alg": algorithm}
+                "Supabase token rejected",
+                extra={"error_type": type(exc).__name__, "alg": algorithm}
             )
             raise AuthError("Invalid or expired token") from exc
 

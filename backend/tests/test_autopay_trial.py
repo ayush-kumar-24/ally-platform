@@ -83,6 +83,10 @@ class FakeGateway:
     def __init__(self):
         self.plans_created, self.subs_created, self.cancelled = [], [], []
         self.subscriptions: dict[str, dict] = {}
+        #: subscription id -> the invoices Razorpay has raised against it.
+        self.invoices: dict[str, list[dict]] = {}
+        #: counts reads, so a test can show a sweep pass costs nothing.
+        self.invoice_reads = 0
 
     def create_plan(self, **kw):
         self.plans_created.append(kw)
@@ -96,6 +100,10 @@ class FakeGateway:
 
     def fetch_subscription(self, sid):
         return self.subscriptions[sid]
+
+    def fetch_subscription_invoices(self, sid):
+        self.invoice_reads += 1
+        return list(self.invoices.get(sid, []))
 
     def cancel_subscription(self, sid, *, at_cycle_end):
         self.cancelled.append((sid, at_cycle_end))
@@ -223,6 +231,13 @@ class FakeSubRepo:
     def set_plan(self, founder_id, plan_type, *, commit=True):
         self.plans[founder_id] = plan_type
 
+    def renewals_due(self, *, due_before, limit=50):
+        out = [r for r in self.subs.values()
+               if r.get("gateway_subscription_id") and r["expires_at"] is not None
+               and r["status"] in ("trial", "active") and r["expires_at"] <= due_before]
+        out.sort(key=lambda r: r["expires_at"])
+        return [self._obj(r) for r in out[:limit]]
+
     def ended_access(self, *, now, live_grace_until):
         out = []
         for r in self.subs.values():
@@ -244,11 +259,25 @@ class FakeSubRepo:
 
 
 class FakeCredits:
+    """Records what a plan grant hands the founder.
+
+    `start_plan_period` rather than `adjust`: granting a plan now starts a
+    credit PERIOD -- allowance, expiry and renewal date -- instead of adding a
+    one-off lump that could never renew. `adjust` is kept so a double passed
+    somewhere still expecting it fails loudly rather than silently recording
+    nothing.
+    """
+
     def __init__(self):
         self.grants = []
 
+    def start_plan_period(self, founder_id, allowance):
+        self.grants.append((founder_id, allowance))
+
     def adjust(self, founder_id, **kw):
-        self.grants.append((founder_id, kw["amount"]))
+        raise AssertionError(
+            "plan grants must call start_plan_period, not adjust -- an ADD "
+            "sets no renewal date, so the credits expire once and never return")
 
 
 def build(*, coupon=None, live=0, clock=NOW):
@@ -948,3 +977,196 @@ def test_settle_surfaces_a_gateway_outage_instead_of_denying_the_founder():
     with pytest.raises(PaymentGatewayUnavailableError):
         svc.settle_trial(1, subscription_id=s.subscription_id)
     assert repo.plans == {}
+
+
+# --- renewals nobody told us about ---------------------------------------------
+#
+# reconcile_unsettled_trials rescues a lost ACTIVATION. Everything after it --
+# every monthly charge, every failed charge, every cancellation made at the
+# bank instead of in this app -- arrives by webhook and by nothing else, and
+# `subscription.charged` has never once been delivered to this deployment.
+# These pin the sweep that asks Razorpay instead of waiting to be told.
+
+def _live_trial(svc, repo, gw, *, founder_id=1, expires=None):
+    """A founder mid-trial whose paid-for period has run out."""
+    s = svc.start_trial(founder_id, PlanTier.PRO, "100founders")
+    _approved_at_razorpay(gw, s.subscription_id)
+    _paid_a_while_ago(repo)
+    svc.reconcile_unsettled_trials()
+    sub = repo.by_gateway_id(s.subscription_id)
+    repo.update_subscription(sub.subscription_id,
+                             expires_at=expires or NOW - timedelta(days=4))
+    return s.subscription_id
+
+
+def _charged_at_razorpay(gw, gid, *, payment_id="pay_renew_1", amount=None,
+                         current_end=None, status="active"):
+    """Razorpay took the monthly money and the webhook never arrived."""
+    gw.subscriptions[gid]["status"] = status
+    gw.subscriptions[gid]["current_end"] = int(
+        (current_end or NOW + timedelta(days=30)).timestamp())
+    gw.invoices[gid] = [{"payment_id": payment_id, "status": "paid",
+                         "amount": (amount if amount is not None else PRO.price_inr) * 100}]
+
+
+def test_reconcile_extends_a_founder_razorpay_charged_and_nobody_told_us():
+    """Day 8. The ₹999 went through under the mandate and no webhook came."""
+    svc, gw, repo, credits, _ = build()
+    gid = _live_trial(svc, repo, gw)
+    credits.grants.clear()
+    _charged_at_razorpay(gw, gid)
+
+    out = svc.reconcile_renewals()
+
+    assert out == {"checked": 1, "charges": 1, "lifecycle": 0, "errors": 0}
+    sub = repo.by_gateway_id(gid)
+    assert sub.status == "active"
+    assert sub.expires_at == NOW + timedelta(days=30)      # paid for another month
+    assert repo.plans[1] == "pro"                          # and still holds the plan
+    assert credits.grants == [(1, PRO.monthly_credits)]    # the new month's credits
+
+
+def test_a_paid_founder_is_not_downgraded_by_the_same_sweep_that_renews_them():
+    """THE ONE THIS EXISTS FOR. Both halves run in one job: this one extends
+    access, expire_ended removes it. Run in the wrong order -- or leave the
+    renewal half out, which is where this started -- and a founder whose ₹999
+    cleared overnight is billed and moved to Free in the same minute."""
+    svc, gw, repo, *_ = build()
+    gid = _live_trial(svc, repo, gw)
+    _charged_at_razorpay(gw, gid)
+
+    svc.reconcile_renewals()                               # the job's order
+    expired = svc.expire_ended()
+
+    assert expired["expired"] == 0
+    assert repo.plans[1] == "pro"
+    assert repo.by_gateway_id(gid).status == "active"
+
+
+def test_without_the_renewal_sweep_that_same_founder_loses_the_plan_they_paid_for():
+    """The bug, demonstrated. Identical state, renewal half skipped."""
+    svc, gw, repo, *_ = build()
+    gid = _live_trial(svc, repo, gw)
+    _charged_at_razorpay(gw, gid)                          # Razorpay HAS been paid
+
+    expired = svc.expire_ended()                           # ...but we never heard
+
+    assert expired["expired"] == 1
+    assert repo.plans[1] == "free"
+
+
+def test_running_the_renewal_sweep_twice_charges_and_grants_nothing_twice():
+    svc, gw, repo, credits, _ = build()
+    gid = _live_trial(svc, repo, gw)
+    credits.grants.clear()
+    _charged_at_razorpay(gw, gid)
+
+    first = svc.reconcile_renewals()
+    second = svc.reconcile_renewals()
+
+    assert first["charges"] == 1
+    # Renewing moved expires_at a month out, so the founder is no longer due
+    # and the next sweep does not even read them. Self-healing, and the sweep
+    # gets cheaper rather than busier as renewals land.
+    assert second == {"checked": 0, "charges": 0, "lifecycle": 0, "errors": 0}
+
+    # Belt and braces: force them back into the window and confirm the guard
+    # is `payment_recorded`, not merely the date having moved -- a retry, a
+    # clock skew or a second worker must not buy anyone a second month.
+    sub = repo.by_gateway_id(gid)
+    repo.update_subscription(sub.subscription_id, expires_at=NOW - timedelta(days=4))
+    third = svc.reconcile_renewals()
+
+    assert third == {"checked": 1, "charges": 0, "lifecycle": 0, "errors": 0}
+    assert credits.grants == [(1, PRO.monthly_credits)]
+    assert len([p for p in repo.payments.values()
+                if p.get("gateway_payment_id") == "pay_renew_1"]) == 1
+
+
+def test_a_renewal_that_failed_at_the_bank_ends_the_plan_instead_of_extending_it():
+    """`subscription.halted` is lost the same way `charged` is, and losing it
+    is the opposite error: the founder keeps Pro having paid for nothing."""
+    svc, gw, repo, *_ = build()
+    gid = _live_trial(svc, repo, gw)
+    gw.subscriptions[gid]["status"] = "halted"             # retries exhausted
+
+    out = svc.reconcile_renewals()
+
+    assert out == {"checked": 1, "charges": 0, "lifecycle": 1, "errors": 0}
+    assert repo.by_gateway_id(gid).status == "halted"
+    assert svc.expire_ended()["expired"] == 1              # access ends on schedule
+    assert repo.plans[1] == "free"
+
+
+def test_a_mandate_cancelled_at_the_bank_is_noticed_without_a_webhook():
+    """Founder revokes the UPI mandate in their bank app -- this app is never
+    part of that conversation, and the webhook that would mention it is lost."""
+    svc, gw, repo, *_ = build()
+    gid = _live_trial(svc, repo, gw)
+    gw.subscriptions[gid]["status"] = "cancelled"
+
+    out = svc.reconcile_renewals()
+
+    assert out["lifecycle"] == 1
+    sub = repo.by_gateway_id(gid)
+    assert sub.status == "cancelled" and sub.cancelled_at is not None
+
+
+def test_a_founder_whose_month_still_has_days_left_is_not_read_at_all():
+    """Two API calls per founder per sweep. Only spend them on a period that
+    has actually run out."""
+    svc, gw, repo, *_ = build()
+    _live_trial(svc, repo, gw, expires=NOW + timedelta(days=20))
+    gw.invoice_reads = 0
+
+    assert svc.reconcile_renewals() == {
+        "checked": 0, "charges": 0, "lifecycle": 0, "errors": 0}
+    assert gw.invoice_reads == 0
+
+
+def test_a_renewal_landing_a_day_late_is_given_its_grace_before_anyone_acts():
+    """A UPI AutoPay debit is announced 24h ahead and can land late. The same
+    RENEWAL_GRACE expire_ended waits out applies here, or this sweep would
+    report a lapse for a charge that is merely slow."""
+    svc, gw, repo, *_ = build()
+    _live_trial(svc, repo, gw, expires=NOW - timedelta(days=1))
+
+    assert svc.reconcile_renewals()["checked"] == 0
+
+
+def test_an_unpaid_invoice_is_not_treated_as_money_received():
+    svc, gw, repo, credits, _ = build()
+    gid = _live_trial(svc, repo, gw)
+    credits.grants.clear()
+    gw.invoices[gid] = [{"payment_id": "pay_x", "status": "issued",
+                         "amount": PRO.price_inr * 100}]
+
+    assert svc.reconcile_renewals()["charges"] == 0
+    assert credits.grants == []
+
+
+def test_one_founders_gateway_error_does_not_stop_the_others_renewing():
+    svc, gw, repo, *_ = build()
+    first = _live_trial(svc, repo, gw, founder_id=1)
+    second = _live_trial(svc, repo, gw, founder_id=2)
+    _charged_at_razorpay(gw, first, payment_id="pay_a")
+    _charged_at_razorpay(gw, second, payment_id="pay_b")
+    broken, real = first, gw.fetch_subscription
+
+    def flaky(sid):
+        if sid == broken:
+            raise PaymentGatewayError("razorpay: 502", status_code=502)
+        return real(sid)
+
+    gw.fetch_subscription = flaky
+    out = svc.reconcile_renewals()
+
+    assert out == {"checked": 2, "charges": 1, "lifecycle": 0, "errors": 1}
+    assert repo.plans[2] == "pro"                          # the healthy one renewed
+
+
+def test_the_renewal_sweep_is_inert_when_payments_are_not_configured():
+    svc, _, repo, *_ = build()
+    svc.gateway = None
+    assert svc.reconcile_renewals() == {
+        "checked": 0, "charges": 0, "lifecycle": 0, "errors": 0}

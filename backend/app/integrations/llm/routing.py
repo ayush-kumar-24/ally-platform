@@ -28,7 +28,7 @@ from app.api.v1.ally.execution.schemas import (
     ProviderRequest,
     ProviderResponse,
 )
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.api.v1.ally.execution.service import AIExecutionService, build_execution_service
 from app.integrations.llm.anthropic_provider import ClaudeProvider
 from app.integrations.llm.errors import LLMUnavailableError
@@ -113,7 +113,7 @@ class FailoverLLMProvider(LLMProvider):
                 # again -- this is the one place that ever sees the failure.
                 logger.warning(
                     "llm provider failed in failover chain; trying next",
-                    extra={"stage": "llm_failover", "provider": name, "error": str(exc)},
+                    extra={"stage": "llm_failover", "provider": name, **error_fields(exc)},
                 )
                 last_exc = exc
                 continue

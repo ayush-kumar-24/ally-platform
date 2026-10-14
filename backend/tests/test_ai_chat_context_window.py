@@ -248,7 +248,7 @@ class FakeAttachments:
     def list_attachments(self, conversation_id):
         return self._items
 
-    def get_content(self, attachment_id):
+    def get_content(self, attachment_id, *, founder_id=None):
         return self._content.get(attachment_id)
 
 

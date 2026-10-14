@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_founder_record
-from app.core.logger import logger
+from app.core.config import settings
+from app.core.logger import error_fields, logger
 from app.db.session import get_db
 from app.middleware.error_handler import AppError
 from app.models import Founder
@@ -128,8 +129,33 @@ async def upload_avatar(
     # a plain `def` handler would have had.
     return await run_in_threadpool(
         _store_avatar, db, founder, content, content_type, ext,
-        str(request.base_url),
+        _public_base(request),
     )
+
+
+def _public_base(request: Request) -> str:
+    """The origin to build this avatar's public URL from.
+
+    PUBLIC_API_URL first, because the URL built here is WRITTEN INTO
+    founders.avatar_url and then served to browsers forever. Anything wrong
+    about the origin at upload time is wrong for the life of that photo -- it
+    is not re-derived on read.
+
+    That is not hypothetical. Avatars uploaded before the container started
+    passing --proxy-headers carry an `http://` origin, because uvicorn could
+    not see past the load balancer's TLS termination and reported every
+    request as plain HTTP. Those rows still say http:// today and log a mixed
+    content warning on every page that shows the photo; migration f4a1c93e72b8
+    repairs them. The scheme is fixed now, but the host is not guaranteed --
+    the proxy middleware deliberately does not read X-Forwarded-Host, so a CDN
+    that rewrites Host without forwarding the original yields a working-looking
+    URL on the wrong domain.
+
+    PUBLIC_API_URL sidesteps both by not inferring anything. Falls back to the
+    request's own origin when unset, which is correct when this API is reached
+    directly and is the behaviour that predates this.
+    """
+    return settings.PUBLIC_API_URL or str(request.base_url)
 
 
 def _store_avatar(db: Session, founder: Founder, content: bytes, content_type: str,
@@ -159,7 +185,7 @@ def _store_avatar(db: Session, founder: Founder, content: bytes, content_type: s
             stored_to_s3 = True
         except ObjectStorageError as exc:
             logger.error("profile: S3 avatar put failed; storing on local disk instead",
-                        extra={"stage": "s3_put", "founder_id": founder.founder_id, "error": str(exc)})
+                        extra={"stage": "s3_put", "founder_id": founder.founder_id, **error_fields(exc)})
 
     if stored_to_s3:
         # /profile is mounted under the /api/v1 prefix (see app/api/v1/router.py)
@@ -174,7 +200,7 @@ def _store_avatar(db: Session, founder: Founder, content: bytes, content_type: s
                 storage.delete(old_storage_path)
             except ObjectStorageError as exc:
                 logger.warning("profile: could not delete old S3 avatar (leaked, not fatal)",
-                               extra={"founder_id": founder.founder_id, "error": str(exc)})
+                               extra={"founder_id": founder.founder_id, **error_fields(exc)})
     else:
         upload_dir = Path(__file__).resolve().parents[4] / "uploads" / "avatars"
         upload_dir.mkdir(parents=True, exist_ok=True)

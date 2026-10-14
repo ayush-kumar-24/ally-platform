@@ -21,6 +21,8 @@ still NULL.
 
 from __future__ import annotations
 
+import hmac
+
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -37,7 +39,10 @@ def _verify_secret(x_internal_secret: str | None) -> None:
     if not settings.INTERNAL_JOBS_SECRET:
         logger.error("internal jobs endpoint called but INTERNAL_JOBS_SECRET is unset")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Internal jobs not configured")
-    if not x_internal_secret or x_internal_secret != settings.INTERNAL_JOBS_SECRET:
+    # Constant-time comparison (D-101): `!=` leaks the length of the matching
+    # prefix through timing.
+    if not x_internal_secret or not hmac.compare_digest(
+            x_internal_secret.encode(), settings.INTERNAL_JOBS_SECRET.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid internal secret")
 
 
@@ -93,16 +98,23 @@ def process_deletions(
     for founder_id in due:
         try:
             result = executor.run(founder_id)
-            results.append({"founder_id": founder_id, "status": "executed",
-                            "tables_touched": len(result.hard_deleted)})
+            results.append({"founder_id": founder_id, "status": result.status,
+                            "tables_touched": len(result.hard_deleted),
+                            "objects_remaining": result.objects_remaining})
         except Exception as exc:  # noqa: BLE001 -- one founder's failure must not stop the sweep
-            logger.error("deletion execution failed for one founder, continuing sweep",
-                        extra={"founder_id": founder_id, "error": str(exc)})
+            # Any failure aborts that founder's run (D-92): nothing is stamped,
+            # and find_due_for_deletion() returns them again next sweep. Only
+            # the exception TYPE is logged or returned -- a DB error's text
+            # carries its bound parameters (emails, ids of other rows).
             db.rollback()
-            results.append({"founder_id": founder_id, "status": "failed", "error": str(exc)})
+            logger.error("deletion execution failed for one founder, continuing sweep",
+                         extra={"founder_id": founder_id, "error_type": type(exc).__name__})
+            results.append({"founder_id": founder_id, "status": "failed",
+                            "error_type": type(exc).__name__})
 
     executed = sum(1 for r in results if r["status"] == "executed")
-    failed = len(results) - executed
+    failed = sum(1 for r in results if r["status"] == "failed")
+    pending_storage = sum(1 for r in results if r["status"] == "pending_storage")
 
     # THE HEARTBEAT. Exactly one line per sweep, and unconditionally -- a run
     # that found nobody due has to say so, or the CloudWatch alarm watching for
@@ -117,11 +129,12 @@ def process_deletions(
     logger.info(
         "deletion sweep completed",
         extra={"due_count": len(due), "executed_count": executed,
-               "failed_count": failed},
+               "failed_count": failed, "pending_storage_count": pending_storage},
     )
 
     return {"due_count": len(due), "executed_count": executed,
-            "failed_count": failed, "results": results}
+            "failed_count": failed, "pending_storage_count": pending_storage,
+            "results": results}
 
 
 @router.post(
@@ -429,6 +442,12 @@ def autopay_lifecycle(
 
     service = container.subscription_service(db)
     rescued = service.reconcile_unsettled_trials()
+    # ORDER MATTERS. `renewed` extends a founder Razorpay has just charged;
+    # `expired` reads expires_at and moves founders past it back to Free. Run
+    # the other way round and a founder whose ₹999 went through overnight is
+    # downgraded on their stale date and re-upgraded moments later -- having
+    # been billed and demoted in the same sweep.
+    renewed = service.reconcile_renewals()
     expired = service.expire_ended()
 
     def _bell(founder_id, *, title, body, dedup_key):
@@ -439,6 +458,104 @@ def autopay_lifecycle(
         lambda to, subject, body: send_email(to, subject, body), notify=_bell)
     logger.info("internal job: autopay lifecycle",
                 extra={**expired, **reminders,
-                       **{f"reconcile_{k}": v for k, v in rescued.items()}})
-    return {**expired, **reminders, "reconciled": rescued,
+                       **{f"reconcile_{k}": v for k, v in rescued.items()},
+                       **{f"renewal_{k}": v for k, v in renewed.items()}})
+    return {**expired, **reminders, "reconciled": rescued, "renewals": renewed,
             "email_configured": settings.email_enabled}
+
+
+# --- Data retention (Day 4; RETENTION_AND_ERASURE_POLICY.md §2) -------------
+#
+# Same shape and auth as the sweeps above. Every period is a setting with no
+# default ([PRODUCT/LEGAL DECISION] P-1, P-3): until it is set, the job answers
+# `not_configured` and deletes nothing, so scheduling these early is harmless.
+# Each logs one "retention job completed" line with `job` and counts -- the
+# heartbeat a CloudWatch absence alarm can watch, like the deletion sweep's.
+# The two one-off backfills are opt-in by query parameter and are never part
+# of a schedule.
+
+
+def _retention_error(exc: Exception) -> HTTPException:
+    logger.error("retention job refused", extra={"error_type": type(exc).__name__})
+    return HTTPException(status.HTTP_409_CONFLICT, str(exc))
+
+
+@router.post("/purge-raw-chat", summary="Hard-delete raw chat past RAW_CHAT_RETENTION_DAYS")
+def purge_raw_chat_job(
+    batch: int = 200,
+    include_legacy_deleted: bool = False,
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    """RC-1: conversations whose last message is older than the retention period
+    are hard-deleted with their messages, attachments and stored objects; then
+    the pending object-deletion queue is drained.
+
+    `include_legacy_deleted=true` additionally purges conversations and
+    attachments soft-deleted before hard delete existed (RC-4) -- a one-off
+    backfill, run deliberately, never on a schedule. Call again while `more`.
+    """
+    from app.lifecycle.retention import RetentionConfigError, purge_raw_chat
+    try:
+        return purge_raw_chat(db, batch=max(1, min(batch, 1000)),
+                              include_legacy_deleted=include_legacy_deleted)
+    except RetentionConfigError as exc:
+        raise _retention_error(exc) from None
+
+
+@router.post("/drain-object-deletions", summary="Retry queued S3 / upload deletions")
+def drain_object_deletions_job(
+    limit: int = 500,
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    """Deletes the stored objects queued by erasure, chat delete and retention
+    whose first attempt failed. `remaining_count` above zero for days means a
+    storage permission problem (see error_types)."""
+    from app.lifecycle.retention import drain_object_deletions
+    return drain_object_deletions(db, limit=max(1, min(limit, 5000)))
+
+
+@router.post("/purge-memory", summary="Delete expired and long-archived memories")
+def purge_memory_job(
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    from app.lifecycle.retention import purge_memory
+    return purge_memory(db)
+
+
+@router.post("/purge-legacy-memory", summary="One-off M1: remove raw WORKING/SESSION memory")
+def purge_legacy_memory_job(
+    confirm: bool = False,
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    """MEMORY_CONTRACT.md §8 M1. Without `confirm=true` this is a dry run that
+    reports how many rows it would delete."""
+    from app.lifecycle.retention import purge_legacy_memory
+    return purge_legacy_memory(db, confirm=confirm)
+
+
+@router.post("/purge-telemetry", summary="Delete telemetry and usage counters past retention")
+def purge_telemetry_job(
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    from app.lifecycle.retention import RetentionConfigError, purge_telemetry
+    try:
+        return purge_telemetry(db)
+    except RetentionConfigError as exc:
+        raise _retention_error(exc) from None
+
+
+@router.post("/purge-webhook-logs", summary="Delete webhook logs past retention")
+def purge_webhook_logs_job(
+    db: Session = Depends(get_db),
+    _: None = Depends(authorise_internal_job),
+) -> dict:
+    from app.lifecycle.retention import RetentionConfigError, purge_webhook_logs
+    try:
+        return purge_webhook_logs(db)
+    except RetentionConfigError as exc:
+        raise _retention_error(exc) from None

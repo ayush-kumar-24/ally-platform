@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.coupons.models import Coupon, RedemptionStatus
@@ -123,7 +124,10 @@ class CouponRepository:
                                  - interval '{PENDING_TTL_MINUTES} minutes'
                        ) AS pending_count,
                        COALESCE(sum(r.discount_inr) FILTER (
-                           WHERE r.status = 'confirmed'), 0) AS discount_given_inr
+                           WHERE r.status = 'confirmed'), 0) AS discount_given_inr,
+                       -- Every status, released included: any row at all
+                       -- means a payment points at this coupon.
+                       count(r.redemption_id) AS redemption_rows
                 FROM coupons c
                 LEFT JOIN coupon_redemptions r ON r.coupon_id = c.coupon_id
                 {where}
@@ -176,6 +180,34 @@ class CouponRepository:
             {**sets, "cid": coupon_id},
         )
         self.db.commit()
+        return result.rowcount > 0
+
+    def delete_if_unused(self, coupon_id: int) -> bool:
+        """Delete a coupon nobody has ever taken to checkout. False otherwise.
+
+        "Unused" means no redemption row in ANY status and no payment pointing
+        at it -- not merely "nobody paid". A released row is still a payment
+        attempt that names this coupon, and deleting the coupon under it would
+        leave a payment whose discount nothing explains. Those coupons get
+        turned off instead.
+
+        One statement, so the check and the delete cannot be split by a
+        checkout landing in between. If one does land first, the foreign keys
+        refuse the delete and that is reported as "in use", not as a 500.
+        """
+        try:
+            result = self.db.execute(
+                text("DELETE FROM coupons c WHERE c.coupon_id = :cid "
+                     "AND NOT EXISTS (SELECT 1 FROM coupon_redemptions r "
+                     "                WHERE r.coupon_id = c.coupon_id) "
+                     "AND NOT EXISTS (SELECT 1 FROM payments p "
+                     "                WHERE p.coupon_id = c.coupon_id)"),
+                {"cid": coupon_id},
+            )
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            return False
         return result.rowcount > 0
 
     def redemptions_for(self, coupon_id: int, *, limit: int) -> list[dict]:
