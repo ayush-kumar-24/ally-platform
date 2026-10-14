@@ -1326,7 +1326,10 @@ img,svg,video,canvas{max-width:100%}
   .dash-2>*{min-width:0}
   .road{grid-template-columns:1fr}
 }
-@media(min-width:768px){
+/* The icon-only rail is a desktop control: up to 1100px the sidebar is the
+   drawer below, so a rail left collapsed on a laptop must not shrink the
+   drawer to icons when the same founder opens it on a tablet. */
+@media(min-width:1101px){
   body.sb-collapsed{--sb:68px}
   body.sb-collapsed .sb-brand,
   body.sb-collapsed .ally-badge,
@@ -1348,7 +1351,11 @@ img,svg,video,canvas{max-width:100%}
   body.sb-collapsed .nav-item::after{content:attr(data-tip);position:absolute;left:calc(100% + 14px);top:50%;transform:translateY(-50%) scale(.96);transform-origin:left center;background:#0E2A1C;color:#fff;padding:6px 11px;border-radius:9px;font-size:12px;font-weight:600;white-space:nowrap;letter-spacing:.01em;box-shadow:0 12px 30px -10px rgba(6,20,13,.6);border:1px solid rgba(255,255,255,.13);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:120}
   body.sb-collapsed .nav-item:hover::after{opacity:1;transform:translateY(-50%) scale(1)}
 }
-@media(max-width:767px){
+/* Phones AND tablets: the sidebar is a drawer behind the ☰ button. Between
+   768 and 1100px it used to stay pinned open at 248px -- a third of a portrait
+   tablet -- with the ☰ shown beside it doing nothing, and every page squeezed
+   into what was left. */
+@media(max-width:1100px){
   :root{--sb:0px}
   .sidebar{position:fixed;left:0;top:0;bottom:0;width:288px;max-width:86vw;z-index:1200;transform:translateX(-100%);transition:transform .4s cubic-bezier(.22,1,.3,1);box-shadow:0 30px 80px -20px rgba(6,20,13,.5)}
   .sidebar.open{transform:none}
@@ -2675,7 +2682,7 @@ body.lp-done #landing-page { display:none; }
 /* Spacing belongs to the page, not the component -- the card is used in two
    layouts with different rhythms and should not carry one of them around. */
 .dash-inner > .qc-lg{margin:22px 0 4px}
-.plan-wrap > .qc-sm{margin:20px 0 0}
+.plan-wrap > .qc-sm{margin:20px 0 20px}   /* bottom too: the task and calendar cards below sat flush against it */
 
 @media(max-width:640px){
   .qc-lg{padding:18px 20px}

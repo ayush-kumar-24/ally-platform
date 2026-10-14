@@ -15,6 +15,7 @@ import { getOverview } from '../services/dashboard';
 import { loadVision } from '../services/vision';
 import { getEngagement } from '../services/achievements';
 import { firstSafe } from '../utils/looksLikeToken';
+import { startAppFit } from '../utils/appFit';
 import {
   IconDashboard,
   IconCreditCard,
@@ -249,6 +250,10 @@ export default function PlatformLayout() {
   const onTopTier = planTier === 'pro';
   const nav = useNavigate();
   const location = useLocation();
+  /* The whole app scales with the screen while it is mounted -- see
+     utils/appFit.js. Undone on the way out, so the guided pages and the
+     admin keep their own sizing. */
+  useEffect(() => startAppFit(), []);
   const [npOpen, setNpOpen] = useState(false);
   const npRef = useRef(null);
 

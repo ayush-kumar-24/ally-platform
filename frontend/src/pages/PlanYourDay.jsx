@@ -696,7 +696,10 @@ function PlanYourDayInner() {
                   <>
                     <h3 style={{ fontSize: '15px', fontWeight: 700, margin: '0 0 4px' }}>Nothing planned yet.</h3>
                     <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>
-                      Type your tasks separated by commas and Ally will add each one.
+                      {/* Was "Type your tasks separated by commas and Ally will
+                          add each one" -- the comma-splitting went with "Plan
+                          with Ally"; the box above takes one task at a time. */}
+                      Add your first task above, one at a time.
                     </p>
                   </>
                 ) : !viewingToday ? (

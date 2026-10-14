@@ -956,7 +956,7 @@ export default function FounderProfile() {
             </svg>
             <div className="rep-ring-c">
               <b style={{ fontSize: '20px' }}>{progressPct != null ? `${progressPct}%` : '—'}</b>
-              <small style={{ fontSize: '6.5px', letterSpacing: '0.08em', marginTop: '1px' }}>DONE</small>
+              <small style={{ fontSize: 'calc(11px / min(var(--app-z, 1), 1))', letterSpacing: '0.08em', marginTop: '1px' }}>DONE</small>
             </div>
           </div>
           {/* "Profile complete", not "Founder DNA mapped". The number here is
@@ -970,7 +970,7 @@ export default function FounderProfile() {
               repointing the ring, because profile completeness is genuinely the
               useful number on a profile page -- it is the one the founder can
               act on from here. */}
-          <div className="fd-hero-label" style={{ fontSize: '9px', color: 'var(--on-dark-muted)', maxWidth: '90px', lineHeight: 1.2 }}>
+          <div className="fd-hero-label" style={{ fontSize: 'calc(11px / min(var(--app-z, 1), 1))', color: 'var(--on-dark-muted)', maxWidth: '90px', lineHeight: 1.2 }}>
             Profile complete
           </div>
           <span className="fd-ring-cta">Review answers</span>
@@ -1170,7 +1170,7 @@ export default function FounderProfile() {
                 <b style={{ fontSize: '15px', color: 'var(--forest, #1b4332)' }}>{planLabel}</b>
                 <span
                   style={{
-                    fontSize: '8.5px',
+                    fontSize: 'calc(11px / min(var(--app-z, 1), 1))',
                     fontWeight: 800,
                     letterSpacing: '0.04em',
                     textTransform: 'uppercase',
@@ -1194,7 +1194,7 @@ export default function FounderProfile() {
             <b style={{ fontSize: '20px', color: 'var(--ink, #16241c)', display: 'block', lineHeight: 1 }}>
               {planPrice}
             </b>
-            <span style={{ fontSize: '10.5px', color: 'var(--muted-2)' }}>
+            <span style={{ fontSize: 'calc(11px / min(var(--app-z, 1), 1))', color: 'var(--muted-2)' }}>
               {isFreePlan ? 'forever' : 'per month'}
             </span>
           </div>
@@ -1230,7 +1230,7 @@ export default function FounderProfile() {
             claims a single shared window; each row states its own. */}
         <div
           style={{
-            fontSize: '9.5px',
+            fontSize: 'calc(11px / min(var(--app-z, 1), 1))',
             fontWeight: 800,
             letterSpacing: '0.08em',
             textTransform: 'uppercase',
@@ -1329,7 +1329,7 @@ export default function FounderProfile() {
                 Included
               </span>
             </div>
-            <div style={{ fontSize: '11px', color: 'var(--muted-2)', marginTop: '2px' }}>
+            <div style={{ fontSize: '12px', color: 'var(--muted-2)', marginTop: '2px' }}>
               Upload a document to Ally Chat — it's analysed out of your chat allowance above.
             </div>
           </div>
@@ -1369,7 +1369,7 @@ export default function FounderProfile() {
             </div>
             <div style={{ textAlign: 'left' }}>
               <div style={{ fontSize: '13px', fontWeight: 650, color: 'var(--ink, #16241c)' }}>Call reminders by email</div>
-              <div style={{ fontSize: '11px', color: 'var(--muted-2)', marginTop: '2px' }}>
+              <div style={{ fontSize: 'calc(12px / min(var(--app-z, 1), 1))', color: 'var(--muted-2)', marginTop: '2px' }}>
                 Reminders before a discovery call you have booked
               </div>
             </div>
@@ -1412,7 +1412,7 @@ export default function FounderProfile() {
             </div>
             <div style={{ textAlign: 'left' }}>
               <div style={{ fontSize: '13px', fontWeight: 650, color: 'var(--ink, #16241c)' }}>Task emails</div>
-              <div style={{ fontSize: '11px', color: 'var(--muted-2)', marginTop: '2px' }}>
+              <div style={{ fontSize: 'calc(12px / min(var(--app-z, 1), 1))', color: 'var(--muted-2)', marginTop: '2px' }}>
                 A confirmation when you schedule something in Plan Your Day
               </div>
             </div>
