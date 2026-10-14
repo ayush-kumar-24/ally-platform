@@ -7,7 +7,7 @@ from app.core.auth import AuthUser, get_current_founder
 from app.db.session import get_db, set_founder_rls_context
 from app.middleware.error_handler import AppError
 from app.models import Founder
-from app.plans.team import ensure_team_plan
+from app.plans.team import ensure_team_credits, ensure_team_plan
 from app.repositories import founder_repository
 from app.services.profile_progress import validate_profile
 
@@ -63,6 +63,11 @@ def get_founder_record(
     # is the part a per-gate override gets wrong. Never raises; a failure
     # leaves the founder exactly the access they already had.
     ensure_team_plan(db, founder)
+    # And the credits that tier includes. Holding the tier was never enough on
+    # its own: it is not a purchase, so nothing started a credit period, and a
+    # teammate with every Pro feature still met `402 Out of credits` once their
+    # signup grant expired. A no-op after the first time -- see team.py.
+    ensure_team_credits(db, founder)
 
     return founder
 

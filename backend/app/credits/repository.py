@@ -64,6 +64,23 @@ class CreditRepository(abc.ABC):
         A Pro subscriber hit `402 Out of credits` on a plan including 240
         credits a month, and was told their free trial had ended."""
 
+    @abc.abstractmethod
+    def ensure_plan_period(self, user_id: int, allowance: int,
+                           at: datetime) -> CreditBalance:
+        """Start a period only if the account does not already have one.
+
+        `start_plan_period` is unconditional -- it resets the monthly bucket to
+        the full allowance -- which is right at the moment a plan is granted and
+        catastrophic anywhere it might run twice. This is the version that is
+        safe to call repeatedly, including on a per-request path: an account
+        that already has a renewal date is left exactly as it is, because
+        settlement owns it from then on.
+
+        "Has a period" is `renewal_date is not None`, not the balance. A founder
+        who has legitimately spent the month down to zero still has a period and
+        must not be topped back up; a founder who has never had one has no way
+        to ever receive credits without this."""
+
 
 def resolve_delta(operation: CreditOperation, requested: int, current: int) -> int:
     """Signed change an operation implies against a single total.
@@ -211,6 +228,14 @@ class InMemoryCreditRepository(CreditRepository):
         with self._lock:
             mine = [r for r in reversed(self._rows) if r.user_id == user_id]
             return mine[offset:offset + limit], len(mine)
+
+    def ensure_plan_period(self, user_id: int, allowance: int,
+                           at: datetime) -> CreditBalance:
+        with self._lock:
+            state = self._require(user_id)
+            if state.renewal_date is not None:
+                return CreditBalance(user_id=user_id, balance=state.total)
+        return self.start_plan_period(user_id, allowance, at)
 
     def start_plan_period(self, user_id: int, allowance: int,
                           at: datetime) -> CreditBalance:
