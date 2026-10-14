@@ -1,7 +1,7 @@
 """let the runtime role delete an unused coupon
 
 Revision ID: 9ac17b6e5076
-Revises: f4a1c93e72b8
+Revises: a9e5c2d71b46
 Create Date: 2026-10-14 10:00:00.000000
 
 The admin panel can now delete a coupon nobody has taken to checkout
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy import text
 
 revision: str = "9ac17b6e5076"
-down_revision: Union[str, Sequence[str], None] = "f4a1c93e72b8"
+down_revision: Union[str, Sequence[str], None] = "a9e5c2d71b46"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
