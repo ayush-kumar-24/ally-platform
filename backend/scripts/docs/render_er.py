@@ -212,6 +212,19 @@ def main() -> int:
       f"{len(by_part)} groups. The group tells you roughly what a table is "
       "for; the detail follows later in the document.")
     w("")
+    w("**Where a table shows 0, the reason is beside it**, so nothing here "
+      "reads as broken when it is not:")
+    w("")
+    w("| Shorthand | Meaning |")
+    w("| --- | --- |")
+    w("| *in use elsewhere* | Works and is used. Empty only because this copy "
+      "holds almost no founder data. The real figure is in Appendix C. |")
+    w("| *not live yet* | Built, but the feature is not switched on, or "
+      "nobody has done the thing that creates a row. |")
+    w("| *replaced* | An older table kept in place so nothing breaks. Empty "
+      "on purpose. |")
+    w("| *normal* | Empty is the correct state for this table. |")
+    w("")
     w("| # | Table | Group | Fields | Rows | What it holds |")
     w("| --: | --- | --- | --: | --: | --- |")
     n = 0
@@ -223,8 +236,10 @@ def main() -> int:
             short = purpose.split(". ")[0].rstrip(".")
             if len(short) > 95:
                 short = short[:92] + "..."
+            rows_cell = (f"0 — *{D.empty_short(name)}*" if t["rows"] == 0
+                         else f"{t['rows']:,}")
             w(f"| {n} | `{name}` | {part} | {len(t['columns'])} | "
-              f"{t['rows']:,} | {short} |")
+              f"{rows_cell} | {short} |")
     w("")
 
     # ---- relationship index ---------------------------------------------
