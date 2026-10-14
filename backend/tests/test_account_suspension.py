@@ -43,6 +43,17 @@ class _Result:
     def scalar(self):
         return self._value
 
+    # account_state() reads the status together with the deletion columns
+    # (D-91). A None status stands for "no founders row".
+    def mappings(self):
+        return self
+
+    def first(self):
+        if self._value is None:
+            return None
+        return {"status": self._value, "deletion_requested_at": None,
+                "deletion_executed_at": None}
+
     def scalar_one_or_none(self):
         # `/refresh` and `/resume` check SqlSessionStore.is_revoked on this
         # same fake session before reaching the suspension check -- these

@@ -101,10 +101,12 @@ class AttachmentService:
     def get_attachment(self, attachment_id: str) -> Attachment:
         return self._require(attachment_id)
 
-    def get_content(self, attachment_id: str) -> bytes | None:
+    def get_content(self, attachment_id: str, *, founder_id: int | None = None) -> bytes | None:
         """The raw uploaded bytes, or None if the attachment doesn't exist / has
-        none stored. Callers decide how to interpret them (e.g. decode text)."""
-        return self.repository.get_content(attachment_id)
+        none stored / belongs to someone other than `founder_id` (when given --
+        checked before anything is decrypted). Callers decide how to interpret
+        them (e.g. decode text)."""
+        return self.repository.get_content(attachment_id, founder_id=founder_id)
 
     def list_attachments(
         self, conversation_id: str, *, include_archived: bool = False, include_deleted: bool = False
@@ -123,6 +125,10 @@ class AttachmentService:
         return self._transition(attachment_id, _ARCHIVED, archived_at=now)
 
     def restore_attachment(self, attachment_id: str) -> Attachment:
+        # Only archive is reversible. A legacy soft-deleted row is treated as
+        # gone (RC-6) and is removed by the purge-raw-chat job.
+        if self._require(attachment_id).status == _DELETED:
+            raise AttachmentNotFoundError(attachment_id)
         return self._transition(attachment_id, _ACTIVE, archived_at=None, deleted_at=None)
 
     def link_to_message(self, attachment_id: str, message_id: str) -> Attachment:
@@ -146,8 +152,13 @@ class AttachmentService:
         return updated
 
     def delete_attachment(self, attachment_id: str) -> Attachment:
+        """Hard delete (RC-6, D-25): the row and its stored object are removed.
+        Returns the attachment as it was, marked DELETED; afterwards it is not
+        found. Archive (reversible) is `archive_attachment`."""
+        attachment = self._require(attachment_id)
         now = self.clock.now()
-        return self._transition(attachment_id, _DELETED, deleted_at=now)
+        self.repository.purge(attachment_id)
+        return replace(attachment, status=_DELETED, deleted_at=now, updated_at=now)
 
     # --- summarize -------------------------------------------------------
 

@@ -44,6 +44,16 @@ def save_connection(db: Session, founder_id: int, bundle: google_oauth.TokenBund
     constraint means reconnecting is an update, and accumulating dead rows would
     make "which connection is live?" ambiguous.
     """
+    # Encrypt BEFORE touching the session. With the central crypto service the
+    # first token for a founder creates their integration data key inside a
+    # savepoint; doing that while a new connection row is pending would tie the
+    # row's INSERT to the savepoint's fate.
+    access_ciphertext = crypto.encrypt(bundle.access_token, founder_id=founder_id, db=db,
+                                       column=crypto.ACCESS_TOKEN_COLUMN)
+    refresh_ciphertext = (crypto.encrypt(bundle.refresh_token, founder_id=founder_id, db=db,
+                                         column=crypto.REFRESH_TOKEN_COLUMN)
+                          if bundle.refresh_token else None)
+
     row = get_connection(db, founder_id, provider)
     now = datetime.now(timezone.utc)
 
@@ -53,12 +63,12 @@ def save_connection(db: Session, founder_id: int, bundle: google_oauth.TokenBund
             founder_id=founder_id, provider=provider, connected_at=now)
         db.add(row)
 
-    row.access_token_encrypted = crypto.encrypt(bundle.access_token)
+    row.access_token_encrypted = access_ciphertext
     # Only overwrite the refresh token when Google actually sent one. On
     # re-consent it is often omitted, and blanking the stored copy would leave a
     # connection that works for an hour and then dies with no way to renew.
-    if bundle.refresh_token:
-        row.refresh_token_encrypted = crypto.encrypt(bundle.refresh_token)
+    if refresh_ciphertext is not None:
+        row.refresh_token_encrypted = refresh_ciphertext
     if bundle.account_email:
         row.account_email = bundle.account_email
     row.token_expires_at = bundle.expires_at
@@ -88,8 +98,11 @@ def disconnect(db: Session, founder_id: int, provider: str = PROVIDER_GOOGLE) ->
         return False
 
     try:
-        google_oauth.revoke(crypto.decrypt(row.refresh_token_encrypted)
-                            or crypto.decrypt(row.access_token_encrypted))
+        google_oauth.revoke(
+            crypto.decrypt(row.refresh_token_encrypted, founder_id=row.founder_id, db=db,
+                           column=crypto.REFRESH_TOKEN_COLUMN)
+            or crypto.decrypt(row.access_token_encrypted, founder_id=row.founder_id, db=db,
+                              column=crypto.ACCESS_TOKEN_COLUMN))
     except Exception as exc:  # includes a missing/rotated encryption key
         # Never blocks the disconnect: the founder asked to be disconnected, and
         # our inability to tell Google is not a reason to keep saying "connected".
@@ -122,6 +135,29 @@ def mark_error(db: Session, row: CalendarConnectionRow, reason: str) -> None:
     db.commit()
 
 
+def _upgrade_legacy_refresh_token(db: Session, row: CalendarConnectionRow,
+                                  refresh_token: str) -> None:
+    """Move a still-Fernet refresh token onto the central crypto service.
+
+    Lazy, one row at a time, only while that row is already being written (a
+    token refresh) -- never a bulk pass. Only when the central service is the
+    current write format. Best effort: a failure keeps the existing, still
+    readable legacy value, because losing a working grant over a format upgrade
+    would be exactly the kind of calendar problem this module promises not to
+    cause.
+    """
+    if not (crypto.is_legacy(row.refresh_token_encrypted)
+            and crypto.write_format() == crypto.FORMAT_CENTRAL):
+        return
+    try:
+        row.refresh_token_encrypted = crypto.encrypt(
+            refresh_token, founder_id=row.founder_id, db=db,
+            column=crypto.REFRESH_TOKEN_COLUMN)
+    except Exception as exc:  # noqa: BLE001 -- keep the readable legacy token
+        logger.warning("calendar legacy refresh token upgrade failed; keeping legacy format",
+                       extra={"founder_id": row.founder_id, "error_type": type(exc).__name__})
+
+
 def access_token(db: Session, row: CalendarConnectionRow) -> str | None:
     """A usable access token, refreshing first if needed. None if unusable.
 
@@ -134,12 +170,14 @@ def access_token(db: Session, row: CalendarConnectionRow) -> str | None:
         return None
 
     try:
-        token = crypto.decrypt(row.access_token_encrypted)
+        token = crypto.decrypt(row.access_token_encrypted, founder_id=row.founder_id, db=db,
+                               column=crypto.ACCESS_TOKEN_COLUMN)
         expires = row.token_expires_at
         if token and expires and expires > datetime.now(timezone.utc):
             return token
 
-        refresh_token = crypto.decrypt(row.refresh_token_encrypted)
+        refresh_token = crypto.decrypt(row.refresh_token_encrypted, founder_id=row.founder_id,
+                                       db=db, column=crypto.REFRESH_TOKEN_COLUMN)
         if not refresh_token:
             # Expired, and nothing to renew with. Reconnection is the only path,
             # so say so rather than retrying forever.
@@ -147,7 +185,10 @@ def access_token(db: Session, row: CalendarConnectionRow) -> str | None:
             return None
 
         bundle = google_oauth.refresh(refresh_token)
-        row.access_token_encrypted = crypto.encrypt(bundle.access_token)
+        row.access_token_encrypted = crypto.encrypt(
+            bundle.access_token, founder_id=row.founder_id, db=db,
+            column=crypto.ACCESS_TOKEN_COLUMN)
+        _upgrade_legacy_refresh_token(db, row, refresh_token)
         row.token_expires_at = bundle.expires_at
         row.status = STATUS_ACTIVE
         row.last_error = ""

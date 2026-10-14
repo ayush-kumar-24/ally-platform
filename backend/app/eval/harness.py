@@ -9,6 +9,8 @@ for a real quality snapshot.
 from __future__ import annotations
 
 from sqlalchemy import text
+
+from app.core.crypto.rows import decrypt_rows
 from sqlalchemy.orm import Session
 
 from app.eval import metrics as M
@@ -29,9 +31,12 @@ class EvaluationHarness:
         detections = self._rows(
             "select session_id, is_top_finding from detected_root_causes"
         )
-        reports = self._rows(
-            "select report_id, session_id, business_dna from founder_reports where is_active is true"
-        )
+        # business_dna may be encrypted: decrypt per row (bound to its own
+        # founder_id); `_enc` is dropped. Fails closed.
+        reports = decrypt_rows(self.db, "founder_reports", self._rows(
+            "select report_id, session_id, founder_id, business_dna, business_dna_enc "
+            "from founder_reports where is_active is true"
+        ))
         # Calibration: the founder's report_rating against the session's confidence
         # (confidence lives on sessions; the report links them).
         pairs = self._rows(

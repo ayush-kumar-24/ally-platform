@@ -35,7 +35,7 @@ from app.api.v1.reasoning.schemas import (
     RecommendationType,
     ScoredRootCause,
 )
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.models.enums import ConfirmationStatus
 from app.services.llm.base import LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import loads_json, run_sync
@@ -98,7 +98,7 @@ class LLMRecommendationFallback:
                     extra={
                         "root_cause_code": code,
                         "error_type": type(exc).__name__,
-                        "error": str(exc),
+                        **error_fields(exc),
                     },
                     exc_info=exc,
                 )

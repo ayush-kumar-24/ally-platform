@@ -262,7 +262,8 @@ def approve(
             db.commit()
             db.refresh(row)
     except Exception:  # noqa: BLE001 -- best effort by design, see above
-        logger.warning("Waitlist approval email failed", extra={"path": row.email})
+        logger.warning("Waitlist approval email failed",
+                       extra={"stage": "waitlist_approval_email"})
 
     return row
 

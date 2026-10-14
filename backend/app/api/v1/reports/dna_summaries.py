@@ -22,7 +22,6 @@ from the answers themselves.
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.v1.reasoning.engines.founder_dna_reads import read_dimensions
 from app.api.v1.reasoning.engines.founder_dna_summary import summarise_dimensions
@@ -202,11 +201,14 @@ def ensure_dna_reads(db: Session, report: FounderReport) -> None:
     try:
         merged = dict(founder_dna)
         merged[READS_KEY] = {**existing, **attempted}
+        # Whole-value assignment: founder_dna is an encrypted attribute
+        # (app/core/crypto/orm.py), so it is re-encrypted on flush; no
+        # flag_modified (which only applies to plain mapped columns).
         report.founder_dna = merged
-        flag_modified(report, "founder_dna")
         db.commit()
     except Exception as exc:  # noqa: BLE001
-        logger.warning("could not store founder DNA reads: %s", exc)
+        # Class name only: str(exc) of a failed UPDATE can carry the JSON.
+        logger.warning("could not store founder DNA reads: %s", type(exc).__name__)
         db.rollback()
 
 
@@ -280,8 +282,7 @@ def ensure_dna_summaries(db: Session, report: FounderReport) -> None:
         merged = dict(founder_dna)
         merged[SUMMARIES_KEY] = {**existing, **attempted, **produced}
         report.founder_dna = merged
-        flag_modified(report, "founder_dna")
         db.commit()
     except Exception as exc:  # the page is fine without the cache being written
-        logger.warning("could not store founder DNA summaries: %s", exc)
+        logger.warning("could not store founder DNA summaries: %s", type(exc).__name__)
         db.rollback()

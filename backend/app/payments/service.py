@@ -28,7 +28,7 @@ from calendar import monthrange
 from datetime import datetime, timezone
 from typing import Any
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.coupons.service import CouponService
 from app.credits.service import CreditService
 from app.payments.errors import (
@@ -139,7 +139,7 @@ class PaymentService:
                          extra={"founder_id": founder_id, "tier": tier.value,
                                 "gateway_status": exc.status_code,
                                 "gateway_message": exc.gateway_message,
-                                "error": str(exc)})
+                                **error_fields(exc)})
             raise PaymentGatewayUnavailableError() from exc
 
         # The payment row and the coupon reservation are one transaction: a
@@ -230,7 +230,7 @@ class PaymentService:
             # caller falls back to polling.
             logger.warning("payments: could not confirm payment with the gateway",
                            extra={"founder_id": founder_id, "gateway_payment_id": gateway_payment_id,
-                                  "gateway_status": exc.status_code, "error": str(exc)})
+                                  "gateway_status": exc.status_code, **error_fields(exc)})
             raise PaymentGatewayUnavailableError() from exc
 
         # The entity must be the one this order was created for. Without this,
@@ -380,7 +380,7 @@ class PaymentService:
             except Exception as exc:  # noqa: BLE001 -- the grant above must stand
                 logger.error("payments: plan granted but coupon redemption not confirmed",
                              extra={"payment_id": payment.payment_id,
-                                    "founder_id": payment.founder_id, "error": str(exc)})
+                                    "founder_id": payment.founder_id, **error_fields(exc)})
 
         if plan.monthly_credits:
             try:
@@ -401,7 +401,7 @@ class PaymentService:
                 # notices and tops it up by hand.
                 logger.error("payments: plan granted but credit grant failed",
                             extra={"founder_id": payment.founder_id, "payment_id": payment.payment_id,
-                                   "error": str(exc)})
+                                   **error_fields(exc)})
 
         logger.info("payments: plan granted from a captured payment",
                     extra={"founder_id": payment.founder_id, "payment_id": payment.payment_id,
@@ -426,7 +426,7 @@ class PaymentService:
                 self.repository.db.commit()
             except Exception as exc:  # noqa: BLE001 -- recording the failure matters more
                 logger.error("payments: could not release coupon slot for a failed payment",
-                             extra={"payment_id": payment.payment_id, "error": str(exc)})
+                             extra={"payment_id": payment.payment_id, **error_fields(exc)})
         logger.info("payments: payment failed", extra={"payment_id": payment.payment_id,
                                                         "founder_id": payment.founder_id,
                                                         "reason": reason})

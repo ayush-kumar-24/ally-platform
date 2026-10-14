@@ -6,6 +6,9 @@ app/api/v1/founder_dna/repository.py.
 
 from __future__ import annotations
 
+from app.core.crypto.catalog import CURRENT_PROBLEM_ANSWER_TEXT
+from app.core.crypto.fields import open_text
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -100,7 +103,8 @@ class CurrentProblemRepository:
         stmt = (
             select(
                 CurrentProblemQuestions.question_text,
-                CurrentProblemAnswers.answer_text,
+                CurrentProblemAnswers.answer_text_plain,
+                CurrentProblemAnswers.answer_text_enc,
                 CurrentProblemQuestions.is_symptom,
                 CurrentProblemAnswers.answered_at,
             )
@@ -112,7 +116,13 @@ class CurrentProblemRepository:
             .where(CurrentProblemAnswers.founder_id == founder_id)
             .order_by(CurrentProblemAnswers.answered_at.asc())
         )
-        return list(self.db.execute(stmt).all())
+        # Dual-format read: ciphertext wins and fails closed; legacy plaintext
+        # only when there is no ciphertext (app/core/crypto/fields.py).
+        return [
+            (qt, open_text(self.db, CURRENT_PROBLEM_ANSWER_TEXT, founder_id, plain, enc),
+             is_symptom, at)
+            for qt, plain, enc, is_symptom, at in self.db.execute(stmt).all()
+        ]
 
     # --- Founder progress markers ---
 

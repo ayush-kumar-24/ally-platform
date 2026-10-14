@@ -6,6 +6,9 @@ app/api/v1/diagnosis/repository.py's shape and conventions.
 
 from __future__ import annotations
 
+from app.core.crypto.catalog import FOUNDER_DNA_ANSWER_TEXT
+from app.core.crypto.fields import open_text
+
 from collections import Counter
 
 from sqlalchemy import select
@@ -167,6 +170,11 @@ class FounderDnaRepository:
         )
         return Counter(self.db.execute(stmt).scalars().all())
 
+    def _text(self, founder_id: int, plain, enc):
+        """Dual-format answer text: ciphertext wins and fails closed; legacy
+        plaintext only when no ciphertext exists (app/core/crypto/fields.py)."""
+        return open_text(self.db, FOUNDER_DNA_ANSWER_TEXT, founder_id, plain, enc)
+
     def answered_history(self, founder_id: int) -> list[tuple[str, str, str, object]]:
         """Every (question_text, dimension_code, answer_text, answered_at) this
         founder has given, oldest first.
@@ -181,7 +189,8 @@ class FounderDnaRepository:
             select(
                 FounderDnaQuestions.question_text,
                 FounderDnaQuestions.dimension_code,
-                FounderDnaAnswers.answer_text,
+                FounderDnaAnswers.answer_text_plain,
+                FounderDnaAnswers.answer_text_enc,
                 FounderDnaAnswers.answered_at,
             )
             .join(
@@ -192,7 +201,8 @@ class FounderDnaRepository:
             .where(FounderDnaAnswers.founder_id == founder_id)
             .order_by(FounderDnaAnswers.answered_at.asc())
         )
-        return list(self.db.execute(stmt).all())
+        return [(qt, dim, self._text(founder_id, plain, enc), at)
+                for qt, dim, plain, enc, at in self.db.execute(stmt).all()]
 
     def recent_qa_for_dimension(
         self, founder_id: int, dimension_code: str, stage_group: str, limit: int = 6
@@ -200,7 +210,8 @@ class FounderDnaRepository:
         """(question_text, answer_text) pairs for one dimension, oldest-first
         -- what the resolution advisor judges against."""
         stmt = (
-            select(FounderDnaQuestions.question_text, FounderDnaAnswers.answer_text)
+            select(FounderDnaQuestions.question_text, FounderDnaAnswers.answer_text_plain,
+                   FounderDnaAnswers.answer_text_enc)
             .join(
                 FounderDnaAnswers,
                 FounderDnaAnswers.founder_dna_question_id
@@ -215,7 +226,7 @@ class FounderDnaRepository:
             .limit(limit)
         )
         rows = self.db.execute(stmt).all()
-        return [(qt, at) for qt, at in reversed(rows)]
+        return [(qt, self._text(founder_id, plain, enc)) for qt, plain, enc in reversed(rows)]
 
     # --- Founder progress markers ---
 

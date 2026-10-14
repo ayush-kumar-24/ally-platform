@@ -75,6 +75,8 @@ configure_logging()
 if settings.SENTRY_DSN:
     import sentry_sdk
 
+    from app.core.sentry_scrub import before_breadcrumb, before_send
+
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.ENVIRONMENT,
@@ -84,6 +86,12 @@ if settings.SENTRY_DSN:
         traces_sample_rate=0.1 if settings.is_production else 1.0,
         # These carry founder data. Turn on deliberately, not by default.
         send_default_pii=False,
+        # D-65: no request bodies, no frame locals (they hold decrypted
+        # content and tokens), and every event scrubbed before it leaves.
+        max_request_body_size="never",
+        include_local_variables=False,
+        before_send=before_send,
+        before_breadcrumb=before_breadcrumb,
     )
     logger.info("sentry_initialized", extra={"environment": settings.ENVIRONMENT})
 elif settings.is_production:
@@ -258,10 +266,19 @@ app.include_router(api_router)
 # ephemeral filesystem (e.g. a container replaced rather than updated in
 # place). Swapping the storage backend is scoped to that one module; nothing
 # else references the filesystem path directly.
+#
+# Day 3: mounted as an explicit allowlist of the two local-fallback image
+# directories instead of the whole uploads/ tree, so nothing else ever written
+# under uploads/ can become publicly reachable. Chat attachments are never
+# written here (they live in S3 or Postgres and are only read, decrypted, after
+# an ownership check). Serving avatars/vision images only to authenticated
+# viewers needs signed URLs and a frontend change -- deferred to Day 4 (D-35).
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-(UPLOAD_DIR / "avatars").mkdir(exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+for _public_subdir in ("avatars", "vision"):
+    (UPLOAD_DIR / _public_subdir).mkdir(exist_ok=True)
+    app.mount(f"/uploads/{_public_subdir}", StaticFiles(directory=UPLOAD_DIR / _public_subdir),
+              name=f"uploads_{_public_subdir}")
 
 
 @app.get("/")

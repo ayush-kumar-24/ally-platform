@@ -33,6 +33,9 @@ Three sources, three functions:
 
 from __future__ import annotations
 
+from app.core.crypto.catalog import FOUNDER_DNA_ANSWER_TEXT
+from app.core.crypto.fields import open_text
+
 from collections import defaultdict
 from collections.abc import Sequence
 
@@ -151,7 +154,8 @@ def resolve_phase2_dimensions(db: Session, founder_id: int) -> dict:
     stmt = (
         select(
             FounderDnaQuestions.dimension_code,
-            FounderDnaAnswers.answer_text,
+            FounderDnaAnswers.answer_text_plain,
+            FounderDnaAnswers.answer_text_enc,
             FounderDnaQuestions.question_text,
         )
         .join(
@@ -164,7 +168,10 @@ def resolve_phase2_dimensions(db: Session, founder_id: int) -> dict:
     )
     by_dimension: dict[str, list[str]] = defaultdict(list)
     questions: dict[str, list[str]] = defaultdict(list)
-    for dimension_code, answer_text, question_text in db.execute(stmt).all():
+    for dimension_code, plain, enc, question_text in db.execute(stmt).all():
+        # Dual-format read: ciphertext wins and fails closed; legacy plaintext
+        # only when there is no ciphertext (app/core/crypto/fields.py).
+        answer_text = open_text(db, FOUNDER_DNA_ANSWER_TEXT, founder_id, plain, enc)
         if answer_text and answer_text.strip():
             by_dimension[dimension_code].append(answer_text.strip())
             # Appended in the same step, so the two lists cannot drift out of

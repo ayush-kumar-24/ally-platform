@@ -26,6 +26,9 @@ tokens for a fully-populated founder, and proportionally less for a sparse one
 
 from __future__ import annotations
 
+from app.core.crypto.catalog import CURRENT_PROBLEM_ANSWER_TEXT, FOUNDER_DNA_ANSWER_TEXT
+from app.core.crypto.fields import open_text
+
 from typing import Any
 
 from sqlalchemy import text
@@ -134,7 +137,7 @@ def build_founder_brief(db: Session, founder: Any, *,
         try:
             with db.begin_nested():
                 rows = db.execute(text("""
-                    SELECT q.question_text, a.answer_text
+                    SELECT q.question_text, a.answer_text, a.answer_text_enc
                       FROM current_problem_answers a
                       JOIN current_problem_questions q
                         ON q.current_problem_question_id = a.current_problem_question_id
@@ -142,7 +145,11 @@ def build_founder_brief(db: Session, founder: Any, *,
                      ORDER BY a.answered_at
                      LIMIT :n
                 """), {"f": founder_id, "n": _MAX_PROBLEM_TURNS}).fetchall()
-            said = [f"- {_clean(r[1], _DNA_ANSWER)}" for r in rows if _clean(r[1], _DNA_ANSWER)]
+                # Dual-format read; a decrypt failure omits the section (never
+                # falls back to plaintext) via the except below.
+                answers = [open_text(db, CURRENT_PROBLEM_ANSWER_TEXT, founder_id, r[1], r[2])
+                           for r in rows]
+            said = [f"- {_clean(a, _DNA_ANSWER)}" for a in answers if _clean(a, _DNA_ANSWER)]
             if said:
                 parts.append("What they said the problem is:\n" + "\n".join(said))
         except Exception:  # noqa: BLE001 -- context is optional, the interview is not
@@ -152,7 +159,7 @@ def build_founder_brief(db: Session, founder: Any, *,
         try:
             with db.begin_nested():
                 rows = db.execute(text("""
-                    SELECT q.dimension_code, a.answer_text
+                    SELECT q.dimension_code, a.answer_text, a.answer_text_enc
                       FROM founder_dna_answers a
                       JOIN founder_dna_questions q
                         ON q.founder_dna_question_id = a.founder_dna_question_id
@@ -160,8 +167,10 @@ def build_founder_brief(db: Session, founder: Any, *,
                      ORDER BY a.answered_at DESC
                      LIMIT :n
                 """), {"f": founder_id, "n": _MAX_DNA_TURNS}).fetchall()
-            dna = [f"- {r[0]}: {_clean(r[1], _DNA_ANSWER)}"
-                   for r in rows if _clean(r[1], _DNA_ANSWER)]
+                pairs = [(r[0], open_text(db, FOUNDER_DNA_ANSWER_TEXT, founder_id, r[1], r[2]))
+                         for r in rows]
+            dna = [f"- {code}: {_clean(a, _DNA_ANSWER)}"
+                   for code, a in pairs if _clean(a, _DNA_ANSWER)]
             if dna:
                 parts.append("Founder DNA (most recent):\n" + "\n".join(dna))
         except Exception:  # noqa: BLE001

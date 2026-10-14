@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.core.container import container
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.db.session import get_db, set_admin_rls_context
 from app.payments.errors import InvalidWebhookSignatureError, PaymentsNotConfiguredError
 from app.payments.models import WebhookOutcome
@@ -133,7 +133,7 @@ def _log_webhook(db: Session, *, event_type: str, gateway_event_id: str, payload
         db.commit()
         return row[0] if row else None
     except Exception as exc:  # noqa: BLE001 -- logging the webhook must never block acting on it
-        logger.error("failed to log razorpay webhook receipt", extra={"error": str(exc)})
+        logger.error("failed to log razorpay webhook receipt", extra={**error_fields(exc)})
         db.rollback()
         return None
 
@@ -152,5 +152,5 @@ def _mark_processed(db: Session, log_id: int | None, *, status: str,
         )
         db.commit()
     except Exception as exc:  # noqa: BLE001
-        logger.error("failed to mark razorpay webhook processed", extra={"error": str(exc)})
+        logger.error("failed to mark razorpay webhook processed", extra={**error_fields(exc)})
         db.rollback()

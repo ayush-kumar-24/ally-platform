@@ -28,6 +28,7 @@ unauthenticated caller must not be able to distinguish "wrong secret" from
 
 from __future__ import annotations
 
+import hmac
 import json
 from typing import Any
 
@@ -39,7 +40,7 @@ from fastapi import Depends
 from app.core.config import settings
 from app.core.container import container
 from app.core.logger import logger
-from app.db.session import get_db
+from app.db.session import get_db, set_admin_rls_context
 from app.privacy.errors import DeletionAlreadyRequestedError
 from app.repositories import founder_repository
 
@@ -59,7 +60,8 @@ def _verify_secret(x_webhook_secret: str | None) -> None:
         # accept everything because there was nothing to check against.
         logger.error("Supabase webhook called but SUPABASE_WEBHOOK_SECRET is unset")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Webhook not configured")
-    if not x_webhook_secret or x_webhook_secret != settings.SUPABASE_WEBHOOK_SECRET:
+    if not x_webhook_secret or not hmac.compare_digest(
+            x_webhook_secret.encode(), settings.SUPABASE_WEBHOOK_SECRET.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid webhook secret")
 
 
@@ -70,6 +72,11 @@ def handle_supabase_auth_event(
     db: Session = Depends(get_db),
 ) -> dict:
     _verify_secret(x_webhook_secret)
+    # D-101: a system actor with no founder token. Without the admin RLS context
+    # the founder lookup below sees no rows as ally_app and the deletion is
+    # never scheduled. Set only AFTER the secret check, so widening RLS is
+    # unreachable without the secret.
+    set_admin_rls_context(db)
 
     event_type = str(payload.get("type") or payload.get("event") or "unknown")
     record = payload.get("record") or payload.get("user") or {}
@@ -143,7 +150,7 @@ def _log_webhook(db: Session, *, event_type: str, gateway_event_id: str,
         db.commit()
         return row[0] if row else None
     except Exception as exc:  # noqa: BLE001 -- logging the webhook must never block acting on it
-        logger.error("failed to log webhook receipt", extra={"error": str(exc)})
+        logger.error("failed to log webhook receipt", extra={"error_type": type(exc).__name__})
         db.rollback()
         return None
 
@@ -163,5 +170,5 @@ def _mark_processed(db: Session, log_id: int | None, *, status: str,
         )
         db.commit()
     except Exception as exc:  # noqa: BLE001
-        logger.error("failed to update webhook log status", extra={"error": str(exc)})
+        logger.error("failed to update webhook log status", extra={"error_type": type(exc).__name__})
         db.rollback()

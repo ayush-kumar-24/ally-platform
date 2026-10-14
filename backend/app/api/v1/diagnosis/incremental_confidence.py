@@ -40,7 +40,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.models import DiagnosisSession, Founder, RoutingState
 
 #: Never complete a diagnosis before this many answers, whatever the score says.
@@ -75,7 +75,7 @@ async def recompute(
     except Exception as exc:                                  # noqa: BLE001
         logger.warning(
             "Incremental confidence failed; diagnosis continues",
-            extra={"session_id": session.session_id, "error": str(exc)},
+            extra={"session_id": session.session_id, **error_fields(exc)},
         )
         return None
 
@@ -158,7 +158,7 @@ def _healthy_enough_to_stop(
     except Exception as exc:                                  # noqa: BLE001
         logger.warning(
             "Monitor-route eligibility could not be resolved; diagnosis continues",
-            extra={"error": str(exc)},
+            extra={**error_fields(exc)},
         )
         return False
 

@@ -30,7 +30,7 @@ class AttachmentRepository(abc.ABC):
     def add_content(self, attachment_id: str, content: bytes) -> None: ...
 
     @abc.abstractmethod
-    def get_content(self, attachment_id: str) -> bytes | None: ...
+    def get_content(self, attachment_id: str, *, founder_id: int | None = None) -> bytes | None: ...
 
 
 class InMemoryAttachmentRepository(AttachmentRepository):
@@ -68,6 +68,9 @@ class InMemoryAttachmentRepository(AttachmentRepository):
         with self._lock:
             self._content[attachment_id] = content
 
-    def get_content(self, attachment_id: str) -> bytes | None:
+    def get_content(self, attachment_id: str, *, founder_id: int | None = None) -> bytes | None:
         with self._lock:
+            item = self._items.get(attachment_id)
+            if founder_id is not None and item is not None and item.founder_id != founder_id:
+                return None
             return self._content.get(attachment_id)

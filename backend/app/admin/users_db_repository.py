@@ -14,6 +14,8 @@ from datetime import datetime
 
 from sqlalchemy import text
 
+from app.core.crypto.rows import decrypt_rows
+
 from app.admin.users_models import (
     ConsentStatus,
     CookieStatus,
@@ -241,18 +243,21 @@ class SqlAlchemyAdminUserRepository(AdminUserRepository):
 
         unavailable: list[str] = []
 
-        def section(sql: str, default, name: str):
+        def section(sql: str, default, name: str, table: str | None = None):
             """A missing/renamed table must not blank the whole profile -- the admin
             still needs the rest. But the gap is named in `unavailable_sections`,
             not hidden: an empty default alone reads as "No subscription record"
             or "Never accepted", which is a false statement when the query failed."""
             try:
-                return [dict(r) for r in
-                        self.db.execute(text(sql), {"fid": founder_id}).mappings().all()]
+                rows = self.db.execute(text(sql), {"fid": founder_id}).mappings().all()
             except Exception:
                 self.db.rollback()
                 unavailable.append(name)
                 return default
+            # Encrypted fields are shown decrypted (after the admin capability
+            # check that guards this view); a failure raises rather than
+            # showing a placeholder. `_enc` columns are never returned.
+            return decrypt_rows(self.db, table, rows) if table else [dict(r) for r in rows]
 
         subs = section("""select * from subscriptions where founder_id = :fid
                           order by created_at desc limit 1""", [], "subscription")
@@ -295,11 +300,13 @@ class SqlAlchemyAdminUserRepository(AdminUserRepository):
             # distinct from an answer of "rejected everything", which is a row.
             cookie_consent=cookies[0] if cookies else None,
             reports=section("""select * from founder_reports where founder_id = :fid
-                               order by created_at desc limit 20""", [], "reports"),
+                               order by created_at desc limit 20""", [], "reports",
+                            table="founder_reports"),
             chat_count=int(chat_rows[0]["n"]) if chat_rows else 0,
             diagnosis_history=section("""select * from sessions
                                           where founder_id = :fid
-                                          order by started_at desc limit 20""", [], "diagnosis_history"),
+                                          order by started_at desc limit 20""", [], "diagnosis_history",
+                                    table="sessions"),
             login_history=[],   # no login_history table in this schema
             last_sign_in_at=sign_in_at,
             unavailable_sections=unavailable,

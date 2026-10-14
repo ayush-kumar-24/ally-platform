@@ -25,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.plans.usage import usage_day
 from app.quotes import repository
 from app.quotes.service import build_context, fallback_pick, model_pick, shortlist
@@ -67,7 +67,7 @@ def assign_daily_quotes(db: Session, *, now: datetime | None = None) -> dict:
             provider = provider_for_task(db, LLMTask.DAILY_QUOTE_SELECTION)
         except Exception as exc:  # no key, no routing row, unknown provider
             logger.warning("daily quotes: no provider, falling back for everyone",
-                           extra={"error": str(exc)})
+                           extra={**error_fields(exc)})
 
     for founder_id in founder_ids:
         try:
@@ -92,14 +92,14 @@ def assign_daily_quotes(db: Session, *, now: datetime | None = None) -> dict:
         except Exception as exc:  # one bad profile must not end the sweep
             db.rollback()
             logger.warning("daily quotes: founder skipped",
-                           extra={"founder_id": founder_id, "error": str(exc)})
+                           extra={"founder_id": founder_id, **error_fields(exc)})
 
     try:
         result["pruned"] = repository.prune(db, day)
         db.commit()
     except Exception as exc:  # housekeeping is never worth failing the job
         db.rollback()
-        logger.warning("daily quotes: prune failed", extra={"error": str(exc)})
+        logger.warning("daily quotes: prune failed", extra={**error_fields(exc)})
 
     logger.info("daily quote job complete", extra=result)
     return result
@@ -131,5 +131,5 @@ def ensure_today(db: Session, founder_id: int, *, now: datetime | None = None) -
     except Exception as exc:  # serving the line matters more than storing it
         db.rollback()
         logger.warning("daily quotes: could not store on-read pick",
-                       extra={"founder_id": founder_id, "error": str(exc)})
+                       extra={"founder_id": founder_id, **error_fields(exc)})
     return picks

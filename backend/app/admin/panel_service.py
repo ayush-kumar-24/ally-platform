@@ -57,6 +57,15 @@ _FIELD_CAPABILITY: dict[str, Capability] = {
 }
 
 
+def _check_chat_read_reason(reason: str | None) -> None:
+    """RC-10: a raw-chat read states why. Enforced once the admin frontend
+    sends the reason (ADMIN_REQUIRE_CHAT_READ_REASON); recorded whenever given."""
+    from app.core.config import settings
+    if settings.ADMIN_REQUIRE_CHAT_READ_REASON and len((reason or "").strip()) < 10:
+        raise InvalidSearchError("reading a conversation needs a reason (X-Admin-Reason, "
+                                 "at least 10 characters)")
+
+
 class AdminPanelService:
     def __init__(
         self,
@@ -98,11 +107,27 @@ class AdminPanelService:
         return self.users.search(filters or UserFilters(), page=page, page_size=page_size,
                                  sort_by=sort_by, descending=descending)
 
-    def get_user(self, admin, founder_id: int) -> UserDetail:
+    def audit_read(self, admin, *, action: str, resource: str, target_user_id: int | None,
+                   reason: str | None = None, ip_address: str | None = None) -> None:
+        """One admin_audit_log row for a read of ONE founder's data (D-105).
+
+        Ids and the admin's reason only -- never what was read. Written before
+        the data is returned and, like every audit write here, an audit
+        failure fails the read: an unaudited read of a founder's data is the
+        thing this exists to prevent.
+        """
+        self.audit.record(admin=admin, action=action, resource=resource,
+                          target_user_id=target_user_id, ip_address=ip_address,
+                          reason=(reason or None) and reason.strip()[:500])
+
+    def get_user(self, admin, founder_id: int, *, reason: str | None = None,
+                 ip_address: str | None = None) -> UserDetail:
         require(admin.role, Capability.VIEW_USERS)
         detail = self.users.get_detail(founder_id)
         if detail is None:
             raise AdminFounderNotFoundError(founder_id)
+        self.audit_read(admin, action="user.view", resource=f"founder:{founder_id}",
+                        target_user_id=founder_id, reason=reason, ip_address=ip_address)
         return detail
 
     def system_health(self, admin):
@@ -340,7 +365,7 @@ class AdminPanelService:
         # Local import, same as set_plan above: the catalog is not a panel concern.
         from app.plans.catalog import PLANS, PlanTier
 
-        from app.core.logger import logger
+        from app.core.logger import error_fields, logger
 
         try:
             plan = PLANS[PlanTier(tier)]
@@ -351,7 +376,7 @@ class AdminPanelService:
         except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
             logger.error("admin: plan set but credit period not started",
                          extra={"founder_id": founder_id, "plan": str(tier),
-                                "error": str(exc)})
+                                **error_fields(exc)})
 
     def adjust_credits(self, admin, founder_id: int, *, operation: CreditOperation,
                        amount: int, reason: str, ip: str | None = None) -> CreditTransaction:
@@ -489,12 +514,17 @@ class AdminPanelService:
     # --- conversation viewer (read-only) -----------------------------------
 
     def list_conversations(self, admin, founder_id: int, *, limit: int = 50,
-                           offset: int = 0):
+                           offset: int = 0, reason: str | None = None,
+                           ip_address: str | None = None):
         require(admin.role, Capability.VIEW_CHATS)
+        _check_chat_read_reason(reason)
         self._require_user(founder_id)
+        self.audit_read(admin, action="chat.list", resource=f"founder:{founder_id}",
+                        target_user_id=founder_id, reason=reason, ip_address=ip_address)
         return self.conversations.list_for_founder(founder_id, limit=limit, offset=offset)
 
-    def view_conversation(self, admin, conversation_id: str):
+    def view_conversation(self, admin, conversation_id: str, *, reason: str | None = None,
+                          ip_address: str | None = None):
         """Read a conversation's messages.
 
         Support holds VIEW_CHATS and can read this. There is deliberately no write
@@ -503,7 +533,13 @@ class AdminPanelService:
         the mutation at all rather than to guard one.
         """
         require(admin.role, Capability.VIEW_CHATS)
-        return self.conversations.get_with_messages(conversation_id)
+        _check_chat_read_reason(reason)
+        view = self.conversations.get_with_messages(conversation_id)
+        if view is not None:
+            self.audit_read(admin, action="chat.view", resource=f"conversation:{conversation_id}",
+                            target_user_id=view.founder_id, reason=reason,
+                            ip_address=ip_address)
+        return view
 
     # --- feedback (read-only) -----------------------------------------------
 

@@ -61,6 +61,8 @@ class StreamingChatRequest:
     #: budget that stopped at the streaming boundary would leave the ceiling
     #: unenforced for almost every message that actually gets sent.
     token_budget: int | None = None
+    #: Mirrors ChatRequest.remember ("don't remember this").
+    remember: bool = True
 
     def to_chat_request(self, request_id: str | None = None) -> ChatRequest:
         return ChatRequest(
@@ -70,6 +72,7 @@ class StreamingChatRequest:
             request_id=request_id or self.request_id, actor=self.actor,
             knowledge_enabled=self.knowledge_enabled,
             token_budget=self.token_budget,
+            remember=self.remember,
         )
 
 

@@ -120,24 +120,11 @@ def require_profile_complete(
 def client_ip(request: Request) -> str | None:
     """The founder's IP, for the consent evidence trail.
 
-    X-Forwarded-For is honoured because the app runs behind a proxy (ALB, and
-    CloudFront in front of that), so `request.client.host` is the proxy rather
-    than the founder. Only the FIRST entry is taken -- later ones are hops.
-
-    That header is client-controllable, which is exactly why nothing is ever
-    authorized on it. It is evidence of where a consent came from, recorded
+    The entry our own proxy chain appended to X-Forwarded-For, not the
+    client-supplied first one (D-108; one implementation for the whole app in
+    app/core/client_ip.py). Evidence of where a consent came from, recorded
     alongside the consent itself; it is not identity, and no access decision
-    reads it.
-
-    Truncated to 45 characters to match the column, which is sized for a full
-    IPv6 address.
-
-    There are two other copies of this logic -- middleware/rate_limit._client_ip
-    and admin/panel_dependencies.client_ip. They are deliberately left alone
-    here rather than refactored underneath a consent change; consolidating them
-    is its own commit, on its own risk.
+    reads it. Truncated to 45 characters, the column's IPv6 size.
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45] or None
-    return request.client.host[:45] if request.client else None
+    from app.core.client_ip import client_ip as _proxy_aware_ip
+    return _proxy_aware_ip(request)

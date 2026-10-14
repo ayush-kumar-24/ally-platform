@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.ai_chat import ChatExecutionService, ChatRequest, ContextWindowBuilder, build_conversation_service
 from app.ai_chat.execution.llm_call_logging import record_chat_llm_call
-from app.api.v1.ally.memory.schemas import MemorySearchRequest, MemoryType
+from app.api.v1.ally.memory.schemas import MemorySearchRequest
 from app.api.v1.ally.context.builder import AllyContextBuilder
 from app.api.v1.ally.execution.provider import MockLLMProvider
 from app.api.v1.ally.execution.schemas import (
@@ -253,22 +253,19 @@ def _chat_service_with_memory(*, memory):
     )
 
 
-def test_memory_gets_written_after_a_real_chat_turn():
-    # Live-confirmed bug this fixes: a real chat turn (real Anthropic response,
-    # RAG genuinely firing) left founder_memory at 0 rows immediately after.
-    # ChatExecutionService never called memory.store() anywhere -- this proves
-    # it now does, using the real (in-memory-backed) MemoryService, not a fake.
+def test_a_chat_turn_never_copies_the_message_into_founder_memory():
+    # Day 3 (MEMORY_CONTRACT.md D-30): the old behaviour this file used to
+    # assert -- every founder message stored verbatim as WORKING memory -- is
+    # exactly what the memory contract forbids. Raw chat stays in its
+    # conversation; founder_memory gets nothing from a chat turn.
     memory = build_memory_service(InMemoryMemoryRepository(), clock=FakeClock())
     chat = _chat_service_with_memory(memory=memory)
     resp = chat.send_message(ChatRequest(
         founder_id=1, message="Why do my margins stay flat while revenue grows?", session_id=42))
     assert resp.ok
-    found = memory.search(MemorySearchRequest(founder_id=1, limit=10)).items
-    assert len(found) == 1
-    item = found[0]
-    assert item.content == "Why do my margins stay flat while revenue grows?"
-    assert item.memory_type == MemoryType.WORKING
-    assert item.metadata.importance == 50
+    found = memory.search(MemorySearchRequest(founder_id=1, include_expired=True,
+                                              include_archived=True)).items
+    assert found == ()
 
 
 def test_no_memory_service_is_backward_compatible():
@@ -293,10 +290,9 @@ def test_raising_memory_store_never_breaks_the_chat_turn():
     assert resp.answer == ANSWER
 
 
-def test_memory_persisted_even_when_ai_execution_fails():
-    # Mirrors the M7 orchestrator's own (already-reviewed) design: the memory
-    # write is unconditional on ai.ok -- the founder said this regardless of
-    # whether Ally managed to answer it.
+def test_no_memory_is_written_when_ai_execution_fails_either():
+    # Formerly asserted the raw write happened even on failure; now no path
+    # writes raw chat to memory, success or not.
     from app.api.v1.ally.execution.provider import LLMProvider as _LLMProvider
 
     class FailingProvider(_LLMProvider):
@@ -317,9 +313,9 @@ def test_memory_persisted_even_when_ai_execution_fails():
     chat.execution = execution
     resp = chat.send_message(ChatRequest(founder_id=1, message="This will fail", session_id=1))
     assert not resp.ok
-    found = memory.search(MemorySearchRequest(founder_id=1, limit=10)).items
-    assert len(found) == 1
-    assert found[0].content == "This will fail"
+    found = memory.search(MemorySearchRequest(founder_id=1, include_expired=True,
+                                              include_archived=True)).items
+    assert found == ()
 
 
 def test_chat_telemetry_applies_founder_rls_context():

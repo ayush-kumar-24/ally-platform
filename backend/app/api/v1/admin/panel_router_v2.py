@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -133,8 +133,12 @@ def metrics(admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) ->
 @router.get("/users/{founder_id}/timeline", response_model=dict,
             summary="Chronological history for a user")
 def timeline(founder_id: int, limit: int = Query(default=200, ge=1, le=500),
-             admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) -> dict:
+             admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db),
+             service=Depends(get_panel_service), ip: str | None = Depends(client_ip),
+             x_admin_reason: str | None = Header(default=None, max_length=500)) -> dict:
     require(admin.role, Capability.VIEW_USERS)
+    service.audit_read(admin, action="user.timeline", resource=f"founder:{founder_id}",
+                       target_user_id=founder_id, reason=x_admin_reason, ip_address=ip)
     events = container.insights_service(db).user_timeline(founder_id, limit=limit)
     return {"founder_id": founder_id, "total": len(events), "events": [
         {"at": e.at, "kind": e.kind, "title": e.title, "detail": e.detail, "meta": e.meta}
@@ -148,10 +152,13 @@ def timeline(founder_id: int, limit: int = Query(default=200, ge=1, le=500),
 def list_conversations(founder_id: int, limit: int = Query(default=50, ge=1, le=200),
                        offset: int = Query(default=0, ge=0),
                        admin: PanelAdmin = Depends(get_panel_admin),
-                       service=Depends(get_panel_service)) -> dict:
+                       service=Depends(get_panel_service),
+                       ip: str | None = Depends(client_ip),
+                       x_admin_reason: str | None = Header(default=None, max_length=500)) -> dict:
     if service.conversations is None:
         raise NotConfiguredError("Conversation viewing")
-    items, total = service.list_conversations(admin, founder_id, limit=limit, offset=offset)
+    items, total = service.list_conversations(admin, founder_id, limit=limit, offset=offset,
+                                              reason=x_admin_reason, ip_address=ip)
     return {"total": total, "items": [
         {"conversation_id": c.conversation_id, "title": c.title,
          "created_at": c.created_at, "message_count": c.message_count} for c in items]}
@@ -161,10 +168,13 @@ def list_conversations(founder_id: int, limit: int = Query(default=50, ge=1, le=
             summary="Read a conversation transcript (read-only)")
 def view_conversation(conversation_id: str,
                       admin: PanelAdmin = Depends(get_panel_admin),
-                      service=Depends(get_panel_service)) -> dict:
+                      service=Depends(get_panel_service),
+                      ip: str | None = Depends(client_ip),
+                      x_admin_reason: str | None = Header(default=None, max_length=500)) -> dict:
     if service.conversations is None:
         raise NotConfiguredError("Conversation viewing")
-    view = service.view_conversation(admin, conversation_id)
+    view = service.view_conversation(admin, conversation_id, reason=x_admin_reason,
+                                     ip_address=ip)
     if view is None:
         return {"conversation_id": conversation_id, "found": False, "messages": []}
     return {"conversation_id": view.conversation_id, "founder_id": view.founder_id,
@@ -381,8 +391,12 @@ def system_usage(days: int = Query(default=30, ge=1, le=90),
 @router.get("/users/{founder_id}/usage", response_model=dict,
             summary="One founder's usage and remaining credits")
 def founder_usage(founder_id: int, days: int = Query(default=30, ge=1, le=90),
-                  admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) -> dict:
+                  admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db),
+                  service=Depends(get_panel_service), ip: str | None = Depends(client_ip),
+                  x_admin_reason: str | None = Header(default=None, max_length=500)) -> dict:
     require(admin.role, Capability.VIEW_USERS)
+    service.audit_read(admin, action="user.usage", resource=f"founder:{founder_id}",
+                       target_user_id=founder_id, reason=x_admin_reason, ip_address=ip)
     from app.admin.usage_metrics import UsageMetricsService
     svc = UsageMetricsService(db)
     s = svc.summary(founder_id)

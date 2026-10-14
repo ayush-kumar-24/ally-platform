@@ -9,6 +9,9 @@ calls a model. The counts are consolidated into ONE query with scalar subqueries
 from __future__ import annotations
 
 from sqlalchemy import text
+
+from app.core.crypto.catalog import CONVERSATION_TITLE
+from app.core.crypto.fields import open_text
 from sqlalchemy.orm import Session
 
 # Band -> gauge fill (visual only; the real score is never exposed to the founder).
@@ -79,19 +82,33 @@ class DashboardRepository:
     def recent_conversations(self, db: Session, fid: int, limit: int = 5) -> list[dict]:
         rows = db.execute(
             text(
-                "select conversation_id, title, conversation_type, message_count, last_message_at "
-                "from conversations where founder_id=:f "
+                "select conversation_id, title, title_enc, conversation_type, message_count, "
+                "last_message_at from conversations where founder_id=:f "
+                # RC-7 (D-26): only conversations the founder can still open.
+                # Archived ones live in the chat sidebar's archive, and a legacy
+                # soft-deleted row must not resurface here.
+                "and status = 'active' "
                 "order by coalesce(last_message_at, created_at) desc limit :n"
             ),
             {"f": fid, "n": limit},
         ).mappings().all()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            row = dict(r)
+            row["title"] = open_text(db, CONVERSATION_TITLE, fid, row.get("title"),
+                                     row.pop("title_enc", None))
+            out.append(row)
+        return out
 
     def recent_reports(self, db: Session, fid: int, limit: int = 5) -> list[dict]:
         """Report list -- BAND from the snapshot, never the raw score."""
         rows = db.execute(
             text(
-                "select report_id, title, business_dna->>'band' as band, generated_at "
+                # The band comes from the plaintext projection written with the
+                # report; business_dna->>'band' only for rows written before it
+                # existed (and never encrypted). See migration d8a3f1c05b42.
+                "select report_id, title, "
+                "coalesce(business_health_band, business_dna->>'band') as band, generated_at "
                 "from founder_reports where founder_id=:f and is_active is true "
                 "order by generated_at desc limit :n"
             ),

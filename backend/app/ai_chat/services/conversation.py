@@ -23,6 +23,7 @@ from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from app.ai_chat.clock import Clock, SystemClock
+from app.ai_chat.memory_gate import MEMORY_OPT_OUT
 from app.ai_chat.errors import (
     ConversationNotFoundError,
     InvalidConversationStateError,
@@ -207,15 +208,32 @@ class ConversationService:
         self.repository.replace_conversation(updated)
         return updated
 
+    def set_memory_opt_out(self, conversation_id: str, opt_out: bool) -> Conversation:
+        """Conversation-level "don't remember this" (DATA_LIFECYCLE.md RC-9)."""
+        conversation = self._require(conversation_id)
+        metadata = dict(conversation.metadata or {})
+        metadata[MEMORY_OPT_OUT] = bool(opt_out)
+        updated = self._touch(conversation, self.clock.now(), metadata=metadata)
+        self.repository.replace_conversation(updated)
+        return updated
+
     def archive_conversation(self, conversation_id: str) -> Conversation:
         return self._transition(conversation_id, _ARCHIVED, forbid={_DELETED}, action="archive")
 
     def delete_conversation(self, conversation_id: str) -> Conversation:
-        # Soft delete: recoverable via restore. Hard removal is repository.purge.
-        return self._transition(conversation_id, _DELETED, forbid=frozenset(), action="delete")
+        """Hard delete (DATA_LIFECYCLE.md RC-2, D-21): the conversation, its
+        messages and attachments are removed, not flagged. Returns the
+        conversation as it was, marked DELETED, so the caller can still answer
+        with what was deleted; afterwards it is not found."""
+        conversation = self._require(conversation_id)
+        self.repository.purge_conversation(conversation_id)
+        return self._touch(conversation, self.clock.now(), status=_DELETED)
 
     def restore_conversation(self, conversation_id: str) -> Conversation:
-        return self._transition(conversation_id, _ACTIVE, forbid=frozenset(), action="restore")
+        # Only archive is reversible (RC-3, RC-4). A legacy soft-deleted row
+        # (written before hard delete existed) is never brought back; the
+        # purge-raw-chat job removes it.
+        return self._transition(conversation_id, _ACTIVE, forbid={_DELETED}, action="restore")
 
     # --- summarize (deterministic, no LLM) -------------------------------
 

@@ -68,7 +68,7 @@ from app.api.v1.reasoning.engines.stage_detection import (
 from app.api.v1.reasoning.interfaces import ReasoningContext
 from app.api.v1.reasoning.repository import ReasoningRepository
 from app.api.v1.reasoning.schemas import AnswerClassification, StageDetection
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.models.diagnosis import Question
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import loads_json, run_sync
@@ -166,7 +166,7 @@ class LLMStageInferenceStrategy:
                 "Stage inference failed; leaving the stage undetected",
                 extra={
                     "founder_id": getattr(context.founder, "founder_id", None),
-                    "error": str(exc),
+                    **error_fields(exc),
                 },
             )
             return None

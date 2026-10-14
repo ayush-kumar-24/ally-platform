@@ -36,7 +36,10 @@ class ResilientMemoryRepository(MemoryRepository):
             self._db.rollback()
         except Exception:  # pragma: no cover - rollback best-effort
             pass
-        logger.warning("founder memory %s DEGRADED (founder=%s): %s", op, founder_id, exc)
+        # Class name only: str(exc) of a database or decryption error can carry
+        # memory content (query parameters).
+        logger.warning("founder memory %s DEGRADED (founder=%s): %s", op, founder_id,
+                       type(exc).__name__)
 
     def save(self, item: MemoryItem) -> MemoryItem:
         try:
@@ -79,7 +82,8 @@ class ResilientMemoryEventRepository(MemoryEventRepository):
             self._db.rollback()
         except Exception:  # pragma: no cover
             pass
-        logger.warning("founder memory EVENT DEGRADED (founder=%s): %s", founder_id, exc)
+        logger.warning("founder memory EVENT DEGRADED (founder=%s): %s", founder_id,
+                       type(exc).__name__)
 
     def append(self, event: MemoryEvent) -> MemoryEvent:
         try:
