@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_founder_record
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.db.session import get_db
 from app.middleware.error_handler import AppError
 from app.models import Founder
@@ -159,7 +159,7 @@ def _store_avatar(db: Session, founder: Founder, content: bytes, content_type: s
             stored_to_s3 = True
         except ObjectStorageError as exc:
             logger.error("profile: S3 avatar put failed; storing on local disk instead",
-                        extra={"stage": "s3_put", "founder_id": founder.founder_id, "error": str(exc)})
+                        extra={"stage": "s3_put", "founder_id": founder.founder_id, **error_fields(exc)})
 
     if stored_to_s3:
         # /profile is mounted under the /api/v1 prefix (see app/api/v1/router.py)
@@ -174,7 +174,7 @@ def _store_avatar(db: Session, founder: Founder, content: bytes, content_type: s
                 storage.delete(old_storage_path)
             except ObjectStorageError as exc:
                 logger.warning("profile: could not delete old S3 avatar (leaked, not fatal)",
-                               extra={"founder_id": founder.founder_id, "error": str(exc)})
+                               extra={"founder_id": founder.founder_id, **error_fields(exc)})
     else:
         upload_dir = Path(__file__).resolve().parents[4] / "uploads" / "avatars"
         upload_dir.mkdir(parents=True, exist_ok=True)

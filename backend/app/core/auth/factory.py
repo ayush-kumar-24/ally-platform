@@ -4,7 +4,7 @@ from app.core.auth.base import AuthProvider
 from app.core.auth.cognito_provider import CognitoAuthProvider
 from app.core.auth.dev_provider import DevAuthProvider
 from app.core.auth.supabase_provider import SupabaseAuthProvider
-from app.core.config import settings
+from app.core.config import DEV_AUTH_ENVIRONMENTS, settings
 
 
 @lru_cache
@@ -18,14 +18,19 @@ def get_auth_provider() -> AuthProvider:
     provider = settings.AUTH_PROVIDER.strip().lower()
 
     if provider == "dev":
-        if settings.is_production:
-            raise RuntimeError("AUTH_PROVIDER='dev' is not allowed when ENVIRONMENT=production")
+        # Fail closed (D-61): an allowlist of environments, not "anything but
+        # production" -- a staging stack reachable from the internet must not
+        # accept any bearer string as a founder.
+        if settings.ENVIRONMENT not in DEV_AUTH_ENVIRONMENTS:
+            raise RuntimeError(
+                f"AUTH_PROVIDER='dev' is not allowed when ENVIRONMENT={settings.ENVIRONMENT}")
         return DevAuthProvider()
 
     if provider == "supabase":
         return SupabaseAuthProvider(
             settings.SUPABASE_JWT_SECRET,
             supabase_url=settings.SUPABASE_URL,
+            issuer=settings.SUPABASE_JWT_ISSUER,
         )
 
     if provider == "cognito":

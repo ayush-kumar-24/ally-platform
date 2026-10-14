@@ -74,7 +74,7 @@ jobs:
       # table-policy coverage guard, external erasure outcomes (Supabase,
       # Google), and the logging contract (D-62/D-63/D-64). Their Postgres
       # halves run in the crypto-postgres job.
-      - name: Run Day 4 lifecycle and logging tests
+      - name: Run Day 4/5 lifecycle, auth and logging tests
         run: >-
           pytest -q
           tests/test_erasure_policy.py
@@ -82,6 +82,9 @@ jobs:
           tests/test_log_redaction.py
           tests/test_account_suspension.py
           tests/test_internal_jobs_deletion_logging.py
+          tests/test_auth_fail_closed.py
+          tests/test_client_ip.py
+          tests/test_admin_panel_v2.py
 
       - name: Verify Alembic migration graph
         run: |
@@ -206,4 +209,5 @@ jobs:
           tests/test_raw_chat_lifecycle_pg.py
           tests/test_retention_pg.py
           tests/test_cross_founder_pg.py
+          tests/test_share_lookup_pg.py
           tests/test_log_redaction.py

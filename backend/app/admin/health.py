@@ -25,7 +25,7 @@ from typing import Callable, Protocol
 
 from sqlalchemy import text
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 # How far back "error rate" looks, and the two thresholds that turn it amber
 # then red. 15 minutes is long enough to not flap on a single failed call,
@@ -177,7 +177,7 @@ class SystemHealthChecker(HealthChecker):
         except Exception as exc:  # noqa: BLE001
             self.db.rollback()
             logger.warning("health check: error-rate query failed",
-                           extra={"error": str(exc)})
+                           extra={**error_fields(exc)})
             return ComponentHealth("error_rate", "Error rate", HealthStatus.AMBER, "unavailable")
 
         total = int((row or {}).get("total") or 0)

@@ -76,7 +76,7 @@ from app.api.v1.reasoning.schemas import (
     SessionAssessment,
 )
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.models import (
     DetectedRootCause,
     FounderReport,
@@ -264,7 +264,7 @@ class ReasoningService:
         except Exception as exc:                              # noqa: BLE001
             logger.warning(
                 "Monitor eligibility could not be resolved; leaving routing as scored",
-                extra={"session_id": context.session.session_id, "error": str(exc)},
+                extra={"session_id": context.session.session_id, **error_fields(exc)},
             )
             return False
 
@@ -531,7 +531,7 @@ class ReasoningService:
                 logger.info(
                     "business health score disabled; omitting from report",
                     extra={"session_id": session_id, "stage": "business_health",
-                           "reason": str(exc)},
+                           **error_fields(exc)},
                 )
 
         # --- Founder archetype / pattern (deterministic lexical match; LLM seam) ---
@@ -749,7 +749,7 @@ class ReasoningService:
         except Exception as exc:  # noqa: BLE001 -- best-effort, never fail the caller
             logger.warning(
                 "reasoning: failed to record diagnosis summary as founder memory",
-                extra={"session_id": session.session_id, "stage": "persist", "error": str(exc)},
+                extra={"session_id": session.session_id, "stage": "persist", **error_fields(exc)},
             )
 
     # --- Persistence ------------------------------------------------------

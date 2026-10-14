@@ -3,6 +3,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import ENV_FILE
 
+KNOWN_ENVIRONMENTS = frozenset({"local", "development", "test", "staging", "production"})
+# Where AUTH_PROVIDER=dev may run (D-61). "development" is included because it is
+# this repo's default and what local setups and CI use; staging and production
+# never.
+DEV_AUTH_ENVIRONMENTS = frozenset({"local", "development", "test"})
+
 
 class Settings(BaseSettings):
     # ENV_FILE is absolute. With the bare relative ".env" this used to
@@ -16,7 +22,10 @@ class Settings(BaseSettings):
     # --- App ---
     APP_NAME: str = "Ally Backend API"
     VERSION: str = "1.0.0"
-    ENVIRONMENT: str = "development"  # development | staging | production
+    # local | development | test | staging | production. Anything else is
+    # refused at boot (D-61): a typo here must not silently run a deployment
+    # with development behaviour (dev auth, the local key provider).
+    ENVIRONMENT: str = "development"
 
     # --- Database ---
     # Supabase today, AWS RDS later -- only this value changes when that happens.
@@ -68,6 +77,10 @@ class Settings(BaseSettings):
     # nothing about user tokens; they are signed by a different key entirely.
     SUPABASE_URL: str = ""
     SUPABASE_JWT_SECRET: str = ""
+    # D-61: the issuer a Supabase login token must carry. Blank = derived from
+    # SUPABASE_URL as "{SUPABASE_URL}/auth/v1", which is what Supabase issues.
+    # Set it explicitly only if the project uses a custom auth domain.
+    SUPABASE_JWT_ISSUER: str = ""
 
     # Shared secret Supabase sends back on its Auth webhook (configured on the
     # Supabase project's "Send webhook" auth hook). Verified against the
@@ -140,6 +153,23 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    # D-61: our tokens carry `iss` and `aud`, so a token signed with the same
+    # SECRET_KEY for some other purpose is not a session. Tokens minted before
+    # this existed have neither claim; they are still accepted until
+    # JWT_REQUIRE_ISS_AUD is turned on -- do that once REFRESH_TOKEN_EXPIRE_DAYS
+    # have passed since deploying it, or every existing session is signed out.
+    # A token that DOES carry iss/aud is always checked.
+    # D-105 / RC-10: refuse an admin chat read that carries no X-Admin-Reason
+    # (>= 10 characters). Off until the admin frontend sends one; every read
+    # is audited either way, with the reason when given.
+    ADMIN_REQUIRE_CHAT_READ_REASON: bool = False
+    # D-108: how many proxies WE run append to X-Forwarded-For (ALB = 1,
+    # CloudFront + ALB = 2). The client address is that many entries from the
+    # right. See app/core/client_ip.py.
+    TRUSTED_PROXY_HOPS: int = 2
+    JWT_ISSUER: str = "ally-backend"
+    JWT_AUDIENCE: str = "ally-app"
+    JWT_REQUIRE_ISS_AUD: bool = False
 
     # The refresh token used to be returned in the /auth/session and /auth/
     # resume JSON bodies, same as the access token -- which meant the only
@@ -851,6 +881,14 @@ class Settings(BaseSettings):
     # Memory lifecycle periods are set by MEMORY_CONTRACT.md (a DECISION, not a
     # product question): archived memories are deleted 30 days after archiving.
     MEMORY_ARCHIVED_RETENTION_DAYS: int = 30
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def _known_environment(cls, value):
+        name = str(value or "").strip().lower()
+        if name not in KNOWN_ENVIRONMENTS:
+            raise ValueError(f"ENVIRONMENT must be one of {sorted(KNOWN_ENVIRONMENTS)}")
+        return name
 
     @field_validator("RAW_CHAT_RETENTION_DAYS", "TELEMETRY_RETENTION_DAYS",
                      "USAGE_COUNTER_RETENTION_DAYS", "WEBHOOK_LOG_RETENTION_DAYS",

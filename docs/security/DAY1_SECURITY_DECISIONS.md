@@ -98,6 +98,8 @@ This is the index and decision register for the Ally 5-day "Encryption, Privacy 
 
 ## I. Access-control contract `[DECISION D-100…D-108]`
 
+**Status after Day 5:** see [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) §4. Operational procedures are in [RUNBOOKS.md](RUNBOOKS.md).
+
 | # | Contract |
 |---|---|
 | D-100 **Founder ownership** | The founder is derived only from the token (`get_founder_record`, `[CODE]`). Any route taking a resource id returns **404** for both missing and foreign ids. Fix `reports/routes.py:_owned_report`, which currently returns 403. |

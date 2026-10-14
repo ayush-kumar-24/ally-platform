@@ -247,3 +247,35 @@ def test_regenerate_forbidden_for_support():
     s, _, _ = build(regenerator=lambda fid: {})
     with pytest.raises(AdminForbiddenError):
         s.regenerate_report(SUPPORT, 1)
+
+
+# --- read audit (D-105, RC-10) ------------------------------------------------
+
+def test_every_single_founder_read_is_audited_without_content():
+    convs = InMemoryConversationReadRepository([_conv()])
+    s, _, audit = build(conversations=convs)
+    s.get_user(SUPER, 1, reason="billing ticket 4411", ip_address="203.0.113.5")
+    s.list_conversations(SUPPORT, 1, reason="founder asked for help")
+    s.view_conversation(SUPPORT, "c-1", reason="founder asked for help")
+    events = list(reversed(audit.list(limit=10)[0]))
+    assert [(e.action, e.resource, e.target_user_id) for e in events] == [
+        ("user.view", "founder:1", 1), ("chat.list", "founder:1", 1),
+        ("chat.view", "conversation:c-1", 1)]
+    assert events[0].reason == "billing ticket 4411" and events[0].ip_address == "203.0.113.5"
+    for e in events:  # what was read never lands in the audit row
+        assert "hello" not in f"{e.old_value}{e.new_value}{e.reason}"
+
+
+def test_a_chat_read_without_a_reason_is_refused_once_required(monkeypatch):
+    from app.admin.errors import InvalidSearchError
+    from app.core.config import settings
+
+    s, _, audit = build(conversations=InMemoryConversationReadRepository([_conv()]))
+    monkeypatch.setattr(settings, "ADMIN_REQUIRE_CHAT_READ_REASON", True)
+    with pytest.raises(InvalidSearchError):
+        s.view_conversation(SUPPORT, "c-1")
+    with pytest.raises(InvalidSearchError):
+        s.list_conversations(SUPPORT, 1, reason="short")
+    assert audit.list(limit=10)[0] == []
+    assert s.view_conversation(SUPPORT, "c-1", reason="founder asked for help") is not None
+    assert [e.action for e in audit.list(limit=10)[0]] == ["chat.view"]

@@ -177,3 +177,59 @@ def test_a_real_integrity_error_carries_no_parameters(captured):
         eng.dispose()
     assert CONTENT not in str(info.value)
     _assert_clean(captured)
+
+
+# =============================================================================
+# Sentry (D-65) -- the hooks, without the SDK
+# =============================================================================
+
+def test_sentry_events_carry_no_request_data_or_secrets():
+    from app.core.sentry_scrub import before_send
+
+    event = {
+        "transaction": "/api/v1/reports/shared/{token}/view",
+        "request": {"method": "GET", "url": f"https://api.example/api/v1/reports/shared/{SHARE_TOKEN}/view?x=1",
+                    "data": {"content": CONTENT}, "query_string": f"email={EMAIL}",
+                    "cookies": {"ally_refresh_token": JWT}, "headers": {"Authorization": f"Bearer {JWT}"}},
+        "extra": {"email": EMAIL, "note": f"for {EMAIL}", "founder_id": 7},
+        "user": {"id": "42", "email": EMAIL, "ip_address": "203.0.113.9"},
+        "logentry": {"message": f"failed for {EMAIL}", "params": [CONTENT]},
+        "exception": {"values": [{"type": "ValueError", "value": f"bad {ENVELOPE}",
+                                  "stacktrace": {"frames": [{"function": "f",
+                                                             "vars": {"plaintext": CONTENT}}]}}]},
+        "breadcrumbs": {"values": [{"category": "httpx", "data": {
+            "url": f"https://oauth2.googleapis.com/token?code={SHARE_TOKEN}", "method": "POST",
+            "status_code": 400}}]},
+    }
+    out = json.dumps(before_send(event))
+    for secret in FORBIDDEN:
+        assert secret not in out, secret[:12]
+    assert '"url": "/api/v1/reports/shared/{token}/view"' in out
+    assert '"founder_id": 7' in out and '"id": "42"' in out
+
+
+# =============================================================================
+# /frontend-errors (D-62)
+# =============================================================================
+
+def test_frontend_error_urls_lose_query_fragment_and_tokens():
+    from app.api.v1.frontend_errors.router import sanitise_url
+    assert sanitise_url(f"https://goxlally.ai/r/{SHARE_TOKEN}?email={EMAIL}#code={JWT}") \
+        == "https://goxlally.ai/r/{token}"
+    assert sanitise_url("https://goxlally.ai/app/chat") == "https://goxlally.ai/app/chat"
+
+
+def test_frontend_error_reports_are_scrubbed_and_rate_limited(captured):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    report = {"message": f"TypeError for {EMAIL} with {JWT}", "stack": f"at x ({ENVELOPE})",
+              "url": f"https://goxlally.ai/r/{SHARE_TOKEN}?q={CONTENT}", "user_agent": "Mozilla/5.0",
+              "source": "window_error"}
+    statuses = [client.post("/api/v1/frontend-errors", json=report).status_code for _ in range(31)]
+    assert statuses[:30] == [202] * 30 and statuses[30] == 429
+    _assert_clean(captured)
+    lines = [line for line in _lines(captured) if line["message"] == "frontend error reported"]
+    assert lines and "fe_user_agent" not in lines[0]

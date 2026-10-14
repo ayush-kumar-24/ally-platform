@@ -248,3 +248,45 @@ broken procedure:
   from root causes** — half the catalogue can recommend nothing
 
 Re-running the dump is what clears both at once. Nothing else does.
+
+## Erasure replay (before a restored database serves traffic)
+
+A backup contains every founder as they were at snapshot time, **including
+founders erased afterwards**. Restoring one un-erases them. Erasure is not
+applied to backups in place (docs/security/RETENTION_AND_ERASURE_POLICY.md §5,
+D-95), so it has to be replayed on the restored database **before** that
+database serves a single request.
+
+The restored database cannot tell you who to replay: its own
+`deletion_executed_at`, `data_deletion_requests` and `audit_logs` stop at the
+snapshot. Take the list from outside it:
+
+1. **The founders erased since the snapshot.** Use whichever you can reach:
+   - the live (pre-incident) database:
+     `SELECT founder_id FROM founders WHERE deletion_executed_at >= '<snapshot time>';`
+   - CloudWatch, if the live database is gone: the `founder deletion completed`
+     lines (one per erased founder, field `founder_id`) since the snapshot time.
+   Both hold ids only.
+2. **Founders who asked to be deleted after the snapshot and are still in
+   their grace window.** From the live database:
+   `SELECT founder_id, deletion_scheduled_at FROM founders WHERE deletion_requested_at >= '<snapshot time>' AND deletion_executed_at IS NULL;`
+   Re-apply those schedules as they were. Do not bring them forward: the grace
+   period is the founder's right too.
+3. **Make the step-1 founders due** on the restored database (this WRITES):
+   ```sql
+   UPDATE founders
+      SET deletion_requested_at = coalesce(deletion_requested_at, now()),
+          deletion_scheduled_at = now() - interval '1 second'
+    WHERE founder_id = ANY(:ids) AND deletion_executed_at IS NULL;
+   ```
+4. **Run the sweep** against the restored database with traffic still off:
+   `POST /api/v1/internal/jobs/process-deletions`. Repeat until every replayed
+   founder reports `executed`. Read `pending_storage` and `failed` with
+   docs/security/RUNBOOKS.md R5. Objects deleted after the snapshot are already
+   gone from S3, and S3 deletes of missing keys succeed, so this converges.
+5. **Check:**
+   `SELECT count(*) FROM founders WHERE founder_id = ANY(:ids) AND deletion_executed_at IS NULL;`
+   must be 0. Only then open traffic.
+
+Identity tombstones (`erased_identities`) are rewritten by the replay, so an
+erased founder's old tokens are refused again from that point.

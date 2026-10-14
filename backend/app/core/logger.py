@@ -69,6 +69,27 @@ _REDACTIONS = (
 )
 
 
+def error_fields(exc: BaseException) -> dict:
+    """What a log line may say about an exception (D-62): its type, and a code
+    when the exception carries a machine-readable one -- an HTTP status, a
+    Postgres SQLSTATE, an AWS error code. Never `str(exc)`: DB, HTTP and
+    provider messages echo parameters, URLs and response bodies.
+    """
+    fields: dict = {"error_type": type(exc).__name__}
+    code = None
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):                       # botocore ClientError
+        code = (response.get("Error") or {}).get("Code")
+    elif response is not None:                           # httpx.HTTPStatusError
+        code = getattr(response, "status_code", None)
+    orig = getattr(exc, "orig", None)                    # SQLAlchemy DBAPIError
+    code = code or getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    code = code or getattr(exc, "status_code", None) or getattr(exc, "sqlstate", None)
+    if isinstance(code, (int, str)) and str(code).strip():
+        fields["error_code"] = str(code)[:40]
+    return fields
+
+
 def redact_text(value: str) -> str:
     for pattern, replacement in _REDACTIONS:
         value = pattern.sub(replacement, value)

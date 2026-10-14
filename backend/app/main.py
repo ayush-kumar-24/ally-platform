@@ -75,6 +75,8 @@ configure_logging()
 if settings.SENTRY_DSN:
     import sentry_sdk
 
+    from app.core.sentry_scrub import before_breadcrumb, before_send
+
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
         environment=settings.ENVIRONMENT,
@@ -84,6 +86,12 @@ if settings.SENTRY_DSN:
         traces_sample_rate=0.1 if settings.is_production else 1.0,
         # These carry founder data. Turn on deliberately, not by default.
         send_default_pii=False,
+        # D-65: no request bodies, no frame locals (they hold decrypted
+        # content and tokens), and every event scrubbed before it leaves.
+        max_request_body_size="never",
+        include_local_variables=False,
+        before_send=before_send,
+        before_breadcrumb=before_breadcrumb,
     )
     logger.info("sentry_initialized", extra={"environment": settings.ENVIRONMENT})
 elif settings.is_production:

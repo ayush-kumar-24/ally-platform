@@ -34,7 +34,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.quotes.catalogue import BY_ID, QUOTES, THEMES, Quote
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import run_sync
@@ -329,10 +329,10 @@ def model_pick(provider, ctx: FounderContext, candidates: list[Quote],
     try:
         reply = run_sync(_generate(provider, request, timeout_seconds))
     except (LLMError, TimeoutError, OSError) as exc:
-        logger.warning("daily quote pick failed", extra={"error": str(exc)})
+        logger.warning("daily quote pick failed", extra={**error_fields(exc)})
         return None
     except Exception as exc:  # a quote is never worth failing a nightly job over
-        logger.warning("daily quote pick failed unexpectedly", extra={"error": str(exc)})
+        logger.warning("daily quote pick failed unexpectedly", extra={**error_fields(exc)})
         return None
 
     return _parse(reply or "", {q.id for q in candidates})

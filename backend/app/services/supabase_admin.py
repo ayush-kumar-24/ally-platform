@@ -35,7 +35,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.middleware.error_handler import AppError
 
 _TIMEOUT_SECONDS = 10
@@ -96,7 +96,7 @@ def create_auth_user(email: str, *, full_name: str | None = None) -> UUID:
             timeout=_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
-        logger.warning("Supabase admin create_user failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin create_user failed", extra={**error_fields(exc)})
         raise IdentityProviderError(
             "Could not reach the identity provider. Nothing was changed -- try again."
         ) from exc
@@ -146,7 +146,7 @@ def _find_by_email(email: str) -> UUID | None:
             if (user.get("email") or "").lower() == email.lower():
                 return UUID(str(user["id"]))
     except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Supabase admin lookup failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin lookup failed", extra={**error_fields(exc)})
     return None
 
 
@@ -171,7 +171,7 @@ def last_sign_in_at(user_id) -> str | None:
         response.raise_for_status()
         return (response.json() or {}).get("last_sign_in_at")
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Supabase admin get_user failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin get_user failed", extra={**error_fields(exc)})
         return None
 
 

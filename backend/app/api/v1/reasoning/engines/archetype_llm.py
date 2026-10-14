@@ -33,7 +33,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from app.api.v1.reasoning.engines.archetype import ArchetypeEngine, ArchetypeMatch
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import loads_json, run_sync
 
@@ -115,7 +115,7 @@ class LLMArchetypeAssigner:
             logger.warning("Archetype LLM returned an unknown archetype; using fallback")
         except (LLMError, asyncio.TimeoutError, json.JSONDecodeError, ValueError) as exc:
             logger.warning("Archetype LLM failed; using deterministic fallback",
-                           extra={"error": str(exc)})
+                           extra={**error_fields(exc)})
         return self.fallback.assign(answer_texts)
 
     def _ask(self, catalogue: str, texts: Sequence[str]) -> dict:

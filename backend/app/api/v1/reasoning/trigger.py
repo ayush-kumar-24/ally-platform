@@ -209,7 +209,7 @@ def reconcile_missing_reports(
             )
             db.rollback()
             results.append({"session_id": session_id, "founder_id": founder_id,
-                            "status": "failed", "error": str(exc)})
+                            "status": "failed", "error": type(exc).__name__})
             continue
         logger.info(
             "report reconciled for a session that had none",
@@ -277,14 +277,14 @@ def regenerate_report_for_founder(db: Session, founder_id: int) -> dict:
             extra={"founder_id": founder_id, "session_id": session_id},
             exc_info=exc,
         )
-        return {"status": "failed", "session_id": session_id, "error": str(exc)}
+        return {"status": "failed", "session_id": session_id, "error": type(exc).__name__}
     except Exception as exc:  # noqa: BLE001 -- surface to the admin, don't 500 the panel
         logger.error(
             "admin-triggered report regeneration failed unexpectedly",
             extra={"founder_id": founder_id, "session_id": session_id},
             exc_info=exc,
         )
-        return {"status": "failed", "session_id": session_id, "error": str(exc)}
+        return {"status": "failed", "session_id": session_id, "error": type(exc).__name__}
 
     return {
         "status": "regenerated" if result is not None else "no_change",

@@ -64,7 +64,7 @@ Raw chat gets its own domain so a future time-bucketed key (crypto-shred on rete
 | Re-encrypt | A background job decrypts with the old version and encrypts with the new one, per founder and domain, batched. It is idempotent: the job skips ciphertext that already has `kv = current`. |
 | Index key rotation | Requires recomputing all hash/index columns. A `idx_version` is stored alongside each index value. During rotation the code looks up under both versions. |
 | `SECRET_KEY` (JWT) | `[DECISION D-74]` Add a `kid` header. `JWT_SIGNING_KEYS` holds the keys as `kid:secret,…`; the first one signs and all of them verify. The calendar `state` gets its own `OAUTH_STATE_KEY`. Optional for Day 2; required before the first rotation. |
-| Compromise playbook | 1. Disable the CMK alias target or revoke the IAM grant. 2. Create a new CMK. 3. Bump all DEK versions. 4. Re-encrypt. 5. Rotate the index key if exposed. Day 5 writes the runbook. |
+| Compromise playbook | 1. Disable the CMK alias target or revoke the IAM grant. 2. Create a new CMK. 3. Bump all DEK versions. 4. Re-encrypt. 5. Rotate the index key if exposed. Runbook: [RUNBOOKS.md](RUNBOOKS.md) R2. |
 
 ## 5. Ciphertext format `[DECISION D-75]`
 
@@ -128,7 +128,7 @@ Environment variable names (new): `ALLY_KEY_PROVIDER` (`kms` \| `local`), `ALLY_
 1. **Dual-format decrypt.** Day 2 `EncryptionService.decrypt` accepts both the `ally1.` envelope and legacy Fernet tokens (Fernet tokens start with `gAAAAA`). Legacy Fernet is decrypted with `CALENDAR_TOKEN_KEY` through a `LegacyFernetProvider` that is used only for domain `integration`.
 2. **Lazy re-encrypt.** `app/calendar_sync/connections.py` writes the new format on every token refresh and save (`connections.py:56,61,150`).
 3. **Backfill job.** An internal job re-encrypts every remaining Fernet token. Metric: the count of legacy rows.
-4. **Retire the key.** When the count reaches 0, remove `CALENDAR_TOKEN_KEY` and `LegacyFernetProvider`. The Day 5 checklist covers this.
+4. **Retire the key.** When the count reaches 0, remove `CALENDAR_TOKEN_KEY` and `LegacyFernetProvider`. Runbook: [RUNBOOKS.md](RUNBOOKS.md) R4.
 5. **Error handling.** Decrypt failures keep the `[CODE]` behaviour: the connection is marked `error`, never fall back to plaintext. The error is logged by class name only.
 
 ## 9. What stays in Secrets Manager (not KMS envelope)
@@ -148,7 +148,7 @@ Rules for these `[DECISION]`:
 
 - every one of them comes from `secrets[]`, never from plain `environment`; **[UNKNOWN]** whether that is true today;
 - Secrets Manager rotation is enabled where the vendor supports it;
-- each secret has a named owner in the Day 5 runbook.
+- each secret has a named owner in [RUNBOOKS.md](RUNBOOKS.md) R1 (owners still to be assigned).
 
 ## 10. Day 2 implementation notes
 

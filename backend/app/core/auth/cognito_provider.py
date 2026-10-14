@@ -7,7 +7,7 @@ import httpx
 from jose import JWTError, jwt
 
 from app.core.auth.base import AuthError, AuthProvider, AuthUser
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 
 _JWKS_MIN_REFRESH_SECONDS = 60
@@ -66,7 +66,7 @@ class CognitoAuthProvider(AuthProvider):
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning(
                     "Cognito JWKS fetch failed",
-                    extra={"error": str(exc)},
+                    extra={**error_fields(exc)},
                 )
                 return
 
@@ -127,7 +127,7 @@ class CognitoAuthProvider(AuthProvider):
         except JWTError as exc:
             logger.warning(
                 "Cognito token rejected",
-                extra={"error": str(exc)},
+                extra={**error_fields(exc)},
             )
             raise AuthError("Invalid or expired token") from exc
 

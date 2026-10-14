@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.reports.gotenberg import GotenbergError, render_pdf
 from app.api.v1.reports.print_html import build_report_html
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.models.schema import FounderReports
 
 
@@ -218,6 +218,6 @@ def backfill_pending_pdfs(db: Session, *, limit: int = 25) -> dict:
                 exc_info=exc,
             )
             results.append({"report_id": report.report_id, "status": "failed",
-                            "error": str(exc)})
+                            **error_fields(exc)})
 
     return {"pending_count": len(pending), "results": results}

@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 
 class ObjectStorageError(Exception):
@@ -72,7 +72,7 @@ class S3ObjectStorage:
             # A missing object is not fatal: callers list-by-name or 404
             # gracefully rather than this raising into a 500.
             logger.warning("object_storage: S3 get failed",
-                           extra={"stage": "s3_get", "key": key, "error": str(exc)})
+                           extra={"stage": "s3_get", "key": key, **error_fields(exc)})
             return None
 
     def delete(self, key: str) -> None:
@@ -134,5 +134,5 @@ def build_object_storage() -> ObjectStorage | None:
         # Misconfiguration must not take the feature down -- log loudly and
         # let the caller fall back.
         logger.error("object_storage: S3 configured but unusable; falling back",
-                     extra={"stage": "s3_init", "error": str(exc)})
+                     extra={"stage": "s3_init", **error_fields(exc)})
         return None

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.middleware.error_handler import AppError
 from app.services.object_storage import ObjectStorageError, build_object_storage
 
@@ -82,7 +82,7 @@ def _delete_previous(storage_path: str | None, storage) -> None:
             (_local_dir() / storage_path[6:]).unlink(missing_ok=True)
     except (ObjectStorageError, OSError) as exc:
         logger.warning("vision: could not delete replaced image (leaked, not fatal)",
-                       extra={"stage": "vision_image_cleanup", "path": storage_path, "error": str(exc)})
+                       extra={"stage": "vision_image_cleanup", "path": storage_path, **error_fields(exc)})
 
 
 @router.get("", response_model=VisionResponse, summary="Get my vision")
@@ -186,7 +186,7 @@ async def upload_territory_image(
             stored_to_s3 = True
         except ObjectStorageError as exc:
             logger.error("vision: S3 put failed; storing on local disk instead",
-                         extra={"stage": "vision_image_upload", "error": str(exc)})
+                         extra={"stage": "vision_image_upload", **error_fields(exc)})
 
     base = str(request.base_url).rstrip("/")
     if stored_to_s3:

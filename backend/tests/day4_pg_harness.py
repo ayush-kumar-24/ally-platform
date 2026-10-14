@@ -17,6 +17,7 @@ setup as the repo can reproduce:
         c9f41b8e3a07  coupon_redemptions, support_bot_misses
         c4e7a2d91f30  founder_data_keys            (policy part, see below)
         e2b7c4d9a161  pending_object_deletions, founder_daily_quotes (Day 4)
+        f3c8a5d2e714  resolve_report_share SECURITY DEFINER lookup (Day 5)
     Tables whose policy is created by the same migration that creates the
     table (founder_data_keys, support_bot_misses' isolation policy) get that
     migration's exact policy statement here, because re-running the table
@@ -42,7 +43,7 @@ from sqlalchemy.engine import make_url
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 RLS_MIGRATIONS = ("d91c6e4b72aa", "4aa14aee3a4e", "8f6c2a1d9b7e", "c9f41b8e3a07",
-                  "e2b7c4d9a161")
+                  "e2b7c4d9a161", "f3c8a5d2e714")
 
 ADMIN = "COALESCE(NULLIF(current_setting('app.current_admin', true), '')::boolean, false)"
 

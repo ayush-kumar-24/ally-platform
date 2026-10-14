@@ -34,6 +34,9 @@ def _issue(identity: AuthUser, token_type: str, expires: timedelta) -> tuple[str
         # jti lets a specific token be revoked (see session_store) -- this is what
         # makes logout and refresh-rotation possible.
         "jti": uuid4().hex,
+        # D-61: whose token this is and who it is for.
+        "iss": settings.JWT_ISSUER,
+        "aud": settings.JWT_AUDIENCE,
     }
     token = jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return token, claims
@@ -62,10 +65,18 @@ def decode_token(token: str | None, expected_type: str) -> dict:
             token,
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
-            options={"require_exp": True, "require_sub": True},
+            # aud is checked below, so that tokens minted before it existed
+            # still work during the transition (see JWT_REQUIRE_ISS_AUD).
+            options={"require_exp": True, "require_sub": True, "verify_aud": False},
         )
     except JWTError as exc:
         raise AuthError("Invalid or expired token") from exc
+
+    has_iss_aud = "iss" in claims or "aud" in claims
+    wrong_iss_aud = (claims.get("iss") != settings.JWT_ISSUER
+                     or claims.get("aud") != settings.JWT_AUDIENCE)
+    if (has_iss_aud or settings.JWT_REQUIRE_ISS_AUD) and wrong_iss_aud:
+        raise AuthError("Invalid or expired token")
 
     if claims.get("type") != expected_type:
         raise AuthError(f"Expected a {expected_type} token")
