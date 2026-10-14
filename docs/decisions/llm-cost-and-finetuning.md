@@ -89,122 +89,111 @@ gap-filler fails. Confirmed missing locally; production needs checking.
 
 ## 3. Should we train our own model?
 
-### Doing it NOW -- the case for
+Everything below is agreed between us. Points marked **(your call)** are ones
+Ayush raised and we both signed off on.
 
-| | Advantage |
-|---|---|
-| ❌ | Lower cost per call -- true per call, but a GPU costs ~$700/month whether used or not, and our bill is far below that |
-| ❌ | Less dependency on OpenAI and Anthropic -- real, but the chat path already fails over across three providers, so we are not single-sourced today |
-| ✅ | Our data never leaves our own servers |
-| ✅ | No surprise price rises or model retirements from outside |
-| ✅ | No rate limits imposed by someone else |
-| ✅ | Predictable monthly bill instead of a usage-based one |
+### Doing it NOW -- the good side
 
-### Doing it NOW -- the case against
+| | Advantage | How big |
+|---|---|---|
+| ✅ | **Our founders' data never leaves our own servers.** Nothing goes to an outside company | Big |
+| ✅ | **Nobody can raise our prices.** No outside company can change what we pay | Medium |
+| ✅ | **Nobody can retire our model.** Today an outside company can switch off a model we depend on | Medium |
+| ✅ | **No outside limits on how fast we run.** No rate limits set by someone else | Small |
+| ✅ | **The bill is the same every month.** Easier to plan than a usage bill | Small |
+| ❌ | Cheaper per question asked -- true per question, but a GPU costs about $700 a month whether anyone uses it or not, and our whole bill is well under that | Not real at our size |
+| ❌ | Less dependence on OpenAI and Anthropic **(your call)** -- a real goal, but chat already switches between three companies automatically, so we are not stuck with one today | Partly already solved |
 
-| | Disadvantage |
-|---|---|
-| ❌ | **Quality would drop.** An open model we can afford to host will not match Sonnet at picking the next question. That judgement is the product's whole selling point |
-| ❌ | **We have no right answers to learn from.** Zero rows of human quality feedback. We would be teaching a smaller model to copy Sonnet's output, mistakes included -- the ceiling is "slightly worse Sonnet" |
-| ❌ | **The numbers do not work at our size.** Break-even needs roughly 2,000+ diagnoses a month. We are nowhere near |
-| ❌ | **It goes stale.** Our question bank is ~7,200 questions and changes often. A trained model is frozen on training day |
-| ❌ | **It never ends.** Someone owns a GPU box, evals, and retraining, forever |
-| ❌ | **1-2 months of engineer time** that is not spent on the product |
-| ❌ | **We cannot prove it did not get worse**, because we have no eval set |
-| ❌ | We would still pay for OpenAI/Anthropic during the switchover, so costs rise first |
-| ❌ | We would be training on founders' business data -- a consent and privacy question, not just a technical one |
+### Doing it NOW -- the bad side
 
-### Doing it LATER -- the case for
+| | Disadvantage | How big |
+|---|---|---|
+| ❌ | **Ally would get worse at its main job (your call).** A model we can afford to run ourselves will not match Claude at picking the next question -- and that judgement is the whole product | Severe |
+| ❌ | **We have nothing to teach it with.** Not one person has marked an answer right or wrong. We would only be teaching a smaller model to copy Claude, mistakes included. The best we could reach is "a bit worse than Claude" | Severe |
+| ❌ | **We are far too small for the sums to work.** We would need roughly 2,000 finished diagnoses a month before a GPU is cheaper | Severe |
+| ❌ | **It would go out of date immediately.** Our question bank is about 7,200 questions and changes often. A trained model is frozen on the day we train it | Big |
+| ❌ | **The work never finishes.** Someone has to own the GPU, the testing, and retraining, forever | Big |
+| ❌ | **One to two months of an engineer** not spent on the product | Big |
+| ❌ | **We could not prove it had not got worse.** We have no test set to check against | Big |
+| ❌ | **Costs go UP first.** We would pay for the GPU and the outside models at the same time during the switch | Medium |
+| ❌ | **It raises a privacy question.** Training on founders' business information is a consent matter, not just a technical one | Medium |
 
-| | Advantage |
-|---|---|
-| ✅ | Open models keep getting better and cheaper; waiting costs nothing and the option improves |
-| ✅ | By then we would have real volume, so the sums could work |
-| ✅ | By then we could have collected human feedback -- the thing that makes training worth doing |
-| ✅ | We would have an eval set, so we could prove quality held |
-| ✅ | GPU rental keeps getting cheaper |
-| ✅ | We can do it one job at a time, starting with the cheapest and least risky, instead of all at once |
-| ✅ | Our routing table already makes swapping a model per job a database update, not a code change -- the groundwork is done |
+### Doing it LATER -- the good side
 
-### Doing it LATER -- the case against
+| | Advantage | How big |
+|---|---|---|
+| ✅ | **Waiting costs us nothing, and the option keeps improving.** Free models keep getting better and cheaper every few months | Big |
+| ✅ | **We would be big enough for the sums to work** | Big |
+| ✅ | **We could have collected real feedback by then** -- the thing that makes training worth doing at all | Big |
+| ✅ | **We would have a test set,** so we could prove quality held | Big |
+| ✅ | **GPUs keep getting cheaper** | Medium |
+| ✅ | **We could do one job at a time,** starting with the cheapest and safest, instead of betting everything at once | Medium |
+| ✅ | **The groundwork is already built.** Changing the model for any single job is a one-line database change, not a code rewrite | Medium |
+| ✅ | **We would know which job to train.** By then we will know exactly which job costs the most and is most repetitive | Medium |
 
-| | Disadvantage |
-|---|---|
-| ❌ | We stay exposed to outside price rises in the meantime |
-| ❌ | Founders' data keeps going to outside companies |
-| ❌ | The work gets bigger the more jobs we add first |
-| ❌ | If a provider drops a model we depend on, we scramble |
+### Doing it LATER -- the bad side
 
-## 4. What to do instead, best first
+| | Disadvantage | How big |
+|---|---|---|
+| ❌ | Outside companies can still raise prices on us in the meantime | Medium |
+| ❌ | Founders' data keeps going to outside companies | Medium |
+| ❌ | The job gets bigger the more places we add model calls | Medium |
+| ❌ | If a company drops a model we rely on, we have to scramble | Medium |
 
-### Tier 1 -- free, no quality risk at all
+## 4. The 20 things to do instead
 
-1. **Turn on prompt caching.** 90-97% of what we send is input, and most of
-   it is identical every call. Repeated text can bill at roughly a tenth.
-   Biggest single win available.
-2. **Stop re-sending the whole question bank.** We send ~2,938 tokens to pick
-   one question. Retrieve only the candidate questions for that stage and
-   send those. Cuts the bill and speeds up the answer.
-3. **Cache identical results.** Same answers in, same archetype out -- no
-   reason to pay twice.
-4. **Cache embeddings.** Never pay to embed the same text twice.
-5. **Fix failed and retried calls.** We pay for those and get nothing.
-6. **Set output limits properly.** We ask for far more room than we use.
+### Tier 1 -- free, and cannot hurt quality at all
+
+| # | What to do | Why |
+|---|---|---|
+| 1 | **Turn on prompt caching** | Almost everything we send is the same text every time. Repeating text can be billed at about one tenth. **Biggest single saving available** |
+| 2 | **Stop sending the whole question bank** | We send about 2,938 words-worth of text just to pick one question. Send only that stage's candidates. Cheaper AND faster for the founder |
+| 3 | **Remember answers we already paid for** | Same answers in means the same archetype out. No reason to pay twice |
+| 4 | **Remember embeddings we already paid for** | Never pay to process the same text twice |
+| 5 | **Fix calls that fail and retry** | We pay for those and get nothing back |
+| 6 | **Stop reserving more output room than we use** | We ask for far more space than the answer needs |
 
 ### Tier 2 -- cheap, very low risk
 
-7. **Use a cheaper model per job.** Our routing table already allows this
-   with one database update. The small jobs (dimension resolution, distress
-   detection, consistency) do not need a frontier model. `daily_quote_selection`
-   already runs on a small OpenAI model -- proof the mechanism works.
-8. **Batch anything nobody is waiting for.** Roughly half price. Internal
-   reports and background sweeps qualify.
-9. **Use rules where rules are enough.** Picking two of forty pre-written
-   dashboard lines does not need a model.
-10. **Combine several judgements into one call.** Consistency, distress and
-    interpretation could often be one request instead of three.
-11. **Lower the reasoning effort** on jobs where quality holds at a lower
-    setting. Measure per job rather than globally.
-12. **Skip the call when we are already confident.** If the rules-based
-    engines agree, do not pay a model to confirm it.
-13. **Use a smaller embedding model.** Retrieval quality is usually fine.
-14. **Give each plan a budget.** We already have the tables for this
-    (`plan_call_usage`, `daily_token_usage`) -- enforce them.
+| # | What to do | Why |
+|---|---|---|
+| 7 | **Put the small jobs on a cheaper model** | A one-line database change. Spotting distress or resolving a dimension does not need our best model. Daily quotes already run on a small model, so we know it works |
+| 8 | **Batch anything nobody is waiting for** | About half price. Background reports and overnight jobs qualify |
+| 9 | **Use plain rules where rules are enough** | Choosing two of forty pre-written dashboard lines does not need a model at all |
+| 10 | **Ask several things in one call** | Checking consistency, distress and meaning could be one question instead of three |
+| 11 | **Turn the thinking effort down where quality holds** | Measure job by job, not all at once |
+| 12 | **Skip the call when we are already sure** | If our own rule-based engines agree, do not pay a model to confirm it |
+| 13 | **Use a smaller model for search** | Search quality barely changes |
+| 14 | **Enforce a budget per plan** | We already have the tables to do this. We just are not using them |
 
-### Tier 3 -- the honest middle path on dependency
+### Tier 3 -- the real answer to the dependency worry **(your call)**
 
-15. **Self-host the embedding model.** Open embedding models match paid ones
-    closely, it is a commodity job, and it removes an outside dependency with
-    almost no quality risk. A small GPU or even CPU will do.
-16. **Self-host Whisper for voice.** Same argument -- open Whisper is the same
-    model family OpenAI sells. Quality parity, no reasoning risk.
+| # | What to do | Why |
+|---|---|---|
+| 15 | **Run our own search (embedding) model** | Free models match paid ones here. It is a simple, mechanical job |
+| 16 | **Run our own voice transcription** | The free Whisper is the same model family OpenAI sells us. Same quality |
+| 17 | **Keep the three-company switchover tested** | Already built. Means no single company can take us down |
 
-These two give a real cut in outside dependency **without touching the
-diagnosis engine**, which is where the quality risk actually lives. If the
-goal is "depend less on OpenAI", this is where to start -- not on the
-reasoning.
+**This is where to start if the real goal is depending less on OpenAI and
+Anthropic.** These two jobs are simple and interchangeable, so we cut the
+dependency **without touching the diagnosis engine**, which is where the
+quality risk actually lives. The reasoning is the last thing to move, not the
+first.
 
-17. **Keep the failover chain healthy and tested.** Three providers already
-    means no single company can take us down. That is most of the dependency
-    benefit, already built.
+### Tier 4 -- do these whatever else we decide
 
-### Tier 4 -- do this before any of the above
-
-18. **Build an eval set.** 20-30 cases where we know the right answer.
-    Without it we cannot prove any change -- cheap or expensive -- did not
-    quietly make Ally worse.
-19. **Start recording human feedback.** A thumbs up/down on a picked question
-    or a report section. This is the raw material for training later, and we
-    have none of it. Costs almost nothing to add now and cannot be
-    backfilled.
-20. **Log embeddings and voice** to the call log, so the cost figure is real.
+| # | What to do | Why |
+|---|---|---|
+| 18 | **Build a small test set** | 20 to 30 cases where we know the right answer. Without this we cannot prove ANY change -- cheap or expensive -- did not quietly make Ally worse |
+| 19 | **Start collecting thumbs up / thumbs down NOW** | On a picked question or a report section. **This cannot be added later for the past.** Every month we wait is a month of training material gone forever. It is also the only thing that would make training our own model worth doing one day |
+| 20 | **Record what search and voice cost us** | Neither is written down anywhere today, so every cost figure we have is too low |
 
 ## 5. The short version
 
-Do Tier 1 and Tier 2 now -- the bill drops sharply with no quality risk.
-Do Tier 3 (embeddings and voice) if reducing dependency is the real goal.
-Do Tier 4 regardless, because without it every other decision is a guess.
-
-Revisit training our own reasoning model when all three are true: 2,000+
-diagnoses a month, thousands of human-labelled examples, and an eval set
-that can prove quality held.
+- **Do Tier 1 and Tier 2 now.** The bill drops a lot and quality cannot suffer.
+- **Do Tier 3 if cutting dependency is the real goal.** Search and voice first,
+  reasoning last.
+- **Do Tier 4 no matter what.** Without it, every other decision here is a guess.
+- **Revisit training our own reasoning model** when all three are true:
+  2,000+ diagnoses a month, thousands of human-marked examples, and a test set
+  that can prove quality held.
