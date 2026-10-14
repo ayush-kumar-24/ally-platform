@@ -183,6 +183,12 @@ export function updateCoupon(couponId, payload) {
   return patch(`/admin/coupons/${couponId}`, payload);
 }
 
+/** Only for a coupon nobody has taken to checkout (`deletable` on the list
+ *  row). A used one answers 409: it is a payment record, so turn it off. */
+export function deleteCoupon(couponId) {
+  return del(`/admin/coupons/${couponId}`);
+}
+
 export function couponRedemptions(couponId, { limit = 200 } = {}) {
   return get(`/admin/coupons/${couponId}/redemptions`, { params: { limit } });
 }

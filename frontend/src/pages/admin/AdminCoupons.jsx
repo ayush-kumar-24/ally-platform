@@ -1,5 +1,6 @@
 /**
- * Coupons — create discount codes, watch them being claimed, switch them off.
+ * Coupons — create discount codes, watch them being claimed, switch them off,
+ * delete the ones nobody used.
  *
  * Two shapes of code, and the difference matters when you create one:
  *
@@ -13,8 +14,10 @@
  * only server-side; the forms are hidden for other roles as a convenience and
  * the backend rejects the request either way.
  *
- * There is no delete. A redeemed coupon is a financial record: deactivating
- * stops further use and keeps the history that explains a discounted payment.
+ * Delete is offered only for a coupon nobody has taken to checkout (the row's
+ * `deletable`). Once a payment names a coupon it is a financial record:
+ * deactivating stops further use and keeps the history that explains a
+ * discounted payment, and the server refuses the delete either way.
  */
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +27,7 @@ import {
   can,
   couponRedemptions,
   createCoupon,
+  deleteCoupon,
   listCoupons,
   updateCoupon,
 } from '../../services/admin';
@@ -400,6 +404,27 @@ export default function AdminCoupons() {
                               Turn off
                             </button>
                           )}
+                          {mayManage && c.deletable && (
+                            <button className="adm-btn adm-btn--sm adm-btn--danger" type="button"
+                                    disabled={busy}
+                                    onClick={() => setDialog({
+                                      title: `Delete ${c.code}?`,
+                                      body: <>Nobody has used this code, so nothing depends
+                                             on it. It is removed for good and anyone who
+                                             types it is told it does not exist.</>,
+                                      confirmLabel: 'Delete',
+                                      danger: true,
+                                      run: () => run(
+                                        () => deleteCoupon(c.coupon_id),
+                                        `${c.code} deleted.`)
+                                        .then(() => {
+                                          if (expanded === c.coupon_id) setExpanded(null);
+                                        })
+                                        .catch(() => {}),
+                                    })}>
+                              Delete
+                            </button>
+                          )}
                         </td>
                       </tr>
                       {expanded === c.coupon_id && (
@@ -454,6 +479,7 @@ export default function AdminCoupons() {
         title={dialog?.title}
         body={dialog?.body}
         confirmLabel={dialog?.confirmLabel}
+        danger={Boolean(dialog?.danger)}
         busy={busy}
         onConfirm={async () => { await dialog?.run(); setDialog(null); }}
         onCancel={() => setDialog(null)}

@@ -440,8 +440,11 @@ def reconcile_usage(admin: PanelAdmin = Depends(get_panel_admin),
 # because "how many of the first 100 are left" is a question support gets asked
 # and can answer without being able to mint discounts.
 #
-# There is no DELETE. A redeemed coupon is a financial record: deactivating it
-# stops further use and keeps the history that explains a discounted payment.
+# DELETE only removes a coupon nobody has taken to checkout -- a typo, a test
+# code, a launch offer that never went out. Once any payment names a coupon it
+# is a financial record: deactivating it stops further use and keeps the
+# history that explains a discounted payment, so that is the only way to
+# retire it.
 
 _MAX_BULK_CODES = 200
 
@@ -588,6 +591,33 @@ def update_coupon(coupon_id: int, payload: CouponUpdateRequest,
     return {"coupon_id": coupon_id, "updated": changed}
 
 
+@router.delete("/coupons/{coupon_id}", response_model=dict,
+               summary="Delete a coupon nobody has used (Super Admin only)")
+def delete_coupon(coupon_id: int, ip: str | None = Depends(client_ip),
+                  admin: PanelAdmin = Depends(get_panel_admin),
+                  service=Depends(get_panel_service),
+                  db: Session = Depends(get_db)) -> dict:
+    require(admin.role, Capability.MODIFY_SUBSCRIPTION)
+    repo = _coupon_repo(db)
+    coupon = repo.get_by_id(coupon_id)
+    if coupon is None:
+        raise AppError(f"No coupon with id {coupon_id}.", status_code=404)
+    if not repo.delete_if_unused(coupon_id):
+        raise AppError(f"{coupon.code} has been used at checkout, so it stays as the "
+                       "record of those payments. Turn it off instead.", status_code=409)
+    # Audited with the terms, not just the id: the row is gone, and this is
+    # the only place left that says what the code was worth.
+    service.audit.record(admin=admin, action="coupon.delete",
+                         resource=f"coupon:{coupon_id}", ip_address=ip,
+                         old_value={"code": coupon.code,
+                                    "discount_type": coupon.discount_type,
+                                    "discount_value": coupon.discount_value,
+                                    "trial_days": coupon.trial_days})
+    logger.info("admin: coupon deleted", extra={"admin_id": admin.admin_id,
+                                                "coupon_id": coupon_id, "code": coupon.code})
+    return {"coupon_id": coupon_id, "code": coupon.code, "deleted": True}
+
+
 @router.get("/coupons/{coupon_id}/redemptions", response_model=dict,
             summary="Who redeemed a coupon and when")
 def coupon_redemptions(coupon_id: int, limit: int = Query(default=200, ge=1, le=1000),
@@ -651,4 +681,7 @@ def _coupon_row(r: dict) -> dict:
         "pending_count": pending,
         "remaining": None if cap is None else max(0, cap - confirmed - pending),
         "discount_given_inr": int(r["discount_given_inr"] or 0),
+        # Mirrors delete_if_unused, so the panel only offers Delete where the
+        # server will accept it. The server still decides.
+        "deletable": int(r.get("redemption_rows") or 0) == 0,
     }
