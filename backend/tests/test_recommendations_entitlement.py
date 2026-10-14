@@ -168,3 +168,15 @@ def test_the_share_route_is_deliberately_untouched():
         encoding="utf-8")
     shared = source.split("def shared_report(", 1)[1].split("@", 1)[0]
     assert "_visible_to" not in shared
+
+
+def test_the_action_plan_endpoint_is_gated_too():
+    """`/action-plan` explains how to carry out the recommended steps, which is
+    the same feature seen from the side. Gating `/recommendations` and leaving
+    this one open would hand an unentitled founder the method for every step --
+    more than the endpoint named after the feature returns, not less."""
+    from app.api.v1.reports import routes
+
+    source = __import__("pathlib").Path(routes.__file__).read_text(encoding="utf-8")
+    block = source.split('@router.get("/{report_id}/action-plan"', 1)[1][:400]
+    assert "require_recommendations" in block

@@ -1,6 +1,7 @@
 /* Recommendations — same hero language as Vision/Journey/Achievements/Goals,
-   then a numbered list of the founder's real diagnosis recommendations.
-   No per-item tags/scores -- see RecommendationsPage.jsx's docstring for why. */
+   then one card per next step carrying the method behind it. The numbers match
+   the Next-steps page item for item; see RecommendationsPage.jsx for the split
+   and for why there are still no per-item scores. */
 
 .rcm-page { padding: 18px 24px 64px; max-width: 1000px; margin: 0 auto; }
 
@@ -34,9 +35,64 @@
 }
 
 .rcm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 26px; }
-.rcm-item { display: flex; gap: 18px; padding-bottom: 26px; border-bottom: 1px solid var(--color-bd, #e7e0d6); }
+.rcm-item { display: block; padding-bottom: 26px; border-bottom: 1px solid var(--color-bd, #e7e0d6); }
 .rcm-item:last-child { border-bottom: none; padding-bottom: 0; }
 .rcm-num { font-family: var(--font-display); font-size: 13px; font-weight: 800; color: var(--color-emerald, #10B981); flex-shrink: 0; padding-top: 2px; }
+
+/* The steps inside one job. Tags sit above them and the methods below, so the
+   numbers are the only thing repeating -- which is the point of grouping. */
+.rcm-steps { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.rcm-steps > li { display: flex; gap: 14px; align-items: flex-start; }
+.rcm-step-body { flex: 1; min-width: 0; }
+
+/* The method sits under its own step, indented with it, so the pairing is
+   unmistakable -- this step, this thing to do. */
+.rcm-step-method { margin-top: 9px; padding: 10px 13px; }
+.rcm-step-method .rcm-src { margin-left: 0; display: block; margin-top: 5px; }
 .rcm-body p { margin: 0 0 14px; font-size: 15px; line-height: 1.5; font-weight: 600; color: var(--color-forest, #1B4332); }
 .rcm-discuss { padding: 9px 16px; font-size: 12.5px; }
 .rcm-discuss svg { width: 14px; height: 14px; }
+
+/* --- one card per next step: the move, what kind it is, and the method --- */
+
+.rcm-body .rcm-step { margin: 0; }
+
+.rcm-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.rcm-body > .rcm-tags { margin-bottom: 12px; }
+.rcm-kind, .rcm-focus {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+  padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+}
+/* Two states, two colours: a confirm is a check to run before acting and a
+   solve is the change itself, so they must not read as the same instruction. */
+.rcm-kind.is-solve { background: rgba(16,185,129,.14); color: #0b6a52; }
+.rcm-kind.is-confirm { background: rgba(180,132,47,.14); color: #8a5a12; }
+.rcm-focus { background: var(--color-ivory-2, #fbf7f2); color: var(--color-muted, #556458); border: 1px solid var(--color-bd, #e7e0d6); }
+
+.rcm-methods { margin: 0 0 16px; }
+.rcm-methods-head {
+  margin: 0 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--color-muted-2, #8a958b);
+}
+/* The group label carries the provenance: curated methods say nothing extra,
+   generated ones say so plainly rather than being dressed as reviewed. */
+.rcm-src {
+  margin-left: 8px; text-transform: none; letter-spacing: 0; font-weight: 600;
+  font-size: 10.5px; color: var(--color-clay, #b7895f);
+}
+.rcm-methods ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rcm-method {
+  padding: 11px 14px; border-radius: 12px;
+  background: var(--color-ivory-2, #fbf7f2); border: 1px solid var(--color-bd, #e7e0d6);
+}
+/* Dashed, not solid: the same card, visibly provisional. */
+.rcm-method.is-ally { border-style: dashed; background: transparent; }
+.rcm-method-name { display: block; font-size: 13.5px; font-weight: 700; color: var(--color-forest, #1B4332); }
+.rcm-method-brief { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.55; color: var(--color-muted, #556458); }
+
+/* Beats `.rcm-body p` on specificity on purpose -- that rule is the step
+   itself (15px, semibold), and this line is a note about an absence. */
+.rcm-body .rcm-none {
+  margin: 0 0 16px; font-size: 12.5px; line-height: 1.6;
+  color: var(--color-muted-2, #8a958b); font-weight: 400;
+}

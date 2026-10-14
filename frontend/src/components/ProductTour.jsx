@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { getOverview, markTourSeen } from '../services/dashboard';
 import { prefersReducedMotion } from '../services/motion';
+import { appZoom } from '../utils/appFit';
 
 /* The tour runs once the diagnosis is done, so it is the first time a founder
    sees the whole product rather than the one screen they were sent to. It now
@@ -109,7 +110,7 @@ export default function ProductTour() {
     setStepIndex(0);
     setPopShow(false);
 
-    const mobile = window.innerWidth <= 767;
+    const mobile = window.innerWidth <= 1100;   /* the sidebar is a drawer up to 1100px (platform.css) */
     restoreRef.current = { collapsed: sidebarCollapsed, wasOpen: sidebarOpen };
     if (mobile) {
       openSidebar();
@@ -137,12 +138,18 @@ export default function ProductTour() {
       return;
     }
     // Union of every target, so a multi-item stop gets one box around the lot.
+    /* Measured in screen pixels, placed in page pixels: with the app scaled to
+       the screen (utils/appFit.js) the two differ by the zoom, and the
+       spotlight would land beside the item it is meant to circle. */
+    const z = appZoom();
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
     const boxes = targets.map((t) => t.getBoundingClientRect());
     const r = {
-      left: Math.min(...boxes.map((b) => b.left)),
-      top: Math.min(...boxes.map((b) => b.top)),
-      right: Math.max(...boxes.map((b) => b.right)),
-      bottom: Math.max(...boxes.map((b) => b.bottom)),
+      left: Math.min(...boxes.map((b) => b.left)) / z,
+      top: Math.min(...boxes.map((b) => b.top)) / z,
+      right: Math.max(...boxes.map((b) => b.right)) / z,
+      bottom: Math.max(...boxes.map((b) => b.bottom)) / z,
     };
     r.width = r.right - r.left;
     r.height = r.bottom - r.top;
@@ -159,12 +166,12 @@ export default function ProductTour() {
     const gap = 16;
     let left = r.right + gap;
     let top = r.top + r.height / 2 - ph / 2;
-    if (left + pw > window.innerWidth - 12) {
+    if (left + pw > vw - 12) {
       left = r.left;
       top = r.bottom + gap;
     }
-    left = Math.max(12, Math.min(left, window.innerWidth - pw - 12));
-    top = Math.max(12, Math.min(top, window.innerHeight - ph - 12));
+    left = Math.max(12, Math.min(left, vw - pw - 12));
+    top = Math.max(12, Math.min(top, vh - ph - 12));
     setPopStyle({ transform: 'none', left, top });
   };
 

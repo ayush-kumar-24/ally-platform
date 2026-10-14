@@ -247,7 +247,7 @@ export default function FounderDnaChat() {
               desc: "In your own words, plus a few follow-ups. Ally quotes this back in your report — and then shows you whether the answers actually agree with it.",
             },
             {
-              step: 'Then · ~20 min',
+              step: 'Then · ~21 min',
               title: 'Ally examines the business',
               desc: "A structured diagnosis across revenue, market, product, team and operations — tracing symptoms back to what's actually causing them.",
             },

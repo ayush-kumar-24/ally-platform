@@ -21,6 +21,9 @@ from dataclasses import replace
 from app.api.v1.entitlement_gates import require_recommendations, require_reports
 from app.core.container import container
 from app.plans.catalog import Feature
+from app.api.v1.reports.action_plan import (
+    build_action_plan, ensure_action_methods, has_pending_work,
+)
 from app.api.v1.reports.document import build_report_document
 from app.api.v1.reports.dna_summaries import (
     current_reads, current_summaries, ensure_dna_reads, ensure_dna_summaries,
@@ -36,8 +39,8 @@ from app.api.v1.reports.pdf_delivery import (
 from app.api.v1.reports.repository import reports_repository
 from app.core.config import settings
 from app.api.v1.reports.schemas import (
-    InsightsView, ReportView, SectionOut, SectionSlice, ShareCreated, ShareOut,
-    SharedReportView, SharedSection,
+    ActionPlanView, InsightsView, ReportView, SectionOut, SectionSlice,
+    ShareCreated, ShareOut, SharedReportView, SharedSection,
 )
 from app.core.logger import logger
 from app.db.session import (
@@ -365,22 +368,42 @@ def full_report(
     )
 
 
-def _fill_dna_summaries(report_id: int, founder_uuid: str) -> None:
+def _background_report(db: Session, report_id: int, founder_uuid) -> FounderReport | None:
+    """The report, read from a background session that can actually see it.
+
+    THE RLS CONTEXT IS THE POINT. Production connects as `ally_app`, for which
+    row-level security is on, and `founder_reports` is one of the tables
+    migration d91c6e4b72aa covers. A session with no founder context set sees
+    ZERO ROWS on it -- not an error, just nothing -- so `db.get(FounderReport,
+    id)` in a fresh background session returns None and the whole fill does
+    nothing, silently, forever.
+
+    Invisible in dev and CI, which connect as `postgres` and bypass RLS
+    entirely: every test passes and the feature never runs in production. That
+    is exactly what happened to the action-plan methods and the Founder DNA
+    previews -- both landed, both looked correct, and neither had ever
+    generated anything live.
+
+    The founder's own context rather than admin: the request that scheduled
+    this had a founder and already proved they own this report, so binding
+    their identity is the least-privilege way to say so.
+    """
+    if founder_uuid is None:
+        return None
+    set_founder_rls_context(db, str(founder_uuid))
+    return db.get(FounderReport, report_id)
+
+
+def _fill_dna_summaries(report_id: int, founder_uuid) -> None:
     """Generate this report's card previews, after its response has been sent.
 
     Its own session: the request's is closed by the time a background task runs.
     Never raises -- ensure_dna_summaries swallows everything already, and a
     failure here must not reach the founder, who has their page.
-
-    The founder's own RLS context, set on the new session: without it, as
-    ally_app, the report row is invisible and this task silently did nothing
-    (and the encrypted DNA could not be read or written back). The founder's,
-    not the admin context -- least privilege for a task acting for one founder.
     """
     db = SessionLocal()
-    set_founder_rls_context(db, founder_uuid)
     try:
-        report = db.get(FounderReport, report_id)
+        report = _background_report(db, report_id, founder_uuid)
         if report is not None:
             # Reads FIRST: the card leads with the read and the summary is the
             # evidence under it, and a dimension with no read has no card at
@@ -441,7 +464,7 @@ def founder_dna(report_id: int, background: BackgroundTasks,
         section = SectionOut(key=section.key, heading=section.heading,
                              prose=section.prose, facts=facts)
     if pending_dimensions(report) or pending_reads(report):
-        background.add_task(_fill_dna_summaries, report.report_id, str(founder.user_id))
+        background.add_task(_fill_dna_summaries, report.report_id, founder.user_id)
     return SectionSlice(report_id=report_id, section=section)
 
 
@@ -472,6 +495,54 @@ def recommendations(report_id: int, founder: Founder = Depends(get_founder_recor
     would return a success that means failure."""
     n = _build_narrative(db, _owned_report(db, founder, report_id))
     return SectionSlice(report_id=report_id, section=_section(n, "priority_actions"))
+
+
+def _fill_action_methods(report_id: int, founder_uuid) -> None:
+    """Generate methods for this report's uncovered steps, after its response.
+
+    Its own session: the request's is closed by the time a background task
+    runs. Never raises -- ensure_action_methods swallows everything already,
+    and a failure here must not reach the founder, who has their page.
+    """
+    db = SessionLocal()
+    try:
+        report = _background_report(db, report_id, founder_uuid)
+        if report is not None:
+            ensure_action_methods(db, report)
+    except Exception as exc:  # noqa: BLE001 -- a cache fill, off the request
+        logger.warning("action-plan method task failed for report %s: %s", report_id, exc)
+    finally:
+        db.close()
+
+
+@router.get("/{report_id}/action-plan", response_model=ActionPlanView,
+            dependencies=[Depends(require_recommendations)])
+def action_plan(report_id: int, background: BackgroundTasks,
+                founder: Founder = Depends(get_founder_record),
+                db: Session = Depends(get_db)) -> ActionPlanView:
+    """How to reach each of the founder's next steps.
+
+    Same entitlement as `/recommendations` and for the same reason: the next
+    steps themselves are the diagnosis talking, but being told the method to
+    carry one out is Feature.RECOMMENDATIONS. Gating one and not the other
+    would make this the other door into the same thing.
+
+    Reads the report row directly rather than the narrative: the plan needs the
+    stored action lists and the interventions behind them, and nothing the
+    narrator produces.
+
+    GENERATED METHODS ARE NOT WRITTEN HERE. Steps the intervention library has
+    no method for are filled by a model AFTER this response, exactly as the
+    Founder DNA previews are -- an LLM call on a 25-second timeout in front of
+    a page is what cost /app/founder-dna ten seconds a view. First view shows
+    the curated methods and, for the rest, the honest line saying there is
+    none; the next view picks up what was generated.
+    """
+    report = _owned_report(db, founder, report_id)
+    groups = build_action_plan(db, report)
+    if has_pending_work(report, groups):
+        background.add_task(_fill_action_methods, report.report_id, founder.user_id)
+    return ActionPlanView(report_id=report_id, groups=groups)
 
 
 @router.get("/{report_id}/document", response_class=HTMLResponse)

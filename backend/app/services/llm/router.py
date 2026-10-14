@@ -43,11 +43,20 @@ class LLMTask:
     #: neighbouring task.
     DAILY_QUOTE_SELECTION = "daily_quote_selection"
 
+    #: How to carry out a next step the intervention library has no method for
+    #: -- the Recommendations page's gap filler. Its own task because it writes
+    #: short method names and one-line briefs from a single step and nothing
+    #: else: no founder answers, no root causes, no report. The cheapest useful
+    #: judgement after the quote pick, and routed on its own merits rather than
+    #: inheriting the report narrator's model.
+    ACTION_PLAN_METHOD = "action_plan_method"
+
     ALL = (
         ANSWER_INTERPRETATION, NEXT_QUESTION_SELECTION, DISTRESS_DETECTION,
         DIAGNOSIS_REASONING, ANSWER_CONSISTENCY, ARCHETYPE_ASSIGNMENT, REPORT_NARRATIVE,
         FIRST_IMPRESSION, FOUNDER_DNA_DIMENSION_RESOLUTION,
         SUPPORT_ROUTING, SUPPORT_ANSWER, DAILY_QUOTE_SELECTION,
+        ACTION_PLAN_METHOD,
     )
 
 

@@ -7,7 +7,7 @@ export default function Expectation() {
     <section className="view j-stage active exp" id="v-expectation">
       <div className="j-inner">
         <div className="j-eye">How it works</div>
-        <h1 className="j-title">How the next 20 minutes work</h1>
+        <h1 className="j-title">How the next 21 minutes work</h1>
         <p className="j-sub" style={{ marginBottom: '28px' }}>
           Three simple phases to get you from uncertainty to clarity.
         </p>
@@ -38,7 +38,7 @@ export default function Expectation() {
       </div>
 
       <div className="j-bar on" id="jBar" style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}>
-        <span className="jb-note" id="jbNote">About 20 minutes — a conversation, not a form.</span>
+        <span className="jb-note" id="jbNote">About 21 minutes — a conversation, not a form.</span>
         <div className="spacer"></div>
         <button
           className="btn btn-em"

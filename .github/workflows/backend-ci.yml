@@ -124,6 +124,120 @@ jobs:
       - name: Build Docker image
         run: docker build -t ally-backend-ci .
 
+  # ---------------------------------------------------------------------------
+  backend-tests:
+    name: Backend Test Suite
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        # pgvector, not plain postgres: the first migration to run is
+        # CREATE EXTENSION vector, and the stock image does not carry it.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
+      # psql wants a plain libpq URL; the +psycopg suffix is SQLAlchemy's.
+      PSQL_URL: postgresql://ci:ci@localhost:5432/ci
+      SECRET_KEY: ci-only-secret-key
+      ENVIRONMENT: development
+      AUTH_PROVIDER: dev
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install psql client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+
+      # The procedure in backend/docs/RESTORE.md, step for step. Running it here
+      # means the documented rebuild is exercised on every push instead of being
+      # trusted -- it had in fact stopped working, and this job is what catches
+      # that happening again.
+      - name: Build the database (schema up to the seed gate)
+        run: alembic upgrade c6a4e83f19d7
+
+      - name: Load pre-gate reference data
+        run: |
+          for f in data/reference/00*.sql; do
+            echo "  $f"
+            psql "$PSQL_URL" -q -v ON_ERROR_STOP=1 \
+              -c "set session_replication_role=replica;" -f "$f"
+          done
+
+      - name: Finish the migrations
+        run: alembic upgrade head
+
+      # The six tables the migrations are AHEAD of the snapshot on, skipped --
+      # this is the stopgap RESTORE.md documents under "The stopgap, and what
+      # it costs", not an invention of this file.
+      #
+      # Step 4 of the rebuild does `delete from <table>` and reloads from a
+      # snapshot last taken 2026-09-17. Everything seeded after that date is
+      # destroyed by the reload. For the question bank that is not a subtlety:
+      # 18_questions.sql writes 19 columns and the live table has 26, so the
+      # reload silently NULLs min_team_size, max_team_size, requires_trading,
+      # requires_operating_role, requires_multiple_locations and
+      # industry_relevance -- every gating column the engine uses to decide
+      # who gets asked what. A solo founder gets the questions written for a
+      # company with a leadership team, and nothing errors, because the gates
+      # fail open by design.
+      #
+      # Measured on this suite: loading the snapshot as documented gives 3,340
+      # questions, 0 with a team size, and 4 industries, and 29 tests fail.
+      # Skipping these six gives 5,360 questions, 569 sized, 30 industries,
+      # and 5 fail. The skipped files are not dropped data -- the migrations
+      # seed those tables more completely than the snapshot holds them.
+      #
+      # THIS IS NOT THE FIX. RESTORE.md is explicit that the only real fix is
+      # re-running the dump against the live database, which has both sets
+      # reconciled and would need no skip list at all. Until that happens this
+      # job tests against a database that is good enough to exercise the
+      # engine and not good enough to judge a recommendation -- and the five
+      # remaining failures are exactly that gap, left failing rather than
+      # silenced, so re-running the dump stays visibly overdue.
+      - name: Load the reference dump
+        run: |
+          skip="industries problems root_causes interventions questions question_tag_mapping"
+          for f in data/reference/[0-9][0-9]_*.sql; do
+            t=$(basename "$f" .sql | sed 's/^[0-9]*_//')
+            case " $skip " in *" $t "*) echo "  skip $t (migrations are ahead)"; continue;; esac
+            echo "  $t"
+            psql "$PSQL_URL" -q -v ON_ERROR_STOP=1 \
+              -c "set session_replication_role=replica;" \
+              -c "delete from \"$t\";" -f "$f"
+          done
+
+      - name: Run the test suite
+        run: pytest -q
+
   crypto-postgres:
     # founder_data_keys against a real PostgreSQL: the migration, its
     # constraints, RLS as the ally_app runtime role, and the key repository's

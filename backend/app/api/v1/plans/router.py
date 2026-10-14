@@ -78,7 +78,7 @@ def catalog() -> dict:
 TRIAL_WARNING_DAYS = 3
 
 
-def _trial_status(expires_at) -> dict | None:
+def _trial_status(expires_at, tier=None) -> dict | None:
     """The founder's trial position, or None when they are not on one.
 
     Returned by the server rather than derived in the browser: `days_remaining`
@@ -88,9 +88,28 @@ def _trial_status(expires_at) -> dict | None:
 
     `has_expired` is deliberate as well -- an expired trial and a spent balance
     both show 0 credits, and the frontend cannot tell them apart from the number.
+
+    A PAID PLAN IS NEVER ON A TRIAL, whatever the date says. The date is
+    `founders.credits_expires_at`, which is not a trial field at all: it is the
+    monthly credit period end, stamped `add_month(now)` every time credits are
+    granted (credits/expiry.py), so every founder carries one -- subscribers
+    included. Read as a trial it says a paying founder's trial expired the
+    moment their credit month lapsed, and AllyChat renders exactly that:
+
+        Free trial ended - upgrade to keep chatting
+
+    shown on 2026-10-13 to a founder whose own billing page read "Ally Pro,
+    your subscription is active" with 8,000 tokens a day untouched. Telling a
+    paying customer to upgrade is the worst direction for this to be wrong in.
+
+    Scoped to the tier rather than rewired onto `subscriptions.status`: the
+    free tier's credit period genuinely IS the end of their free allowance, so
+    that reading stays. Only the paid case was wrong.
     """
     if expires_at is None:
-        return None                      # paid tiers and anything unstamped
+        return None                      # anything unstamped
+    if tier is not None and get_plan(tier).is_paid:
+        return None                      # paying: a credit cycle, not a trial
     now = datetime.now(timezone.utc)
     # Ceiling, not floor: with 0.4 days left a founder has "1 day", not "0 days"
     # while still being able to use the product.
@@ -118,18 +137,26 @@ def _subscription(db: Session, founder: Founder) -> dict | None:
     Newest row wins: a founder who upgrades gets a second active row, and the
     one they are on is the one they just bought.
     """
+    # Autopay subscriptions are live in 'trial' too, and stay worth showing
+    # after a cancel until the access already paid for runs out -- the founder
+    # needs to see "Pro until 14 Oct, autopay off", not nothing.
     row = db.execute(
         text(
             "SELECT plan_type, status, billing_cycle, started_at, expires_at, "
-            "       cancelled_at "
+            "       cancelled_at, trial_ends_at, amount_inr, "
+            "       gateway_subscription_id IS NOT NULL AS autopay "
             "FROM subscriptions "
-            "WHERE founder_id = :fid AND status = 'active' "
+            "WHERE founder_id = :fid AND (status IN ('active', 'trial') "
+            "   OR (gateway_subscription_id IS NOT NULL "
+            "       AND status IN ('cancelled', 'halted') AND expires_at > now())) "
             "ORDER BY started_at DESC, subscription_id DESC LIMIT 1"
         ),
         {"fid": founder.founder_id},
     ).mappings().first()
     if row is None:
         return None
+    autopay = bool(row["autopay"])
+    autopay_on = autopay and row["status"] in ("active", "trial")
     return {
         "plan_type": row["plan_type"],
         "status": row["status"],
@@ -139,6 +166,13 @@ def _subscription(db: Session, founder: Founder) -> dict | None:
         # must show "one-time purchase" there rather than inventing a date.
         "renews_at": row["expires_at"],
         "cancelled_at": row["cancelled_at"],
+        # Autopay: whether it will charge again, when, and how much.
+        "autopay": autopay,
+        "autopay_active": autopay_on,
+        "trial_ends_at": row["trial_ends_at"] if row["status"] == "trial" else None,
+        "next_charge_at": row["expires_at"] if autopay_on else None,
+        "next_charge_inr": int(row["amount_inr"] or 0) if autopay_on else None,
+        "access_until": row["expires_at"],
     }
 
 
@@ -169,7 +203,7 @@ def my_entitlements(founder: Founder = Depends(get_founder_record),
     # ORM object. `getattr(founder, "credits_expires_at", None)` looks like it
     # works and silently returns None for everyone, which is how this shipped
     # returning trial: null for founders who definitely had an expiry.
-    _, trial_expires_at = _plan_context(db, founder.founder_id)
+    tier, trial_expires_at = _plan_context(db, founder.founder_id)
     e = service.entitlements(founder.founder_id, getattr(founder, "plan_type", None))
     return {
         "founder_id": e.founder_id,
@@ -184,7 +218,7 @@ def my_entitlements(founder: Founder = Depends(get_founder_record),
         "free_calls_used": e.free_calls_used,
         "free_calls_remaining": e.free_calls_remaining,
         "call_price_inr": e.call_price_inr,
-        "trial": _trial_status(trial_expires_at),
+        "trial": _trial_status(trial_expires_at, tier),
         "diagnosis_usage": _diagnosis_usage(db, founder),
         "subscription": _subscription(db, founder),
     }

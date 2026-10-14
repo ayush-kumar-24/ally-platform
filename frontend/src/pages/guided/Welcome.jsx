@@ -94,11 +94,11 @@ export default function Welcome() {
             Good to meet you, <em data-ff="true">{firstName}</em>.
           </h1>
           <p className="j-sub wc-sub">
-            I'm Ally. Here's how the next ~20 minutes work — a conversation, not a form. We'll get to real clarity together.
+            I'm Ally. Here's how the next ~21 minutes work — a conversation, not a form. We'll get to real clarity together.
           </p>
           
           <div className="wc-expect" aria-hidden="true">
-            <span>~20 minutes</span>
+            <span>~21 minutes</span>
             <span>A conversation, not a form</span>
             <span>Clarity you keep</span>
           </div>
@@ -218,7 +218,7 @@ export default function Welcome() {
         </div>
 
         <div className="j-bar on" id="jBar" style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}>
-          <span className="jb-note" id="jbNote">About 20 minutes — a conversation, not a form.</span>
+          <span className="jb-note" id="jbNote">About 21 minutes — a conversation, not a form.</span>
           <div className="spacer"></div>
           <button 
             className="btn btn-em cta-pulse" 
@@ -243,7 +243,7 @@ export default function Welcome() {
             <div className="modal-points">
               <div className="modal-point">
                 <span className="modal-point-ic">✓</span>
-                <span>Your responses are private, encrypted, and never shared with external parties.</span>
+                <span>Your responses are private and encrypted.</span>
               </div>
               <div className="modal-point">
                 <span className="modal-point-ic">✓</span>

@@ -30,7 +30,6 @@ from typing import Any
 
 from app.core.logger import error_fields, logger
 from app.coupons.service import CouponService
-from app.credits.models import CreditOperation
 from app.credits.service import CreditService
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
@@ -64,11 +63,6 @@ def _one_month_after(start: datetime) -> datetime:
     last_day = monthrange(year, month)[1]
     return start.replace(year=year, month=month, day=min(start.day, last_day))
 
-# Credit grants triggered by a real payment are not an admin action -- same
-# system-initiated sentinel app/plans/service.py and app/plans/reconciliation.py
-# already use for a non-admin credit_transactions row.
-_SYSTEM_ADMIN_ID = 0
-
 
 class PaymentService:
     def __init__(
@@ -78,6 +72,7 @@ class PaymentService:
         credits: CreditService,
         *,
         coupons: CouponService | None = None,
+        subscriptions=None,
         clock=None,
     ):
         self.gateway = gateway
@@ -86,6 +81,9 @@ class PaymentService:
         # Optional so every existing construction of this service keeps
         # working; a checkout that passes no code never touches it.
         self.coupons = coupons
+        # SubscriptionService, for autopay events; None keeps the one-time
+        # checkout working exactly as before.
+        self.subscriptions = subscriptions
         self._now = clock or (lambda: datetime.now(timezone.utc))
 
     # --- founder-initiated ---------------------------------------------------
@@ -114,6 +112,11 @@ class PaymentService:
             # payment row, because the last slot of a capped code can be taken
             # between this line and that one.
             quote = self.coupons.quote(code=coupon_code, tier=tier, founder_id=founder_id)
+            if getattr(quote, "trial_days", None):
+                # Refused before an order exists: a trial code priced as a
+                # one-time discount would sell a month for the trial fee.
+                from app.coupons.errors import CouponStartsTrialError
+                raise CouponStartsTrialError(quote.code)
             discount_inr = quote.discount_inr
 
         charge_inr = list_amount_inr - discount_inr
@@ -263,6 +266,17 @@ class PaymentService:
         event = payload.get("event")
         entity = ((payload.get("payload") or {}).get("payment") or {}).get("entity") or {}
 
+        # Autopay: the subscription events drive the lifecycle. The payment
+        # events Razorpay ALSO sends for a subscription's charges carry an
+        # order id this app never created, so they must not reach the
+        # one-time-order path below (which would log them as unknown orders).
+        if str(event).startswith("subscription."):
+            if self.subscriptions is None:
+                return WebhookResult(outcome=WebhookOutcome.IGNORED_EVENT)
+            return self.subscriptions.handle_event(str(event), payload)
+        if entity.get("subscription_id") or entity.get("invoice_id"):
+            return WebhookResult(outcome=WebhookOutcome.IGNORED_EVENT)
+
         if event == "payment.captured":
             return self._grant_for_captured(entity)
         if event == "payment.failed":
@@ -370,10 +384,13 @@ class PaymentService:
 
         if plan.monthly_credits:
             try:
-                self.credits.adjust(
-                    payment.founder_id, admin_id=_SYSTEM_ADMIN_ID, operation=CreditOperation.ADD,
-                    amount=plan.monthly_credits,
-                    reason=f"{plan.name} plan payment captured ({gateway_payment_id})",
+                # Starts the PERIOD, not a one-off lump. adjust(ADD) moved a
+                # number and told the account nothing about next month;
+                # settlement only renews once credits_renewal_date has passed,
+                # and nothing wrote one -- so credits bought with a payment
+                # expired a month later and never returned.
+                self.credits.start_plan_period(
+                    payment.founder_id, plan.monthly_credits,
                 )
             except Exception as exc:  # noqa: BLE001 -- the plan grant above must still stand
                 # The plan itself is already granted and committed -- a credit

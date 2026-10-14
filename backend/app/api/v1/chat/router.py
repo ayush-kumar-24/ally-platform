@@ -83,12 +83,17 @@ stream_rate_limit = founder_rate_limit(
     "/message",
     response_model=ApiChatResponse,
     summary="Send a chat message",
-    # chat_gate (below) enforces plan/credit limits, but only when
-    # PLAN_ENFORCEMENT_ENABLED is on -- with it off (the documented default),
-    # message_rate_limit is the only ceiling on how fast one account can drive
-    # LLM spend, and require_ai_processing_allowed_for_id is what makes the
-    # Privacy Center's "Restrict processing" / "Withdraw consent" actually
-    # stop new AI processing rather than just recording that it was asked to.
+    # chat_gate (below) enforces plan/credit limits whenever
+    # PLAN_ENFORCEMENT_ENABLED is on, which is the default (config.py, changed
+    # 2026-08-16 so a deploy that forgets the env var still gets the gate).
+    # This comment said the opposite until 2026-10-12, and a test suite written
+    # against the old wording spent weeks returning 402 instead of 200.
+    #
+    # With it explicitly off, message_rate_limit is the only ceiling on how
+    # fast one account can drive LLM spend, and require_ai_processing_allowed_
+    # for_id is what makes the Privacy Center's "Restrict processing" /
+    # "Withdraw consent" actually stop new AI processing rather than just
+    # recording that it was asked to.
     dependencies=[Depends(message_rate_limit), Depends(require_ai_processing_allowed_for_id)],
 )
 def post_message(

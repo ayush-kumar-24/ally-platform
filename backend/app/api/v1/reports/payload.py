@@ -296,7 +296,13 @@ class ReportPayload:
             return None
 
 
-def _actions(raw) -> tuple[ActionItem, ...]:
+def action_items(raw) -> tuple[ActionItem, ...]:
+    """Read one of founder_reports' stored action lists into ActionItems.
+
+    Public because the action-plan view reads the same two columns off the
+    report row without assembling the whole payload -- it needs the actions and
+    nothing else, and build_report_payload is a dozen queries wide.
+    """
     out: list[ActionItem] = []
     for a in raw or []:
         if not isinstance(a, dict):
@@ -534,8 +540,8 @@ def build_report_payload(db: Session, report) -> ReportPayload:
         dimension_summaries=dimension_summaries,
         stated_symptom=stated_symptom, symptom_probes=symptom_probes,
         top_root_causes=top_root_causes,
-        confirm_actions=_actions(report.confirm_actions),
-        solve_actions=_actions(report.solve_actions),
+        confirm_actions=action_items(report.confirm_actions),
+        solve_actions=action_items(report.solve_actions),
         category_risk_scores=dict(sess.get("category_risk_scores") or {}),
         diagnosis_answers=int(sess.get("questions_answered_count") or 0),
         strength_evidence=_strength_evidence(db, report),

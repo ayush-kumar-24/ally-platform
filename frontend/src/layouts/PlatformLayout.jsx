@@ -13,7 +13,9 @@ import { TITLES as ROUTE_TITLES } from '../components/RouteTitle';
 import { greetingNow } from '../utils/helpers';
 import { getOverview } from '../services/dashboard';
 import { loadVision } from '../services/vision';
+import { getEngagement } from '../services/achievements';
 import { firstSafe } from '../utils/looksLikeToken';
+import { startAppFit } from '../utils/appFit';
 import {
   IconDashboard,
   IconCreditCard,
@@ -133,11 +135,20 @@ const NAV_GROUPS = [
          instead of redirecting into the diagnosis flow. */
       { path: '/app/journey', tip: 'Journey', icon: IconMapPin, label: 'Journey', badge: null, comingSoon: true },
       /* Not gated on report/plan -- gated on actually having talked to Ally
-         enough for there to be anything to remember. See
-         services/achievements.js: the page itself checks real message
-         counts and shows its own unlock progress; the nav lock here is
-         just the same visual treatment with a matching tooltip. */
-      { path: '/app/achievements', tip: 'Your Achievements', icon: IconAward, label: 'Your Achievements', badge: null, comingSoon: true, lockTip: 'Talk to Ally to unlock' },
+         enough for there to be anything to remember.
+
+         needsEngagement, NOT comingSoon. It was comingSoon: true, which is a
+         constant -- so the padlock stayed on forever, including for a founder
+         who had long since passed the threshold and whose page opened fine
+         when they clicked through it. A paying Pro founder reading a padlock
+         beside a feature they have already unlocked has every reason to think
+         their plan is not working.
+
+         The real signal is GET /achievements/engagement, which the page
+         itself already reads (services/achievements.js). The backend owns the
+         threshold and enforces the gate on create, so this row and that page
+         now agree because they ask the same question. */
+      { path: '/app/achievements', tip: 'Your Achievements', icon: IconAward, label: 'Your Achievements', badge: null, needsEngagement: true },
       /* Unlike Achievements, nothing here depends on Ally having learned
          anything -- a founder can set a goal the moment they land here. No
          lock. */
@@ -239,6 +250,10 @@ export default function PlatformLayout() {
   const onTopTier = planTier === 'pro';
   const nav = useNavigate();
   const location = useLocation();
+  /* The whole app scales with the screen while it is mounted -- see
+     utils/appFit.js. Undone on the way out, so the guided pages and the
+     admin keep their own sizing. */
+  useEffect(() => startAppFit(), []);
   const [npOpen, setNpOpen] = useState(false);
   const npRef = useRef(null);
 
@@ -249,6 +264,12 @@ export default function PlatformLayout() {
      which nav items are still locked. Starts unlocked so a slow call never
      shuts a founder out of pages they have already earned. */
   const [hasReport, setHasReport] = useState(true);
+  /* Whether the founder has talked to Ally enough to unlock Achievements.
+     Starts unlocked for the same reason as the two above: a slow or failed
+     call must never put a padlock on something already earned. The page
+     behind the row does its own check and shows real progress, so an
+     optimistic row costs nothing -- a wrong padlock costs trust. */
+  const [achievementsUnlocked, setAchievementsUnlocked] = useState(true);
   // Independent of AppContext's user.name -- live-confirmed a real gap: right
   // after a fresh login, this header could render "there" for several
   // seconds (or longer) while Dashboard.jsx's OWN greeting, fetched from this
@@ -285,6 +306,13 @@ export default function PlatformLayout() {
         setHasVision(Object.values(v.territories).some(t => t.statement.trim()));
       })
       .catch(() => { /* neutral label */ });
+    /* Rides the same effect as the gates above. getEngagement never throws --
+       on failure it answers a LOCKED shape, which is right for the page's own
+       gate and wrong for a nav padlock, so this reads `ok` and leaves the row
+       as it is unless the server actually answered. */
+    getEngagement()
+      .then((e) => { if (!cancelled && e?.ok) setAchievementsUnlocked(e.unlocked); })
+      .catch(() => { /* leave unlocked rather than guess */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -377,17 +405,18 @@ export default function PlatformLayout() {
               {group.hideLabel
                 ? <div className="sb-gap" aria-hidden="true" />
                 : <div className="sb-group">{group.label}</div>}
-              {group.items.map(({ path, action, tip, icon: Icon, label, badge, planBadge, needsReport, needsProfile, comingSoon, lockTip }) => {
+              {group.items.map(({ path, action, tip, icon: Icon, label, badge, planBadge, needsReport, needsProfile, needsEngagement, comingSoon, lockTip }) => {
                 /* Only a founder who can actually upgrade is told to. */
                 const itemBadge = planBadge ? (onTopTier ? null : 'Upgrade') : badge;
                 const reportLocked = needsReport && !hasReport;
                 const profileLocked = needsProfile && !profileComplete;
-                const locked = reportLocked || profileLocked || comingSoon;
+                const engagementLocked = needsEngagement && !achievementsUnlocked;
+                const locked = reportLocked || profileLocked || engagementLocked || comingSoon;
                 return (
                   <button
                     key={path ?? action}
                     className={`nav-item${path && isActive(path) ? ' active' : ''}${locked ? ' locked' : ''}`}
-                    data-tip={comingSoon ? (lockTip || 'Coming soon') : profileLocked ? 'Finish your profile to unlock' : reportLocked ? 'Finish your diagnosis to unlock' : path === '/app/vision' ? visionLabel(hasVision) : tip}
+                    data-tip={comingSoon ? (lockTip || 'Coming soon') : profileLocked ? 'Finish your profile to unlock' : reportLocked ? 'Finish your diagnosis to unlock' : engagementLocked ? 'Talk to Ally to unlock' : path === '/app/vision' ? visionLabel(hasVision) : tip}
                     data-nav={path ?? action}
                     aria-disabled={reportLocked || profileLocked}
                     onClick={() => {

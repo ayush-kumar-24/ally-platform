@@ -63,7 +63,7 @@ export default function Login() {
   const returnTo = location.state?.from || '/guided/welcome';
   const { setUser } = useApp();
 
-  const [step, setStep] = useState('password');
+  const [step, setStep] = useState('email');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -497,10 +497,9 @@ export default function Login() {
         />
       )}
       <div className="j-inner">
-        <div className="j-avatar"><img src="/ally-logo-mark.png" alt="" /></div>
-        <div className="j-eye"><span className="lv"></span> GoXL &middot; Ally</div>
+        <div className="j-avatar"><img src="/goxl-ally-logo.png" alt="" /></div>
         <h1 className="j-title">Meet Ally, your <em>Founder&rsquo;s Compass</em>.</h1>
-        <p className="j-sub">Your founder journey starts here &mdash; sign in, and Ally will find your next move.</p>
+        <p className="j-sub">Your founder journey starts here &mdash; sign up, and Ally will find your next move.</p>
 
         {/* Everything below is hidden the moment sign-in succeeds, and stays
             hidden until this screen unmounts. The overlay above fades out to
@@ -588,15 +587,18 @@ export default function Login() {
 
             {consentGate}
 
+            {/* What the button does, before it is pressed: a founder new to
+                Ally otherwise looks for a password box that is not there. */}
+            <p className="auth-hint">We&rsquo;ll email you a one-time code to continue.</p>
             <button className="auth-btn auth-submit" type="submit"
                     disabled={submitting} aria-busy={submitting}>
               Send me a code
             </button>
             <p className="auth-alt">
-              Already have a password?{' '}
+              Already a user?{' '}
               <button type="button" className="auth-link-btn" disabled={submitting}
                       onClick={() => goToStep('password')}>
-                Sign in instead
+                Sign in here
               </button>
             </p>
           </form>
@@ -661,7 +663,7 @@ export default function Login() {
         )}
 
         <p className="j-fine">
-          Private &amp; encrypted &middot; we never share your business.{' '}
+          Encrypted{' '}
           {!supabaseConfigured && (
             <span style={{ opacity: 0.7 }}>(Demo — Supabase not configured)</span>
           )}
