@@ -79,21 +79,97 @@ identifier or the token.
     already-signed-in founder;
   - expired tokens and direct visits showed the right page;
   - `/app/*` still redirects signed-out users to login.
-- **Still to verify on a Vercel preview deployment.** Vercel returning the
-  upstream 303 to the browser has not been observed on a live deployment. To
-  check it (no AWS call: an empty token is refused before AWS is contacted):
+- **Still to verify on a live Vercel deployment.** See the runbook below.
+  Not yet observed on Vercel itself:
+  - that Vercel hands the upstream 303 back to the browser rather than
+    following it;
+  - that the cookie set behind the rewrite keeps its attributes.
+
+### Preview verification runbook (for the deployment owner)
+
+Vercel built a preview for every pushed commit of this branch.
+- **One limit applies:** `vercel.json` hardcodes the rewrite target as
+  `https://api.goxlally.ai`, so a preview proxies to the **production API**.
+  That API only has these routes once this backend is deployed.
+- **Phase A runs now.** Phase B needs this backend deployed, with
+  `AWS_MARKETPLACE_PRODUCT_CODE` left **unset**, so that AWS is never called.
+
+Never use a real registration token. All commands below send an empty token,
+or a fake one that the unset product code stops before any AWS call.
+
+**Phase A: the rewrite reaches the API and keeps the method (backend not yet deployed)**
+
+```
+P=https://<preview-host>        # from the Vercel check on the commit
+curl -si -X POST "$P/aws-marketplace/register" \
+     -H 'Content-Type: application/x-www-form-urlencoded' \
+     --data 'x-amzn-marketplace-token=' | sed -n '1,20p'
+```
+
+- **Expect:** a JSON body in the API's error shape
+  (`{"error": …, "message": "Not Found", "request_id": …}`), status 404.
+  - That body can only come from FastAPI, so the POST crossed the rewrite.
+  - A Vercel 404 or 405 HTML page means the rewrite did not match. Check that
+    the rule sits before the SPA catch-all.
+- Also confirm the SPA page is served:
 
   ```
-  curl -si -X POST https://<preview-host>/aws-marketplace/register \
-       -H 'Content-Type: application/x-www-form-urlencoded' \
-       --data 'x-amzn-marketplace-token='
-  # expect: HTTP 303, Location: …/aws-marketplace/link?outcome=invalid
-  #         (or ?outcome=unavailable while the product code is unset)
+  curl -sI "$P/aws-marketplace/link" | head -1
   ```
 
-  If Vercel follows or rewrites the redirect instead of returning it, stop
-  and report it. Do not move the listing to `api.goxlally.ai` silently: the
-  cookie scoping depends on the app host.
+  Expect `200`, with `text/html`.
+
+**Phase B: full behaviour (backend with this branch deployed, product code unset)**
+
+1. Redirect and cookie handling:
+
+   ```
+   curl -si -X POST "$P/aws-marketplace/register" \
+        -H 'Content-Type: application/x-www-form-urlencoded' \
+        --data 'x-amzn-marketplace-token=preview-check-not-a-real-token' | sed -n '1,20p'
+   ```
+
+   Expect:
+   - `HTTP/2 303`. Not a 200 holding the link page's HTML, which would mean
+     Vercel followed the redirect.
+   - `location: …/aws-marketplace/link?outcome=unavailable`.
+   - A `set-cookie: ally_mp_registration=""; …Max-Age=0; Path=/api/v1/aws-marketplace; SameSite=lax; Secure; HttpOnly` header with **no `Domain=`**. These are the same attributes the success cookie carries.
+   - No token anywhere in the headers or body.
+2. **Body preservation.** Repeat with the field missing (`--data 'other=1'`).
+   Expect `outcome=invalid`, where step 1 gave `outcome=unavailable`. The
+   token's shape is checked before the configuration, so the two outcomes
+   differ only if the API actually read the form field. Pinned by
+   `test_unconfigured_still_tells_a_missing_token_apart`.
+3. **Browser.** Host this file anywhere *other* than the app host, open it
+   in a browser, and watch DevTools → Network:
+
+   ```html
+   <form method="post" action="https://<preview-host>/aws-marketplace/register">
+     <input type="hidden" name="x-amzn-marketplace-token" value="preview-check-not-a-real-token">
+   </form><script>document.forms[0].submit()</script>
+   ```
+
+   - **Expect:** the 303 is visible on the POST, and the browser lands on
+     `/aws-marketplace/link?outcome=unavailable`, showing "We couldn't
+     complete your registration just now".
+   - **Check that the token never appears in:** the address bar after the
+     redirect; Application → Local/Session Storage; Cookies.
+4. **Logs.** Search the backend logs for `preview-check-not-a-real-token`.
+   Expect **zero** hits. The registration line logs `token_present` only.
+5. **Redirect host.** If the backend has `PUBLIC_APP_URL` set, the redirect
+   goes to that host, not to the preview. To keep a preview self-contained,
+   leave `PUBLIC_APP_URL` unset on the backend used for the check; the
+   relative redirect then stays on the preview host.
+
+**The success path** sets a real handle cookie, with the same attributes as in
+step 1. It needs a token AWS will actually resolve, so it can only be checked
+with the AWS team's limited test listing (dependency 7 in §8).
+- Until then it is covered by the local Chromium run and by
+  `test_valid_registration_records_the_licence_and_sets_a_handle_cookie`.
+
+If Vercel follows or rewrites the redirect instead of returning it, stop and
+report it. Do not move the listing to `api.goxlally.ai` silently: the cookie
+scoping depends on the app host.
 
 ---
 
@@ -101,7 +177,7 @@ identifier or the token.
 
 | Method & path (under `/api/v1`) | Auth | Purpose |
 |---|---|---|
-| `POST /aws-marketplace/register` | none (IP rate limit 20/min) | AWS form POST. Always answers 303. |
+| `POST /aws-marketplace/register` | none (IP rate limit 20/min) | AWS form POST. Always answers 303 (a 429 when rate-limited). |
 | `GET /aws-marketplace/register` | none | 303 to the link page. |
 | `GET /aws-marketplace/registration` | cookie only | `{"state": "pending\|expired\|used\|none"}`. No identifiers. |
 | `DELETE /aws-marketplace/registration` | none | Clears the cookie ("start over"). |
@@ -157,8 +233,7 @@ task role).
   - Covered by `tests/test_aws_marketplace_rls_pg.py` and the cross-founder
     suite, run as `ally_app`.
 - **Erasure:** `aws_marketplace_customers` is **retained as is**, like
-  `payments`. It is billing identity needed to reconcile what AWS bills, and
-  holds no name, email or content. Privacy owner to confirm.
+  `payments`. See §4a; this awaits privacy/legal approval.
 - **Not stored anywhere:** the raw registration token, the raw handle, the
   buyer's email.
 - **Not touched:** `founders.plan_type`, `subscriptions`, `payments`,
@@ -171,6 +246,50 @@ Concurrency: the claim locks the handle row, then the licence row
   claimant gets 409.
 - A failed commit rolls back the whole claim.
 
+### 4a. What remains after a founder deletes their account
+
+How erasure works today (`AccountDeletionExecutor`):
+- The `founders` row is **anonymised, not deleted**. The email becomes
+  `deleted-founder-{id}@erased.ally.local`, the name becomes "Deleted
+  Founder", and `user_id` becomes a fresh random UUID. `founder_id` and
+  `plan_type` are kept.
+- The new tables are listed in the executor as follows.
+
+| Table | Action | Fields left after erasure | Why | RLS afterwards |
+|---|---|---|---|---|
+| `aws_marketplace_customers` | **RETAIN as is** (`_RETAIN_AS_IS`) | `customer_id`, `product_code`, `customer_aws_account_id`, `license_arn` (which embeds the account id), `customer_identifier` (legacy, normally NULL), `founder_id` (now pointing at the anonymised tombstone), `linked_at`, `first/last_registered_at`, `created_at`, `updated_at` | Billing identity: needed to reconcile AWS's billing and disbursement reports, and to answer disputes about a licence AWS keeps charging for. Same reasoning as `payments`. | `ally_founder_isolation`: no founder session can match any more, because the old `user_id` no longer exists. Readable only under the admin (system) RLS context. |
+| `aws_marketplace_registration_handles` | Not in any list (no `founder_id` column) | `handle_hash` (SHA-256 of a random value), `customer_id`, `expires_at`, `consumed_at`, `created_at` | No personal data. | `ally_app_system_only`: admin context only. Swept one day after expiry by the next registration. |
+
+Pinned by `test_account_erasure_retains_the_licence_row_as_documented`, which
+runs the real executor as `ally_app`.
+
+**What erasure does not do:**
+- It does not cancel or notify anything at AWS. The Marketplace subscription
+  keeps running and billing until the buyer cancels it in AWS.
+- Once lifecycle events exist (Stage 4), an event for this licence will
+  resolve to an erased founder. That handler must treat it as "no active
+  founder" and grant nothing.
+
+**Approval needed before changing this** (privacy/legal; nothing has been
+changed pending it):
+1. Is an AWS account ID personal data for an individual buyer (as opposed to
+   a company)? `license_arn` contains it too.
+2. Retention period, for example statutory accounting years, as for
+   `payments`.
+3. Which of these to do:
+   - keep linked to the tombstone (today's behaviour);
+   - **unlink** on erasure (`founder_id`, `linked_at` → NULL; the row stays
+     for billing);
+   - scrub `customer_aws_account_id` after the period.
+   Unlinking is a one-line move from `_RETAIN_AS_IS` to `_SCRUB_SQL`. It
+   would also let the same AWS buyer link a new Ally account later; today
+   that is refused, because the licence stays owned by the tombstone.
+4. Whether the deletion confirmation should tell a Marketplace buyer to
+   cancel in AWS.
+
+`docs/security/RETENTION_AND_ERASURE_POLICY.md` now lists both tables, with
+the decision marked `[PRODUCT/LEGAL DECISION]`.
+
 ---
 
 ## 5. Tests
@@ -178,8 +297,8 @@ Concurrency: the claim locks the handle row, then the licence row
 | File | Needs | Covers |
 |---|---|---|
 | `tests/test_aws_marketplace_client.py` | nothing (botocore `Stubber`, validated against the real service model) | Success; legacy id; every documented ResolveCustomer error plus AccessDenied → kind; the token absent from the error, with no exception chaining; incomplete response; transport failure. |
-| `tests/test_aws_marketplace_registration.py` | Postgres (backend-tests CI job) | Valid registration and cookie attributes; the token absent from Location, cookie, DB and logs; missing, empty, malformed, oversized or JSON body; invalid, expired, throttled or SDK-failed token; wrong product; missing LicenseArn; unconfigured; duplicate POSTs; relative redirect when `PUBLIC_APP_URL` is empty; GET fallback; registration state; unauthenticated link; confirmation required; new founder; existing founder with an active Razorpay subscription (unchanged); missing or forged cookie; same-founder retry; replay by another founder; expiry; licence owned by another founder (409, not reassigned); concurrent claims (deterministic lock test, mutation-checked); rollback on commit failure. |
-| `tests/test_aws_marketplace_rls_pg.py` | `ALLY_DAY4_PG_DSN` (CI Day 4 step) | Runs as `ally_app`: register and link work; isolation between founders; handles invisible to founders; a founder context cannot claim directly. |
+| `tests/test_aws_marketplace_registration.py` | Postgres (backend-tests CI job) | Valid registration and cookie attributes; the token absent from Location, cookie, DB and logs; missing, empty, malformed, oversized or JSON body; invalid, expired, throttled or SDK-failed token; wrong product; missing LicenseArn; unconfigured; duplicate POSTs; relative redirect when `PUBLIC_APP_URL` is empty; missing token still `invalid` while unconfigured; GET fallback; registration state; unauthenticated link; confirmation required; new founder; existing founder with an active Razorpay subscription (unchanged); missing or forged cookie; same-founder retry; replay by another founder; expiry; licence owned by another founder (409, not reassigned); concurrent claims (deterministic lock test, mutation-checked); rollback on commit failure. |
+| `tests/test_aws_marketplace_rls_pg.py` | `ALLY_DAY4_PG_DSN` (CI Day 4 step) | Runs as `ally_app`: register and link work; isolation between founders; handles invisible to founders; a founder context cannot claim directly; account erasure retains the licence row exactly as documented in §4a. |
 
 Integration tests needing AWS (not written; they need item 7 in §8): a real
 ResolveCustomer against a limited listing, and the full browser flow from the
@@ -250,10 +369,65 @@ Questions for the product owner:
 8. **Upgrades:** may a founder holding a Marketplace licence still upgrade
    through Razorpay, and should the UI warn about double billing?
 
-### Other open items
-- **LaunchGate:** while the launch gate is armed, `/aws-marketplace/link`
-  shows the holding screen like every non-exempt route. Should Marketplace
-  buyers be exempt? That is product's call; it is not changed here.
+### Other open items: two things that can stop a buyer from finishing
+
+**(a) The launch gate**
+
+How it works:
+- `frontend/src/components/LaunchGate.jsx` wraps every route except
+  `/admin`, `/terms` and `/privacy`.
+- While the state is `armed` or `counting`, it renders the holding screen
+  instead of the page.
+- It is **frontend-only**: no backend route checks the launch state (`grep`
+  finds none outside `app/launch/` and its own routes), and it fails open.
+- The seeded state is `open`. The production state is not known from here.
+
+What happens to a buyer while it is armed:
+- `POST /aws-marketplace/register` is **not** blocked. Vercel sends it to
+  the API before the SPA loads, so the licence is recorded and the cookie set.
+- `/aws-marketplace/link` **is** blocked, and so is `/guided/login`, which
+  the page sends signed-out buyers to.
+- The handle cookie lapses after 60 minutes. A buyer still held after that
+  has to start again from the AWS console, which issues a fresh token.
+
+Options (needs a product decision; none implemented):
+1. **No code change; sequence it operationally.** Don't make the listing
+   public, or don't arm the gate, while the other is live. *Recommended:*
+   zero code, nothing bypassed.
+2. **Exempt `/aws-marketplace/link` only.** Smallest code change: add it to
+   `UNGATED`. It changes no authentication, plan or route protection, and
+   linking still requires a signed-in session. But on its own it only helps
+   buyers who already hold an Ally session. A signed-out buyer's "Sign in"
+   button leads to the gated `/guided/login`, so the page would need launch-
+   aware copy ("Ally opens soon; return from AWS Marketplace then").
+3. **Exempt `/aws-marketplace/link` and `/guided/login`.** Lets buyers
+   finish, but it opens sign-in to *everyone* while the gate is up. That
+   defeats the gate's purpose. Not recommended.
+
+**(b) Direct-signup capacity (found during this review)**
+
+- `direct_signup_capacity.remaining` is seeded at **0** (migration
+  `c8f3a92e1d47`). When it is 0, a brand-new identity is **waitlisted** at
+  `/auth/session` (`ensure_founder_or_waitlist`), and no `founders` row is
+  created.
+- A first-time Marketplace buyer therefore cannot get the account they need
+  to link (`POST /link` → 404 `FounderNotFoundError`). They are shown the
+  waitlist screen instead, after paying AWS.
+- Existing founders are unaffected.
+- The production capacity value is not known from here.
+- The local browser check of the "new user" path used a pre-created founder
+  row, so it did **not** exercise this.
+
+Options (needs a product decision):
+1. **Operational:** keep direct capacity open while the listing is live.
+2. **Code:** let a valid, unexpired registration skip the capacity check at
+   `/auth/session`.
+   - The cookie is scoped to `/api/v1/aws-marketplace`, so this needs the
+     handle re-presented, or a short-lived marker.
+   - It must grant nothing beyond a free founder row.
+   - It is a change to provisioning and needs security review.
+3. **Approve on registration:** pre-approve on the waitlist. That needs the
+   buyer's email, which AWS does not provide.
 
 ---
 
@@ -274,6 +448,9 @@ Questions for the product owner:
 | 7 | **Test listing** (limited visibility) and **test buyer** account access | staging | Listing ID and buyer account(s) able to subscribe | AWS team |
 | 8 | Product-approved **entitlement and billing-coexistence policy** (§7 questions) | code for Stage 5 | Written answers | Product owner |
 | 9 | Production `PUBLIC_APP_URL=https://app.goxlally.ai` (or unset) | prod | Deployment config showing the value | Deployment/config owner |
+| 10 | Launch gate vs. a public listing (§7a) | prod | A decision: option 1, 2 or 3 | Product owner |
+| 11 | Direct-signup capacity for new Marketplace buyers (§7b) | prod | A decision; if option 1, the capacity value kept open | Product owner |
+| 12 | Retention of `aws_marketplace_customers` after erasure (§4a) | prod | Written privacy/legal answer to the four questions | Privacy / legal |
 
 Prompt to send the AWS team for items 1–7:
 

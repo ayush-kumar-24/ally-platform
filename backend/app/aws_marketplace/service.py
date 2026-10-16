@@ -124,16 +124,20 @@ class MarketplaceRegistrationService:
     # -- step 1 -------------------------------------------------------------
 
     def register(self, registration_token: str | None) -> Registration:
-        if not self._product_code:
-            logger.error("aws marketplace: registration received but "
-                         "AWS_MARKETPLACE_PRODUCT_CODE is not configured")
-            raise RegistrationRefused(OUTCOME_UNAVAILABLE)
-
+        # The request's own shape first, configuration second: a POST with no
+        # usable token is "invalid" whatever our config says, which is also
+        # what lets a deployment with the product code unset still prove the
+        # form body arrives (docs/AWS_MARKETPLACE.md, preview runbook).
         token = registration_token or ""
         if not _TOKEN_RE.match(token):
             logger.info("aws marketplace: registration without a usable token",
                         extra={"token_present": bool(token)})
             raise RegistrationRefused(OUTCOME_INVALID)
+
+        if not self._product_code:
+            logger.error("aws marketplace: registration received but "
+                         "AWS_MARKETPLACE_PRODUCT_CODE is not configured")
+            raise RegistrationRefused(OUTCOME_UNAVAILABLE)
 
         try:
             resolved = self._client.resolve_customer(token)
