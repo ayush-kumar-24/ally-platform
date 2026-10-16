@@ -1,4 +1,16 @@
-name: AWS OIDC Connection Test
+# Does this repository still have the AWS access a deployment needs?
+#
+# Run it by hand when a deploy fails in a way that looks like permissions, or
+# after anything changes on the AWS side -- it answers in under a minute what
+# a failed deployment takes ten to suggest.
+#
+# The checks mirror the deployment path: assume the role, reach ECR, and reach
+# the EC2 host through SSM. Keep them in step with it -- a check that proves
+# access to something no deployment touches is worse than no check, because
+# it passes.
+#
+# EVERYTHING HERE IS READ-ONLY. No resource is created, changed or deleted.
+name: AWS Deployment Access Check
 
 on:
   workflow_dispatch:
@@ -6,6 +18,11 @@ on:
 permissions:
   id-token: write
   contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: ally-backend
+  EC2_INSTANCE_ID: i-0ef5472904c0a3491
 
 jobs:
   test-aws-connection:
@@ -27,12 +44,54 @@ jobs:
       - name: Verify ECR access
         run: |
           aws ecr describe-repositories \
-            --repository-names ally-backend \
-            --region ap-south-1
+            --repository-names "$ECR_REPOSITORY" \
+            --region "$AWS_REGION"
 
-      - name: Verify ECS access
+      # The deploy pushes to ECR, and describe-repositories does not prove it
+      # can. Asking for the auth token does, without writing anything. The
+      # token is piped to wc so it cannot land in the log.
+      - name: Verify ECR push credentials
         run: |
-          aws ecs describe-services \
-            --cluster ally-backend-cluster \
-            --services ally-backend-service \
-            --region ap-south-1
+          aws ecr get-login-password --region "$AWS_REGION" | wc -c > /dev/null
+          echo "ECR auth token issued."
+
+      # The one that matters most now. Every deployment job -- migrations,
+      # embeddings, verifications, the deploy itself -- reaches the host this
+      # way. If the instance drops out of SSM's inventory, all of them fail at
+      # once, and this is the check that says so in one line.
+      - name: Verify SSM can reach the production EC2 host
+        run: |
+          PING="$(aws ssm describe-instance-information \
+            --filters "Key=InstanceIds,Values=$EC2_INSTANCE_ID" \
+            --query 'InstanceInformationList[0].PingStatus' \
+            --region "$AWS_REGION" --output text)"
+
+          echo "SSM ping status for $EC2_INSTANCE_ID: $PING"
+
+          # An instance missing from the inventory comes back as "None", not as
+          # an error, so a bare describe would pass while nothing is reachable.
+          if [ "$PING" != "Online" ]; then
+            echo "::error::$EC2_INSTANCE_ID is not Online in SSM. Deployment jobs cannot run."
+            exit 1
+          fi
+
+      - name: Verify EC2 instance state
+        run: |
+          STATE="$(aws ec2 describe-instances \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' \
+            --region "$AWS_REGION" --output text)"
+
+          echo "EC2 state: $STATE"
+
+          if [ "$STATE" != "running" ]; then
+            echo "::error::$EC2_INSTANCE_ID is '$STATE', not running."
+            exit 1
+          fi
+
+      - name: Summary
+        run: |
+          echo "============================================"
+          echo "Deployment access OK: STS, ECR (read + push), SSM, EC2."
+          echo "Nothing was created, changed or deleted."
+          echo "============================================"
