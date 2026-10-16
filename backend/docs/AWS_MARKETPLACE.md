@@ -693,7 +693,9 @@ No paid tier, feature or credit comes from the exemption or from AWS.
 
 How each side deploys today:
 - **Backend:** `backend-deploy.yml` runs after Backend CI succeeds on
-  `main`: a one-off migration task, then the ECS deploy.
+  `main`. It runs the migration job (`alembic upgrade head`; since main's PR
+  #283, through `backend/scripts/run_ec2_deploy_job.sh migrate`) before the
+  runtime deploy.
 - **Frontend:** Vercel deploys `main` itself, usually within minutes, so
   before the backend is live.
 
