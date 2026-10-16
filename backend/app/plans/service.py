@@ -147,7 +147,17 @@ class EntitlementService:
                 # zero an expired trial has already been zeroed -- which is why
                 # the date is what distinguishes "lapsed" from "spent", not the
                 # number.
-                lapsed = (trial_expires_at is not None
+                # `plan.is_paid` guards the WORD "trial", not the date. The
+                # date is founders.credits_expires_at, which every founder has
+                # on any plan -- it is when the current credit period ends, and
+                # only on the free tier is that period a trial. Without this
+                # guard a Pro subscriber reads "your free trial ended on 18
+                # September" while their subscription is live on the billing
+                # page, which is how this was reported. Same reasoning as
+                # _trial_status in api/v1/plans/router.py: paying means a
+                # credit cycle, not a trial.
+                lapsed = (not plan.is_paid
+                          and trial_expires_at is not None
                           and trial_expires_at <= self._now())
                 raise OutOfCreditsError(balance, 1,
                                         expired_at=trial_expires_at if lapsed else None)

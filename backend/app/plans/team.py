@@ -64,6 +64,58 @@ def is_team_email(email: str | None) -> bool:
     return email.strip().lower() in settings.team_full_access_emails
 
 
+def ensure_team_credits(db: Session, founder, credits=None) -> bool:
+    """Give a team account held at Pro the credits Pro includes.
+
+    THE GAP THIS CLOSES. `ensure_team_plan` writes `plan_type = 'pro'` straight
+    onto the row. It is not a purchase, so it never went near the credit
+    ledger -- no allowance, no expiry, no renewal date. A team account
+    therefore had every Pro FEATURE and not one Pro credit, and once the
+    one-time signup grant expired thirty days after signup, Talk to Ally
+    answered `402 Out of credits` and told them their free trial had ended.
+    That is the opposite of what this module is for: a teammate who cannot use
+    the product cannot test it.
+
+    Payment, autopay and the admin panel all start a credit period when they
+    grant a plan. This is the fourth door, and it was the only one left.
+
+    `ensure_plan_period`, never `start_plan_period`: this runs on a
+    request path, and starting a period refills the monthly bucket outright.
+    Called the unconditional way it would hand the team infinite credits, one
+    refill per request. The ensure form writes only when there is no period at
+    all, so the first request after this deploys grants the month and every
+    request after it reads one column and stops.
+
+    Best-effort and never raises, for the same reason as the plan write below.
+
+    `credits` is injectable so this rule can be proven against the in-memory
+    ledger the rest of the credit suite uses; production passes nothing and
+    gets the SQL one.
+    """
+    if founder is None or not is_team_email(getattr(founder, "email", None)):
+        return False
+    founder_id = getattr(founder, "founder_id", None)
+    if founder_id is None:
+        return False
+    try:
+        from app.plans.catalog import PLANS, PlanTier
+
+        if credits is None:
+            from app.credits import build_credit_service
+            from app.credits.db_repository import SqlAlchemyCreditRepository
+            credits = build_credit_service(SqlAlchemyCreditRepository(db))
+        allowance = PLANS[PlanTier(TEAM_TIER)].monthly_credits
+        return credits.ensure_plan_period(founder_id, allowance) is not None
+    except Exception as exc:              # noqa: BLE001 -- see the docstring
+        db.rollback()
+        logger.warning(
+            "could not start a credit period for a team account",
+            extra={"founder_id": founder_id},
+            exc_info=exc,
+        )
+        return False
+
+
 def ensure_team_plan(db: Session, founder) -> bool:
     """Hold a team account at Pro. Returns True when it changed something.
 

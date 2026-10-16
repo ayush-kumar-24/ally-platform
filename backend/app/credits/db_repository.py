@@ -249,6 +249,28 @@ class SqlAlchemyCreditRepository(CreditRepository):
             renewal_date=row["credits_renewal_date"],
             monthly_allowance=int(row["monthly_credit_allowance"] or 0))
 
+    def ensure_plan_period(self, user_id: int, allowance: int,
+                           at: datetime) -> CreditBalance:
+        """Start a period only if there is not one already -- see the base class.
+
+        The check is a plain unlocked read of one column, not `get_state`, which
+        settles first: this runs on a per-request path where the common answer
+        is "already has one", and that answer must cost a read, never a write.
+        A caller racing this one finds the renewal date the first writer left
+        and no-ops, which is the same answer either way -- starting twice is
+        what has to be impossible, and the row lock inside `start_plan_period`
+        makes the write itself safe.
+        """
+        row = self.db.execute(
+            text("select credits_renewal_date, credits_balance from founders "
+                 "where founder_id = :uid"), {"uid": user_id}).mappings().first()
+        if row is None:
+            raise UserNotFoundError(user_id)
+        if row["credits_renewal_date"] is not None:
+            return CreditBalance(user_id=user_id,
+                                 balance=int(row["credits_balance"] or 0))
+        return self.start_plan_period(user_id, allowance, at)
+
     def start_plan_period(self, user_id: int, allowance: int,
                           at: datetime) -> CreditBalance:
         """Begin a fresh monthly period -- see the base class for why this is

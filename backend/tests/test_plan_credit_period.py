@@ -223,3 +223,63 @@ def test_a_credit_failure_does_not_undo_the_plan_change():
     after = panel.set_plan(super_admin, 7, "pro", reason="upgrade")
 
     assert after.plan_type == "pro"
+
+
+# --- the one-off backfill ----------------------------------------------------
+#
+# The code fix only covers grants made from here on. Every founder whose plan
+# was granted before it deployed still has no period, and nothing re-grants a
+# plan somebody already holds -- so without this run their credits never return.
+
+
+def test_the_backfill_targets_paid_tiers_from_the_catalog():
+    """Not a hardcoded list. A tier added to the catalog is included without
+    anyone remembering to edit the script."""
+    from app.plans.catalog import PLANS, PlanTier
+    from scripts.backfill_credit_periods import _paid_tiers
+
+    paid = _paid_tiers()
+    assert paid[PlanTier.PRO.value] == PLANS[PlanTier.PRO].monthly_credits
+    assert PlanTier.FREE.value not in paid, "free is a one-time signup grant"
+    assert all(c > 0 for c in paid.values())
+
+
+def test_the_backfill_only_claims_founders_with_no_renewal_date():
+    """Zero with a period is a founder who spent their month -- settlement owns
+    them. Topping that up would hand out a second month early."""
+    from scripts.backfill_credit_periods import _CANDIDATES
+
+    assert "credits_renewal_date IS NULL" in _CANDIDATES
+    assert "plan_type = ANY(:paid)" in _CANDIDATES
+
+
+def test_the_backfill_writes_through_the_same_primitive_as_the_app():
+    """Not its own UPDATE: a hand-written statement drifts, and then a founder's
+    credits depend on whether the script or the app touched them last. Going
+    through the service also puts a chained `renew` row in the ledger."""
+    from app.core.paths import BACKEND_DIR
+
+    source = (BACKEND_DIR / "scripts/backfill_credit_periods.py").read_text()
+    assert "credits.ensure_plan_period(" in source
+    assert "update founders" not in source.lower()
+
+
+def test_the_backfill_sets_an_admin_rls_context():
+    """Production connects as ally_app with founder isolation enforced. Without
+    this the script reports zero founders against a full database and looks
+    like it succeeded."""
+    from app.core.paths import BACKEND_DIR
+
+    source = (BACKEND_DIR / "scripts/backfill_credit_periods.py").read_text()
+    assert source.count("set_admin_rls_context(db)") >= 3
+
+
+def test_the_backfill_is_a_dry_run_unless_told_otherwise():
+    from scripts.backfill_credit_periods import main
+    import inspect
+
+    from app.core.paths import BACKEND_DIR
+    source = (BACKEND_DIR / "scripts/backfill_credit_periods.py").read_text()
+    assert '"--confirm-writes", action="store_true"' in source
+    assert "if not args.confirm_writes:" in source
+    assert callable(main) and inspect.signature(main).parameters == {}
