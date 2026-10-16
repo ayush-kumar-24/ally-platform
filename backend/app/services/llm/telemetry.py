@@ -26,13 +26,45 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
 }
 _MILLION = Decimal("1000000")
 
+# Prompt caching multipliers, applied to a model's INPUT rate.
+#
+# Storing a prefix costs more than sending it once; reading it back costs a
+# fraction. These are the standard Anthropic ratios for a 5-minute store.
+#
+# This map is why the cache fields had to reach the cost function before
+# caching was switched on anywhere: estimate_cost used to charge the full input
+# rate for every prompt token, and vendors report `input_tokens` as the UNCACHED
+# remainder only. Left alone, a working cache would have made the prompt look
+# smaller while the per-call cost stayed flat, and the saving would have been
+# invisible in our own reporting -- the one place we would look to decide
+# whether caching had worked.
+_CACHE_WRITE_MULTIPLIER = Decimal("1.25")
+_CACHE_READ_MULTIPLIER = Decimal("0.10")
 
-def estimate_cost(model_id: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+
+def estimate_cost(
+    model_id: str,
+    input_tokens: int | None,
+    output_tokens: int | None,
+    cache_write_tokens: int | None = None,
+    cache_read_tokens: int | None = None,
+) -> Decimal | None:
+    """Estimated USD for one call, counting cached prompt text at its own rate.
+
+    The cache arguments default to None so every existing caller keeps its
+    previous meaning: a provider that does not cache, or has not been taught to
+    report it, still gets the plain input+output sum.
+    """
     price = _PRICING.get(model_id)
     if price is None or input_tokens is None or output_tokens is None:
         return None
     in_rate, out_rate = price
-    return (Decimal(input_tokens) * in_rate + Decimal(output_tokens) * out_rate) / _MILLION
+    total = Decimal(input_tokens) * in_rate + Decimal(output_tokens) * out_rate
+    if cache_write_tokens:
+        total += Decimal(cache_write_tokens) * in_rate * _CACHE_WRITE_MULTIPLIER
+    if cache_read_tokens:
+        total += Decimal(cache_read_tokens) * in_rate * _CACHE_READ_MULTIPLIER
+    return total / _MILLION
 
 
 class LoggingLLMProvider(LLMProvider):
@@ -85,6 +117,8 @@ class LoggingLLMProvider(LLMProvider):
             latency_ms=self._ms(start),
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
+            cache_write_tokens=response.usage.cache_write_tokens,
+            cache_read_tokens=response.usage.cache_read_tokens,
         )
         return response
 
@@ -92,7 +126,8 @@ class LoggingLLMProvider(LLMProvider):
     def _ms(start: float) -> int:
         return int(round((time.perf_counter() - start) * 1000))
 
-    def _log(self, *, status, latency_ms, input_tokens=None, output_tokens=None, error=None):
+    def _log(self, *, status, latency_ms, input_tokens=None, output_tokens=None,
+             cache_write_tokens=None, cache_read_tokens=None, error=None):
         row = LLMCallLog(
             task=self._task,
             provider=self._provider,
@@ -100,9 +135,12 @@ class LoggingLLMProvider(LLMProvider):
             status=status,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cache_write_tokens=cache_write_tokens,
+            cache_read_tokens=cache_read_tokens,
             latency_ms=latency_ms,
             estimated_cost_usd=(
-                estimate_cost(self._model_id, input_tokens, output_tokens)
+                estimate_cost(self._model_id, input_tokens, output_tokens,
+                              cache_write_tokens, cache_read_tokens)
                 if status == "ok" else None
             ),
             founder_id=self._founder_id,

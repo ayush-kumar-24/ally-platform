@@ -45,6 +45,13 @@ class LLMCallLog(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)  # ok | error
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    # Prompt caching: text stored on this call, and text served from the store.
+    # NULL means not recorded (a provider that does not cache, or a row from
+    # before caching); 0 means caching ran and stored or read nothing. Note that
+    # input_tokens is the UNCACHED remainder, so prompt size is the sum of all
+    # three, not input_tokens alone.
+    cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6))
     founder_id: Mapped[int | None] = mapped_column(Integer, index=True)
