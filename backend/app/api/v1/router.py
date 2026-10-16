@@ -46,6 +46,7 @@ from app.api.v1.voice.router import router as voice_router
 from app.api.v1.webhooks.supabase import router as webhooks_supabase_router
 from app.api.v1.webhooks.internal_jobs import router as internal_jobs_router
 from app.api.v1.webhooks.razorpay import router as webhooks_razorpay_router
+from app.api.v1.aws_marketplace.router import router as aws_marketplace_router
 from app.api.v1.reports.gotenberg import is_available as gotenberg_available
 from app.core.config import settings
 from app.db.session import engine
@@ -89,6 +90,7 @@ api_router.include_router(privacy_router)
 api_router.include_router(voice_router)
 api_router.include_router(plans_router)
 api_router.include_router(payments_router)
+api_router.include_router(aws_marketplace_router)
 api_router.include_router(support_router)
 api_router.include_router(public_support_router)
 # Unauthenticated by design -- the waitlist form is how someone who has no
