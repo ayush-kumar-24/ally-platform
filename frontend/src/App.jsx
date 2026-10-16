@@ -64,6 +64,7 @@ const HelpSupport = lazy(() => loadChunk(() => import('./pages/HelpSupport')));
 const Feedback = lazy(() => loadChunk(() => import('./pages/Feedback')));
 const TermsOfService = lazy(() => loadChunk(() => import('./pages/TermsOfService')));
 const PrivacyPolicy = lazy(() => loadChunk(() => import('./pages/PrivacyPolicy')));
+const AwsMarketplaceLink = lazy(() => loadChunk(() => import('./pages/AwsMarketplaceLink')));
 
 // Admin Panel — internal only. Access is decided by the backend (/admin/me);
 // AdminLayout renders an access error for anyone the server does not recognise.
@@ -238,6 +239,17 @@ export default function App() {
           <Route path="/privacy" element={
             <ErrorBoundary label="Privacy Policy" fallbackPath="/">
               <PrivacyPolicy />
+            </ErrorBoundary>
+          } />
+
+          {/* ── AWS Marketplace: where a buyer lands after subscribing ──
+              Public: they may not have an Ally account yet. The page sends them
+              through the normal sign-in and back, and links only on an explicit,
+              signed-in confirmation. NOT /aws-marketplace/register -- that path
+              is AWS's form POST, which vercel.json hands to the API. */}
+          <Route path="/aws-marketplace/link" element={
+            <ErrorBoundary label="AWS Marketplace" fallbackPath="/">
+              <AwsMarketplaceLink />
             </ErrorBoundary>
           } />
 

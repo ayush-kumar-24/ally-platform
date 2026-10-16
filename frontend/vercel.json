@@ -9,6 +9,10 @@
       "destination": "https://api.goxlally.ai/api/:path*"
     },
     {
+      "source": "/aws-marketplace/register",
+      "destination": "https://api.goxlally.ai/api/v1/aws-marketplace/register"
+    },
+    {
       "source": "/r/:token",
       "destination": "https://api.goxlally.ai/api/v1/reports/shared/:token/view"
     },
