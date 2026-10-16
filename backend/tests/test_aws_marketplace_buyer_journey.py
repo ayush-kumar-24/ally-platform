@@ -534,3 +534,131 @@ def test_a_bad_upstream_token_is_refused_before_anything_else(world, verifier):
     r = _mp_session(client, {"Authorization": "Bearer not-a-jwt"}, handle)
     assert r.status_code == 401
     assert verifier.calls == [] and _claimed(account) is None
+
+
+# -- regressions from the pre-merge review -------------------------------------
+
+
+def test_a_committed_account_keeps_the_exemption_spent_when_read_back_fails(world, verifier,
+                                                                            monkeypatch):
+    """The exact sequence the review reproduced against ed644d2.
+
+    Provisioning commits buyer A's founder row, then the read-back of that row
+    fails. ensure_founder_or_waitlist's catch-all reports "waitlisted", so the
+    session step says nothing was provisioned. The route used to believe it and
+    release the licence's exemption -- and buyer B, presenting the same cookie,
+    got a second account past capacity. The exemption must stay spent, and B
+    must not get an account through this licence."""
+    import app.services.provisioning as prov
+    client = world["client"]
+    handle, account = world["registration"]()
+    uid_a, _, upstream_a = world["identity"]()
+
+    def read_back_fails(db, founder_id):
+        raise RuntimeError("transient failure reading back the founder just committed")
+
+    with monkeypatch.context() as m:
+        m.setattr(prov.founder_repository, "get", read_back_fails)
+        a = _mp_session(client, upstream_a, handle)
+
+    assert a.status_code == 200
+    assert a.json()["provisioned"] is False          # what the session step reported...
+    assert _founder_count(uid_a) == 1                # ...though A's account was committed
+    assert _claimed(account) is not None             # so the exemption stays spent
+
+    uid_b, _, upstream_b = world["identity"]()
+    b = _mp_session(client, upstream_b, handle)
+    assert b.status_code == 200
+    assert b.json()["provisioned"] is False and b.json()["waitlisted"] is True
+    assert _founder_count(uid_b) == 0
+
+
+def test_a_crash_after_the_account_commit_keeps_the_exemption_spent(world, verifier,
+                                                                    monkeypatch):
+    """Same guarantee when the failure is an exception after provisioning
+    committed (here: issuing the token pair), not a misreported result."""
+    from app.api.v1.auth import routes
+    client = world["client"]
+    handle, account = world["registration"]()
+    uid, _, upstream = world["identity"]()
+
+    def token_failure(*args, **kwargs):
+        raise RuntimeError("token issuing failed after the founder was committed")
+
+    monkeypatch.setattr(routes, "_token_pair", token_failure)
+    with pytest.raises(RuntimeError):
+        _mp_session(client, upstream, handle)
+    assert _founder_count(uid) == 1
+    assert _claimed(account) is not None
+
+
+def test_a_raising_verifier_fails_closed(world, verifier):
+    class Exploding:
+        def verify(self, *args):
+            raise RuntimeError("verifier bug")
+
+    app.dependency_overrides[get_entitlement_verifier] = lambda: Exploding()
+    client = world["client"]
+    handle, account = world["registration"]()
+    uid, _, upstream = world["identity"]()
+    r = _mp_session(client, upstream, handle)
+    assert r.status_code == 200 and r.json()["waitlisted"] is True
+    assert _founder_count(uid) == 0 and _claimed(account) is None
+
+
+def test_the_request_session_is_idle_while_aws_is_asked(world, verifier):
+    """The founder lookup and everything else before the AWS call run on the
+    system session; the request session must not sit in an open transaction
+    holding a pooled connection for the length of the Agreement API calls."""
+    from app.db.session import SessionLocal as _SessionLocal
+    from app.db.session import get_db
+
+    seen: dict = {}
+
+    def recording_get_db():
+        db = _SessionLocal()
+        seen["request_db"] = db
+        try:
+            yield db
+        finally:
+            db.close()
+
+    class Inspecting(FakeVerifier):
+        def verify(self, account, license_arn):
+            seen["in_transaction_during_verify"] = seen["request_db"].in_transaction()
+            return super().verify(account, license_arn)
+
+    app.dependency_overrides[get_db] = recording_get_db
+    app.dependency_overrides[get_entitlement_verifier] = lambda: Inspecting()
+    try:
+        client = world["client"]
+        handle, _ = world["registration"]()
+        _, _, upstream = world["identity"]()
+        r = _mp_session(client, upstream, handle)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    assert r.status_code == 200 and r.json()["provisioned"] is True
+    assert seen["in_transaction_during_verify"] is False
+
+
+def test_a_database_error_finding_the_candidate_means_no_exemption():
+    """Unit: exemption_candidate() fails closed like claim() -- None, not a 500."""
+    from datetime import timedelta
+    from sqlalchemy.exc import OperationalError
+
+    class BrokenSession:
+        info: dict = {}
+
+        def in_transaction(self):
+            return False
+
+        def execute(self, *args, **kwargs):
+            raise OperationalError("select ...", {}, Exception("connection lost"))
+
+        def rollback(self):
+            pass
+
+    service = MarketplaceRegistrationService(BrokenSession(), FakeMetering(None),
+                                             product_code=PRODUCT, ttl=timedelta(minutes=60))
+    assert service.exemption_candidate("any-handle") is None
+    assert service.founder_exists("00000000-0000-0000-0000-000000000000") is None

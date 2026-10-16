@@ -592,3 +592,29 @@ def test_a_failed_commit_leaves_nothing_half_done(client, cleanup, make_founder)
 
     assert _customer(account)["founder_id"] is None
     assert _handles(account)[0]["consumed_at"] is None
+
+
+def test_an_unexpected_client_failure_fails_closed_without_leaking_the_token(client, caplog):
+    """Anything ResolveCustomer's wrapper did not anticipate -- here an error
+    whose message carries the token -- is the "unavailable" page, not a 500,
+    and the token reaches no log line."""
+    token = "secret-" + secrets.token_hex(12)
+
+    class Exploding:
+        calls = 0
+
+        def resolve_customer(self, registration_token):
+            raise RuntimeError(f"unexpected failure handling {registration_token}")
+
+    _use(Exploding())
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG):
+            r = _register(client, token)
+    finally:
+        logging.disable(logging.CRITICAL)
+    assert r.status_code == 303
+    assert r.headers["location"].endswith("?outcome=unavailable")
+    assert any("failed unexpectedly" in rec.getMessage() for rec in caplog.records)
+    for rec in caplog.records:
+        assert token not in rec.getMessage() and token not in str(rec.__dict__)

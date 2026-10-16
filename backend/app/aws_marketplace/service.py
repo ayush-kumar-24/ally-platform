@@ -30,6 +30,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -46,6 +47,7 @@ from app.aws_marketplace.errors import (
 from app.aws_marketplace.models import AwsMarketplaceCustomer, AwsMarketplaceRegistrationHandle
 from app.core.logger import error_fields, logger
 from app.db.session import set_admin_rls_context
+from app.models import Founder
 
 # Outcomes of register(), carried to the frontend as ?outcome=<value> on the
 # redirect. Deliberately coarse: the page needs to know what the buyer can do
@@ -155,6 +157,13 @@ class MarketplaceRegistrationService:
             log("aws marketplace: ResolveCustomer refused the registration",
                 extra={"kind": exc.kind, "aws_error_code": exc.aws_code})
             raise RegistrationRefused(outcome) from None
+        except Exception as exc:  # noqa: BLE001 -- anything else fails closed
+            # Not a 500: the buyer gets the "try again" page. error_fields()
+            # records the type and a code only -- never str(exc), which could
+            # echo the request -- and `from None` drops the chain that holds it.
+            logger.error("aws marketplace: ResolveCustomer failed unexpectedly",
+                         extra={**error_fields(exc)})
+            raise RegistrationRefused(OUTCOME_UNAVAILABLE) from None
 
         if resolved.product_code != self._product_code:
             # Product codes identify listings, not people -- safe to log, and
@@ -262,8 +271,40 @@ class MarketplaceRegistrationService:
             return ExemptionCandidate(customer_id=customer.customer_id,
                                       customer_aws_account_id=customer.customer_aws_account_id,
                                       license_arn=customer.license_arn)
+        except SQLAlchemyError as exc:
+            # Fails closed, the same way claim_capacity_exemption() does: the
+            # buyer meets the ordinary capacity gate rather than a 500.
+            logger.error("aws marketplace: capacity exemption candidate lookup failed",
+                         extra={**error_fields(exc)})
+            return None
         finally:
             self._db.rollback()  # read-only; end the transaction, hold nothing
+
+    def founder_exists(self, user_id: str) -> bool | None:
+        """Is there a founder row for this identity right now? None when that
+        could not be determined.
+
+        Asked on THIS service's own (system) session, never the request's: it
+        must see what another transaction has already committed -- a founder
+        created moments ago by provisioning -- and it must not open a
+        transaction on the request session that would then sit idle while AWS
+        is called. Read-only; the transaction is ended before returning.
+        """
+        try:
+            user_uuid = UUID(str(user_id))
+        except (ValueError, TypeError):
+            return None
+        set_admin_rls_context(self._db)
+        try:
+            return self._db.execute(
+                select(Founder.founder_id).where(Founder.user_id == user_uuid).limit(1)
+            ).first() is not None
+        except SQLAlchemyError as exc:
+            logger.error("aws marketplace: founder lookup failed",
+                         extra={**error_fields(exc)})
+            return None
+        finally:
+            self._db.rollback()
 
     def claim_capacity_exemption(self, handle: str, customer_id: int) -> bool:
         """Atomically spend the licence's one exemption. Same lock order as
