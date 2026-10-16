@@ -46,8 +46,24 @@ class LLMRequest:
 
 @dataclass(frozen=True)
 class LLMUsage:
+    """Token counts for one call.
+
+    `cache_write_tokens` and `cache_read_tokens` are the prompt-caching halves:
+    text billed at a premium the first time it is stored, and text served from
+    the store afterwards at a fraction of the input rate. Both are None on
+    providers that do not cache, and 0 when a provider that does cache stored or
+    read nothing -- a distinction worth keeping, because "this provider cannot
+    cache" and "caching is on and missing every time" need different fixes.
+
+    `input_tokens` counts only the uncached remainder, which is what every
+    vendor reports. Summing it alone therefore UNDERSTATES the prompt once
+    caching is on; add the cache fields when reporting prompt size.
+    """
+
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    cache_read_tokens: int | None = None
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,24 @@
 --
 -- Send back the whole output. Sections 1-5 together say whether the
 -- data is missing or the count was.
+--
+-- ANSWERED, 2026-10-16. Run on production, the verdict was: `founders`
+-- reading 0 is a Row Level Security visibility problem, NOT lost data.
+-- The rows are there; the connected role could not see them, and
+-- Postgres returns an empty result for that rather than an error.
+--
+-- So this is not a one-off scare, it is a standing trap: ANY row-count
+-- or reporting query run against production as a role without
+-- BYPASSRLS will silently under-report every RLS-protected table, and
+-- it will look exactly like missing data. Section 2 below is the check
+-- that catches it -- read `bypasses_rls` before trusting any count.
+--
+-- Two ways to get honest numbers:
+--   * run as a role with BYPASSRLS (what section 2 reports), or
+--   * set the founder context first, if you want one founder's view.
+--
+-- Keep this script as the first thing to run the next time a
+-- production count looks impossible.
 -- =====================================================================
 
 \pset pager off
