@@ -20,6 +20,31 @@
 
 \pset pager off
 \echo ''
+\echo '*** 0. READ THIS FIRST -- CAN YOU SEE THE ROWS AT ALL? *****'
+\echo ''
+\echo 'llm_call_log has Row Level Security switched on, with a policy'
+\echo 'that shows each founder only their OWN rows. Run this script as'
+\echo 'a role WITHOUT bypassrls and every section below returns zero --'
+\echo 'not because caching failed, but because you cannot see anything.'
+\echo 'That is the same trap that made `founders` read 0 and look like'
+\echo 'lost data. Check the verdict on the next line before you believe'
+\echo 'a single number in this report.'
+
+SELECT current_user                                   AS connected_as,
+       rolbypassrls                                   AS bypasses_rls,
+       rolsuper                                       AS is_superuser,
+       (SELECT count(*) FROM llm_call_log)            AS rows_you_can_see,
+       CASE
+         WHEN rolbypassrls OR rolsuper
+           THEN 'OK -- you can see every row. Numbers below are real.'
+         ELSE 'STOP -- this role is filtered by RLS. Zeros below mean '
+              '"invisible", NOT "not happening". Re-run as a role with '
+              'BYPASSRLS before drawing any conclusion.'
+       END                                            AS verdict
+FROM pg_roles
+WHERE rolname = current_user;
+
+\echo ''
 \echo '=== 1. Is anything being cached at all? ===================='
 \echo '(NULL = not recorded, so the build predates this change or the'
 \echo ' provider does not cache. 0 = caching ran and cached nothing.)'
