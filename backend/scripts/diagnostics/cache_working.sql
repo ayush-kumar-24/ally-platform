@@ -20,6 +20,54 @@
 
 \pset pager off
 \echo ''
+\echo '*** 0. READ THIS FIRST -- CAN YOU SEE THE ROWS AT ALL? *****'
+\echo ''
+\echo 'llm_call_log has Row Level Security on, with a policy showing each'
+\echo 'founder only their own rows. If this role is filtered by it, every'
+\echo 'section below returns zero -- not because caching failed, but'
+\echo 'because you cannot see anything. Read the verdict before believing'
+\echo 'a single number in this report.'
+\echo ''
+\echo 'THREE ways to be exempt, not one. BYPASSRLS is only the third:'
+\echo '  * you OWN the table, and FORCE ROW LEVEL SECURITY is off'
+\echo '    (this is the usual case -- owners are exempt by default, and'
+\echo '     rolbypassrls=false is irrelevant to an owner)'
+\echo '  * you are a superuser'
+\echo '  * you have BYPASSRLS'
+\echo 'Checking rolbypassrls alone will tell an owner they are blocked'
+\echo 'when they are not.'
+
+SELECT
+  current_user                                           AS connected_as,
+  pg_get_userbyid(c.relowner)                            AS table_owner,
+  pg_has_role(current_user, c.relowner, 'USAGE')         AS you_are_the_owner,
+  c.relforcerowsecurity                                  AS force_rls,
+  r.rolsuper                                             AS is_superuser,
+  r.rolbypassrls                                         AS bypasses_rls,
+  (SELECT count(*) FROM llm_call_log)                    AS rows_you_can_see,
+  CASE
+    WHEN r.rolsuper
+      THEN 'OK -- superuser, sees every row. Numbers below are real.'
+    WHEN r.rolbypassrls
+      THEN 'OK -- has BYPASSRLS. Numbers below are real.'
+    WHEN pg_has_role(current_user, c.relowner, 'USAGE') AND NOT c.relforcerowsecurity
+      THEN 'OK -- you own this table and FORCE RLS is off, so RLS does '
+           'not apply to you. Numbers below are real. (BYPASSRLS being '
+           'false does not matter here.)'
+    WHEN pg_has_role(current_user, c.relowner, 'USAGE') AND c.relforcerowsecurity
+      THEN 'STOP -- you own the table but FORCE ROW LEVEL SECURITY is ON, '
+           'so the policy applies to you too. Zeros below mean invisible, '
+           'not absent.'
+    ELSE 'STOP -- this role is filtered by RLS and does not own the table. '
+         'Zeros below mean "invisible", NOT "not happening". Re-run as the '
+         'table owner (see table_owner above) before concluding anything.'
+  END                                                    AS verdict
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+JOIN pg_roles r ON r.rolname = current_user
+WHERE c.relname = 'llm_call_log';
+
+\echo ''
 \echo '=== 1. Is anything being cached at all? ===================='
 \echo '(NULL = not recorded, so the build predates this change or the'
 \echo ' provider does not cache. 0 = caching ran and cached nothing.)'
