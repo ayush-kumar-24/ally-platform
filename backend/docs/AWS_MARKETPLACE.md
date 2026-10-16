@@ -371,6 +371,8 @@ Questions for the product owner:
 
 ### Other open items: two things that can stop a buyer from finishing
 
+Proposed fixes, trade-offs and tests are in §9; the deployment order is in §10.
+
 **(a) The launch gate**
 
 How it works:
@@ -462,3 +464,206 @@ Prompt to send the AWS team for items 1–7:
 > (5) that the fulfillment URL is set to `https://app.goxlally.ai/aws-marketplace/register`;
 > (6) how subscription lifecycle events will reach us: an EventBridge API destination to an HTTPS endpoint we provide (please state the auth header and secret delivery) or otherwise, which event types, and sample payloads;
 > (7) a limited test listing and test buyer accounts.
+
+---
+
+## 9. Buyer-journey blockers: proposed fixes (awaiting approval, NOT implemented)
+
+Both root causes are reproduced against today's code. The tests are in
+`tests/test_aws_marketplace_buyer_journey.py`, Part 1, which passes. The
+launch-gate case was also reproduced in Chromium:
+- with `launch_state` armed, the AWS POST still reached the API and set the
+  cookie;
+- `/aws-marketplace/link` and `/guided/login` both showed "We're opening the
+  doors shortly";
+- `/terms` rendered normally.
+
+### 9a. Launch gate
+
+**Code path:**
+1. `App.jsx` wraps all routes in `<LaunchGate>`.
+2. `LaunchGate.jsx` polls `GET /api/v1/launch/status`
+   (`app/api/v1/launch/routes.py` → `app/launch/service.py`).
+3. Unless the path is in `UNGATED = ['/admin', '/terms', '/privacy']`, a
+   closed state renders `HoldingScreen` instead of the route.
+
+No API route consults the launch state, so **the gate is a display control,
+not a security boundary**. Exempting a route from it changes no
+authentication, entitlement or API access.
+
+| Option | Change | Existing users | New buyers | Ordinary visitors |
+|---|---|---|---|---|
+| **1. Keep Marketplace unavailable until launch** *(recommended)* | None. Operational rule: the listing is not public while the gate is armed. | Unchanged | Can't finish until launch; must restart from the AWS console if their 60-min handle lapses | Unchanged |
+| 2. Exempt only `/aws-marketplace/link` | Add the path to `UNGATED` | Already-signed-in founders can link | Dead end: "Sign in" leads to the gated `/guided/login` | Unchanged |
+| 3. Option 2, plus `/guided/login` only while the server confirms a pending registration | `LaunchGate.jsx`: on `/aws-marketplace/link` render through; on `/guided/login`, when the gate is closed, call `GET /api/v1/aws-marketplace/registration` and render through **only** if it returns `pending` | Can sign in and link | Can sign in or sign up and link. Every route after that (`/app`, `/guided/welcome`) is still held until launch | Unchanged: with no cookie the state is `none`, so the gate holds. One extra rate-limited GET when visiting `/guided/login` while gated. |
+
+- Option 3 relies on server-side handle state, not a browser flag. Like all
+  of the gate, it can be bypassed by editing client JavaScript, which is
+  already true today and harmless, because the API is not gated.
+- No database, auth or entitlement change for any option.
+- Option 3 touches `frontend/src/components/LaunchGate.jsx` only. Its test
+  needs a frontend test runner, which the repo does not have.
+- **Proposed browser checks** (Playwright, which needs your approval to add):
+  - gate armed, pending cookie: `/aws-marketplace/link` and `/guided/login`
+    render;
+  - gate armed, no cookie: `/guided/login` shows the holding screen;
+  - gate armed, after linking: `/app` shows the holding screen;
+  - gate open: everything unchanged.
+
+### 9b. Direct-signup capacity
+
+**Code path:**
+1. `Login.jsx` → `services/auth.js` `exchangeForBackendSession` →
+   `POST /api/v1/auth/session` (`app/api/v1/auth/routes.py` `start_session`).
+2. That calls `identity_is_erased`, then `ensure_founder_or_waitlist`
+   (`app/services/provisioning.py`).
+3. A new identity not approved through the waitlist meets
+   `_take_a_direct_signup_slot`. With `remaining = 0` (the seed, migration
+   `c8f3a92e1d47`) it goes to `_queue_for_waitlist`: no founder row, but Ally
+   tokens are still issued with `waitlisted: true`.
+4. `POST /aws-marketplace/link` then fails in `get_founder_record` with 404
+   `FounderNotFoundError`.
+5. The handle cookie can't help at `/auth/session`, because its `Path` is
+   `/api/v1/aws-marketplace`.
+
+**Option 1: open normal capacity before accepting Marketplace buyers.**
+- No code.
+- Also opens direct sign-up to *everyone*, which affects ordinary users and
+  the waitlist.
+- Right if direct sign-up will be open anyway by listing time.
+
+**Option 2 *(recommended if the waitlist stays closed while Marketplace sells)*: a narrow exemption behind a flag that defaults to off.**
+
+`POST /api/v1/aws-marketplace/session` is the same exchange as
+`/auth/session`, under the cookie's path. It reuses the same code rather than
+a parallel identity system:
+- `get_upstream_identity` (Supabase/Cognito token verification);
+- the erased-identity refusal;
+- `ensure_founder_or_waitlist`;
+- token issuance and the refresh cookie;
+- an IP rate limit at the same 20/min.
+
+Only one thing differs. If `AWS_MARKETPLACE_CAPACITY_EXEMPTION` is on, the
+identity has no founder yet, and the server can **atomically claim** an
+exemption for the cookie's handle, then `_take_a_direct_signup_slot` is
+skipped. Everything else is identical to `/auth/session`.
+
+The claim succeeds only when all of these hold. It runs under the system RLS
+context with `FOR UPDATE` on the handle, then the licence.
+- The handle exists, by hash, and is unexpired and unconsumed.
+- The licence has no owner.
+- The licence's `capacity_exemption_used_at` is NULL. The claim sets it, so
+  each licence gets **one** exemption.
+- If provisioning does not create a founder (an existing founder, Cognito
+  relink, failure), the claim is released.
+
+What it does **not** do:
+- link the licence (the explicit confirm is still required);
+- change `plan_type` (the founder is created exactly as a direct sign-up,
+  i.e. Free);
+- skip identity verification, erasure checks, account-state checks or rate
+  limits;
+- spend the public capacity pool.
+
+Security notes:
+- **Eligibility proof** is server-side state reached through a 256-bit
+  HttpOnly handle that only a successful ResolveCustomer for *our* product
+  code creates. No browser flag. The frontend only chooses which endpoint to
+  call; with no valid handle the result is identical to `/auth/session`.
+- **Abuse ceiling:** one free account per Marketplace licence.
+  - Free trials and $0 private offers would also qualify, because until
+    Stage 5 the app can't check entitlement. Product must accept that, or
+    require Stage 5 entitlement verification before the exemption is
+    enabled.
+  - Provisioning also grants the Free plan's signup credits, as for any
+    direct sign-up.
+- **Handle theft:** a stolen handle could spend the exemption for the
+  thief's identity. That is the same exposure as today's link step, and the
+  same mitigations apply (HttpOnly, same browser, 60 min).
+- **Queue fairness:** Marketplace buyers bypass the waitlist. That is
+  intended, since they have paid.
+
+Effects:
+- **Existing users:** unchanged (no new row, same tokens).
+- **New buyers:** get a Free founder and can then link.
+- **Ordinary users:** unchanged; `/auth/session` is untouched.
+
+Exact files:
+| File | Change |
+|---|---|
+| `backend/alembic/versions/<new>_marketplace_capacity_exemption.py` | Add `aws_marketplace_customers.capacity_exemption_used_at timestamptz NULL`. Additive; downgrade drops it. |
+| `backend/app/aws_marketplace/models.py` | The column. |
+| `backend/app/aws_marketplace/service.py` | `claim_capacity_exemption(handle) -> bool`, `release_capacity_exemption(handle)`. |
+| `backend/app/services/provisioning.py` | `ensure_founder_or_waitlist(..., capacity_exempt: bool = False)`: skips only `_take_a_direct_signup_slot`. |
+| `backend/app/api/v1/auth/routes.py` | Move `start_session`'s body into `issue_session(request, response, identity, db, *, capacity_exempt=False)`. `/auth/session` calls it unchanged. |
+| `backend/app/api/v1/aws_marketplace/router.py` | `POST /session`: rate limit, upstream identity, cookie, claim, then `issue_session`, then release if not created. |
+| `backend/app/core/config.py`, `.env.example` | `AWS_MARKETPLACE_CAPACITY_EXEMPTION: bool = False`. |
+| `frontend/src/services/auth.js` | `exchangeForBackendSession(token, path = '/auth/session')`; callers pass the Marketplace path when `returnTo` is the link page. |
+| `frontend/src/pages/guided/Login.jsx` | Pass that path when `returnTo === '/aws-marketplace/link'`. |
+| `docs/security/RETENTION_AND_ERASURE_POLICY.md` | Note the new column (no personal data). |
+
+Tests are already written as strict `xfail` in
+`tests/test_aws_marketplace_buyer_journey.py` Part 2 (12 cases):
+- a first-time buyer is provisioned at capacity 0 without spending the pool,
+  with no link and no plan change, then links;
+- absent, forged, expired or consumed handles behave exactly like
+  `/auth/session`;
+- the exemption is spent once per licence;
+- an owned licence gives no exemption;
+- an existing founder is unchanged;
+- an erased identity is refused;
+- the flag defaults to off;
+- the rate limit applies;
+- a bad upstream token returns 401.
+
+Implementation removes the markers.
+
+---
+
+## 10. Deployment sequence and rollback
+
+How each side deploys today:
+- **Backend:** `backend-deploy.yml` runs after Backend CI succeeds on
+  `main`: a one-off migration task, then the ECS deploy.
+- **Frontend:** Vercel deploys `main` itself, usually within minutes, so
+  before the backend is live.
+
+One PR with both halves therefore has a window where
+`app.goxlally.ai/aws-marketplace/register` already rewrites to a route the
+API does not have yet. During it, a POST returns the API's JSON 404 and
+`/aws-marketplace/link` shows its generic error. Nothing points buyers there
+yet (the listing isn't configured), but it is avoidable.
+
+**Recommended order:**
+0. **Deployment owner:** set `PUBLIC_APP_URL=https://app.goxlally.ai`, or
+   unset it. Leave `AWS_MARKETPLACE_PRODUCT_CODE` **unset**.
+1. **Backend PR** (registration, linking, migration `c2d8e4f1a937`; inert
+   while the product code is unset). Merge, then wait for the migration and
+   deploy. Smoke test against the API with no real token:
+   - `GET https://api.goxlally.ai/api/v1/aws-marketplace/registration` → `{"state":"none"}`;
+   - an empty-token POST → 303 `?outcome=invalid`.
+2. **Frontend PR** (page, Login exception, `vercel.json` rewrite, dev proxy).
+   - Its Vercel preview now proxies to an API that has the routes, so run
+     the §1 runbook **Phase B** in full on the preview, product code still
+     unset. No AWS call is possible.
+   - Merge, then repeat steps 1–2 of Phase B on `app.goxlally.ai`.
+3. **If approved:** a gate/exemption PR, with the flag off.
+4. **With the AWS team's limited test listing:** set the product code (owner),
+   point the test listing's fulfillment URL here, and run the real buyer
+   journey with test buyers.
+5. Only then: the policy gates (§7), then a public listing.
+
+Verifying the rewrite without a real token:
+- An empty or fake token with the product code unset is refused before any
+  AWS call. That is the whole of §1 Phases A/B.
+- Once the product code is set, even a fake token reaches AWS (which answers
+  InvalidToken). Do any re-verification on staging, or with the code
+  temporarily unset.
+
+**Rollback**, fastest first:
+| What | How | Effect |
+|---|---|---|
+| Stop accepting registrations | Unset `AWS_MARKETPLACE_PRODUCT_CODE` (owner) | Every POST is refused; no AWS calls. Existing links are kept. |
+| Stop the capacity exemption (if shipped) | `AWS_MARKETPLACE_CAPACITY_EXEMPTION=false` | New buyers are waitlisted as before. |
+| Remove the page and rewrite | Vercel Instant Rollback, or revert the frontend PR | The POST URL falls back to the SPA catch-all. |
+| Remove the backend code | Revert the backend PR | **Leave the tables in place** (additive). Only run `alembic downgrade` to before `c2d8e4f1a937` if no linked licence needs keeping; it drops them. |
