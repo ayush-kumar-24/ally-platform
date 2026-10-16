@@ -28,6 +28,11 @@ THE FLOW
   GET  /aws-marketplace/register   303 to the same page (a refresh or a
                                    bookmarked URL lands somewhere sensible).
   GET  /aws-marketplace/registration    state of the cookie's handle, no ids.
+  POST /aws-marketplace/session    sign-in for a first-time buyer while
+                                   direct-signup capacity is 0: /auth/session
+                                   exactly, except that a verified PAID
+                                   agreement may spend the licence's one
+                                   capacity exemption. Off by default.
   POST /aws-marketplace/link       signed-in founder confirms; licence linked.
   DELETE /aws-marketplace/registration  forget the cookie ("start over").
 
@@ -46,15 +51,23 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from uuid import UUID
+
 from app.api.deps import get_founder_record
+from app.api.v1.auth.routes import issue_session
 from app.aws_marketplace.client import MeteringClient, get_metering_client
+from app.aws_marketplace.entitlement import EntitlementVerifier, get_entitlement_verifier
 from app.aws_marketplace.errors import LinkConfirmationRequiredError
 from app.aws_marketplace.service import MarketplaceRegistrationService, RegistrationRefused
+from app.core.auth import AccountErasedError, AuthUser, get_upstream_identity
 from app.core.config import settings
 from app.core.logger import logger
-from app.db.session import get_db
+from app.db.session import get_db, set_founder_rls_context
+from app.lifecycle.erased_identities import is_erased as identity_is_erased
 from app.middleware.rate_limit import ip_rate_limit
 from app.models import Founder
+from app.repositories import founder_repository
+from app.schemas.auth import SessionResponse
 
 router = APIRouter(prefix="/aws-marketplace", tags=["aws-marketplace"])
 
@@ -71,6 +84,8 @@ register_rate_limit = ip_rate_limit(key="aws-marketplace-register", limit=20, wi
 registration_rate_limit = ip_rate_limit(key="aws-marketplace-registration", limit=60,
                                         window_seconds=60)
 link_rate_limit = ip_rate_limit(key="aws-marketplace-link", limit=20, window_seconds=60)
+# The same budget as /auth/session's own limiter, in a bucket of its own.
+session_rate_limit = ip_rate_limit(key="aws-marketplace-session", limit=20, window_seconds=60)
 
 
 def get_registration_service(
@@ -82,6 +97,25 @@ def get_registration_service(
         product_code=settings.AWS_MARKETPLACE_PRODUCT_CODE,
         ttl=timedelta(minutes=max(1, settings.AWS_MARKETPLACE_REGISTRATION_TTL_MINUTES)),
     )
+
+
+def get_system_db():
+    """A database session of its own for the capacity-exemption claim.
+
+    The claim runs under the system (admin) RLS context, which is sticky on a
+    session. Keeping it off the session that /aws-marketplace/session hands to
+    issue_session() means provisioning and token issuance run with exactly the
+    context they have under /auth/session -- never an elevated one. A distinct
+    callable, so FastAPI does not reuse the request's get_db session for it.
+    """
+    yield from get_db()
+
+
+def get_exemption_service(
+    db: Session = Depends(get_system_db),
+    client: MeteringClient = Depends(get_metering_client),
+) -> MarketplaceRegistrationService:
+    return get_registration_service(db, client)
 
 
 def link_page_url(outcome: str | None = None) -> str:
@@ -177,6 +211,86 @@ def forget_registration(response: Response) -> Response:
     _clear_handle_cookie(response)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
+
+
+def _has_founder(db: Session, identity: AuthUser) -> bool:
+    try:
+        user_uuid = UUID(str(identity.id))
+    except (ValueError, TypeError):
+        return True  # not a provisionable identity: nothing to exempt
+    set_founder_rls_context(db, str(user_uuid))
+    return founder_repository.get_by_user_id(db, user_uuid) is not None
+
+
+def _claim_exemption(identity: AuthUser, db: Session, handle: str | None,
+                     service: MarketplaceRegistrationService,
+                     verifier: EntitlementVerifier) -> int | None:
+    """The licence's customer_id if its one capacity exemption was claimed for
+    this sign-in, else None. Every "no" leaves the buyer exactly where
+    /auth/session would: the ordinary capacity gate."""
+    if not settings.AWS_MARKETPLACE_CAPACITY_EXEMPTION or not handle:
+        return None
+    if _has_founder(db, identity):
+        return None  # an existing account never spends a licence's exemption
+    candidate = service.exemption_candidate(handle)
+    if candidate is None:
+        return None
+    verdict = verifier.verify(candidate.customer_aws_account_id, candidate.license_arn)
+    logger.info("aws marketplace: capacity exemption entitlement check",
+                extra={"marketplace_customer_id": candidate.customer_id,
+                       "verdict": verdict.reason})
+    if not verdict.eligible:
+        return None
+    if not service.claim_capacity_exemption(handle, candidate.customer_id):
+        return None
+    return candidate.customer_id
+
+
+@router.post("/session", response_model=SessionResponse,
+             dependencies=[Depends(session_rate_limit)])
+def marketplace_session(
+    request: Request,
+    response: Response,
+    identity: AuthUser = Depends(get_upstream_identity),
+    db: Session = Depends(get_db),
+    service: MarketplaceRegistrationService = Depends(get_exemption_service),
+    verifier: EntitlementVerifier = Depends(get_entitlement_verifier),
+    handle: str | None = Cookie(default=None, alias=settings.AWS_MARKETPLACE_COOKIE_NAME),
+) -> SessionResponse:
+    """POST /auth/session for a buyer arriving from AWS Marketplace.
+
+    Same upstream-token verification (get_upstream_identity), same erased-
+    account refusal, same provisioning, same tokens and refresh cookie -- it
+    calls the same issue_session(). It differs in exactly one case: a first-
+    time identity, the integration's exemption switched on, a valid unused
+    registration handle in the cookie, and AWS confirming an ACTIVE, PAID,
+    PROVISIONED agreement for that licence (app/aws_marketplace/
+    entitlement.py). Then, and only after atomically spending the licence's
+    one exemption, the direct-signup capacity gate is skipped.
+
+    The founder created that way is an ordinary Free founder -- the same plan
+    and signup credits as any direct sign-up. Nothing is linked: the explicit
+    POST /link confirmation is still required.
+    """
+    # Before any claim, so an erased identity can never spend an exemption.
+    if identity_is_erased(db, identity.id):
+        raise AccountErasedError()
+
+    claimed = _claim_exemption(identity, db, handle, service, verifier)
+    try:
+        result = issue_session(request, response, identity, db,
+                               capacity_exempt=claimed is not None)
+    except Exception:
+        if claimed is not None:
+            service.release_capacity_exemption(claimed)
+        raise
+    if claimed is not None:
+        if result.provisioned:
+            logger.info("aws marketplace: first-time buyer provisioned past capacity",
+                        extra={"marketplace_customer_id": claimed})
+        else:
+            service.release_capacity_exemption(claimed)
+    return result
 
 
 class LinkIn(BaseModel):

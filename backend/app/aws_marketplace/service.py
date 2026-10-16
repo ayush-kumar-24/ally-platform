@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -90,6 +90,13 @@ class RegistrationRefused(Exception):
 class Registration:
     handle: str
     expires_at: datetime
+
+
+@dataclass(frozen=True)
+class ExemptionCandidate:
+    customer_id: int
+    customer_aws_account_id: str
+    license_arn: str
 
 
 @dataclass(frozen=True)
@@ -227,6 +234,92 @@ class MarketplaceRegistrationService:
         if row.expires_at <= self._now():
             return STATE_EXPIRED
         return STATE_PENDING
+
+    # -- capacity exemption (POST /aws-marketplace/session) -------------------
+    #
+    # Three calls, in this order, so that AWS is consulted outside any lock
+    # and the only write is one atomic claim:
+    #   exemption_candidate()       read-only: is this handle usable at all?
+    #   (the caller verifies the paid entitlement with AWS)
+    #   claim_capacity_exemption()  locks, re-checks everything, marks the
+    #                               licence's one exemption as spent
+    #   release_capacity_exemption() undoes the mark if no founder was created
+
+    def exemption_candidate(self, handle: str | None) -> ExemptionCandidate | None:
+        if not handle:
+            return None
+        set_admin_rls_context(self._db)
+        try:
+            row = self._db.execute(
+                select(AwsMarketplaceRegistrationHandle, AwsMarketplaceCustomer)
+                .join(AwsMarketplaceCustomer, AwsMarketplaceCustomer.customer_id
+                      == AwsMarketplaceRegistrationHandle.customer_id)
+                .where(AwsMarketplaceRegistrationHandle.handle_hash == hash_handle(handle))
+            ).first()
+            if row is None or not self._exemptable(*row):
+                return None
+            customer = row[1]
+            return ExemptionCandidate(customer_id=customer.customer_id,
+                                      customer_aws_account_id=customer.customer_aws_account_id,
+                                      license_arn=customer.license_arn)
+        finally:
+            self._db.rollback()  # read-only; end the transaction, hold nothing
+
+    def claim_capacity_exemption(self, handle: str, customer_id: int) -> bool:
+        """Atomically spend the licence's one exemption. Same lock order as
+        link() -- handle, then licence -- so the two can never deadlock. Any
+        failure is "not claimed": the buyer meets the ordinary capacity gate."""
+        set_admin_rls_context(self._db)
+        try:
+            handle_row = self._db.execute(
+                select(AwsMarketplaceRegistrationHandle)
+                .where(AwsMarketplaceRegistrationHandle.handle_hash == hash_handle(handle))
+                .with_for_update()
+            ).scalar_one_or_none()
+            if handle_row is None or handle_row.customer_id != customer_id:
+                self._db.rollback()
+                return False
+            customer = self._db.execute(
+                select(AwsMarketplaceCustomer)
+                .where(AwsMarketplaceCustomer.customer_id == customer_id)
+                .with_for_update()
+            ).scalar_one()
+            if not self._exemptable(handle_row, customer):
+                self._db.rollback()
+                return False
+            customer.capacity_exemption_claimed_at = self._now()
+            customer.updated_at = customer.capacity_exemption_claimed_at
+            self._db.commit()
+            return True
+        except SQLAlchemyError as exc:
+            self._db.rollback()
+            logger.error("aws marketplace: capacity exemption claim failed",
+                         extra={"marketplace_customer_id": customer_id, **error_fields(exc)})
+            return False
+
+    def release_capacity_exemption(self, customer_id: int) -> None:
+        """Only for a claim that created no founder (an existing account, a
+        provisioning failure): the exemption was not used, so it is not spent."""
+        set_admin_rls_context(self._db)
+        try:
+            self._db.execute(
+                update(AwsMarketplaceCustomer)
+                .where(AwsMarketplaceCustomer.customer_id == customer_id)
+                .values(capacity_exemption_claimed_at=None))
+            self._db.commit()
+        except SQLAlchemyError as exc:
+            # Failing to release fails closed: the licence has no exemption
+            # left, and the buyer can still be let in through ordinary capacity.
+            self._db.rollback()
+            logger.error("aws marketplace: capacity exemption release failed",
+                         extra={"marketplace_customer_id": customer_id, **error_fields(exc)})
+
+    def _exemptable(self, handle_row: AwsMarketplaceRegistrationHandle,
+                    customer: AwsMarketplaceCustomer) -> bool:
+        return (handle_row.consumed_at is None
+                and handle_row.expires_at > self._now()
+                and customer.founder_id is None
+                and customer.capacity_exemption_claimed_at is None)
 
     # -- step 2 -------------------------------------------------------------
 

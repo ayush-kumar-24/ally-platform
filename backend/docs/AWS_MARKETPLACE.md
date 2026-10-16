@@ -1,9 +1,13 @@
 # AWS Marketplace integration (application side)
 
-Status: **registration and account linking are built (Stages 2–3).** Lifecycle
-events, entitlement sync, metering and the entitlement resolver are **not**
-built yet. They wait on the decision gates in §7. Linking a subscription
-**grants no access**.
+Status:
+- **Built:** registration and account linking (Stages 2–3), and the
+  capacity exemption for verified paid buyers (§9b). The exemption is **off
+  by default**.
+- **Not built:** lifecycle events, entitlement sync, metering and the
+  entitlement resolver. They wait on the decision gates in §7.
+- Linking a subscription **grants no access**. The exemption grants only an
+  ordinary Free account.
 
 Scope: application code only. Nothing here creates or changes AWS resources,
 the listing, IAM, EventBridge, SQS or any deployment setting.
@@ -181,6 +185,7 @@ scoping depends on the app host.
 | `GET /aws-marketplace/register` | none | 303 to the link page. |
 | `GET /aws-marketplace/registration` | cookie only | `{"state": "pending\|expired\|used\|none"}`. No identifiers. |
 | `DELETE /aws-marketplace/registration` | none | Clears the cookie ("start over"). |
+| `POST /aws-marketplace/session` | upstream IdP token, as for `/auth/session` (IP rate limit 20/min) + cookie | `/auth/session` exactly, except a verified paid first-time buyer may skip capacity 0 (§9b). Same `SessionResponse`. |
 | `POST /aws-marketplace/link` | Ally bearer session + cookie | Body `{"confirm": true}`. |
 
 Link responses:
@@ -203,6 +208,7 @@ Link responses:
 | `AWS_MARKETPLACE_REGISTRATION_TTL_MINUTES` | `60` | Handle lifetime. AWS tokens themselves last 4 h. |
 | `AWS_MARKETPLACE_COOKIE_NAME` | `ally_mp_registration` | |
 | `AWS_MARKETPLACE_COOKIE_SECURE` | `true` | Leave on. Browsers treat `localhost` as secure. |
+| `AWS_MARKETPLACE_CAPACITY_EXEMPTION` | `false` | Turns on §9b. While false, `/aws-marketplace/session` is `/auth/session` and AWS is never asked. Even when true, it needs the Agreement API permissions (§8 item 4); without them every check fails closed. |
 | `PUBLIC_APP_URL` | `""` | **Must be `https://app.goxlally.ai` in production** (see §6). When empty, the redirect is relative, which also resolves correctly behind the rewrite. |
 
 AWS credentials are not configuration. boto3 uses the standard chain (the ECS
@@ -257,7 +263,7 @@ How erasure works today (`AccountDeletionExecutor`):
 
 | Table | Action | Fields left after erasure | Why | RLS afterwards |
 |---|---|---|---|---|
-| `aws_marketplace_customers` | **RETAIN as is** (`_RETAIN_AS_IS`) | `customer_id`, `product_code`, `customer_aws_account_id`, `license_arn` (which embeds the account id), `customer_identifier` (legacy, normally NULL), `founder_id` (now pointing at the anonymised tombstone), `linked_at`, `first/last_registered_at`, `created_at`, `updated_at` | Billing identity: needed to reconcile AWS's billing and disbursement reports, and to answer disputes about a licence AWS keeps charging for. Same reasoning as `payments`. | `ally_founder_isolation`: no founder session can match any more, because the old `user_id` no longer exists. Readable only under the admin (system) RLS context. |
+| `aws_marketplace_customers` | **RETAIN as is** (`_RETAIN_AS_IS`) | `customer_id`, `product_code`, `customer_aws_account_id`, `license_arn` (which embeds the account id), `customer_identifier` (legacy, normally NULL), `founder_id` (now pointing at the anonymised tombstone), `linked_at`, `capacity_exemption_claimed_at`, `first/last_registered_at`, `created_at`, `updated_at` | Billing identity: needed to reconcile AWS's billing and disbursement reports, and to answer disputes about a licence AWS keeps charging for. Same reasoning as `payments`. | `ally_founder_isolation`: no founder session can match any more, because the old `user_id` no longer exists. Readable only under the admin (system) RLS context. |
 | `aws_marketplace_registration_handles` | Not in any list (no `founder_id` column) | `handle_hash` (SHA-256 of a random value), `customer_id`, `expires_at`, `consumed_at`, `created_at` | No personal data. | `ally_app_system_only`: admin context only. Swept one day after expiry by the next registration. |
 
 Pinned by `test_account_erasure_retains_the_licence_row_as_documented`, which
@@ -392,7 +398,9 @@ What happens to a buyer while it is armed:
 - The handle cookie lapses after 60 minutes. A buyer still held after that
   has to start again from the AWS console, which issues a fresh token.
 
-Options (needs a product decision; none implemented):
+**Decided: option 1.** Marketplace stays unavailable until the normal
+launch gate is open. No exemption is implemented and `LaunchGate.jsx` is
+unchanged. The options as they were weighed:
 1. **No code change; sequence it operationally.** Don't make the listing
    public, or don't arm the gate, while the other is live. *Recommended:*
    zero code, nothing bypassed.
@@ -420,7 +428,9 @@ Options (needs a product decision; none implemented):
 - The local browser check of the "new user" path used a pre-created founder
   row, so it did **not** exercise this.
 
-Options (needs a product decision):
+**Decided and implemented (off by default):** a dedicated, server-verified
+`POST /aws-marketplace/session` for verified **paid** buyers. Ordinary
+capacity is unchanged. See §9b. The options as they were weighed:
 1. **Operational:** keep direct capacity open while the listing is live.
 2. **Code:** let a valid, unexpired registration skip the capacity check at
    `/auth/session`.
@@ -444,7 +454,7 @@ Options (needs a product decision):
 | 1 | Marketplace **product code** | staging, prod (the integration is off until set) | The listing's product code, in writing | AWS team |
 | 2 | Exact **pricing model** (SaaS subscription, contract, or contract with consumption) and any **metering dimensions** | code for Stage 5 and metering | Listing pricing configuration: dimension API names and units | AWS team / product |
 | 3 | Metering API **region** and confirmation that ResolveCustomer runs **in the seller account** that published the listing | staging, prod | Region, plus the account ID of the ECS task role and of the seller | AWS team |
-| 4 | The workload identity (ECS task role) holds `aws-marketplace:ResolveCustomer` (and later `aws-marketplace:GetEntitlements` and/or `aws-marketplace:BatchMeterUsage`, per #2) | staging, prod | The IAM policy statement, or a successful staging call | AWS team |
+| 4 | The workload identity (ECS task role) holds `aws-marketplace:ResolveCustomer`. For the capacity exemption it also needs `aws-marketplace:SearchAgreements`, `aws-marketplace:GetAgreementEntitlements` and `aws-marketplace:GetAgreementTerms`; the Service Authorization Reference also lists `aws-marketplace:ViewSubscriptions` as a dependent action. Later, `GetEntitlements` and/or `BatchMeterUsage` as #2 requires. | staging, prod | The IAM policy statement, or a successful staging call | AWS team |
 | 5 | Approved **fulfillment URL** `https://app.goxlally.ai/aws-marketplace/register` registered on the listing, plus the Vercel preview check in §1 | staging, prod | Listing configuration screenshot; curl output from the preview | AWS team (listing); app team (preview check) |
 | 6 | **Lifecycle event contract**: delivery (EventBridge API destination → HTTPS, or other), auth mechanism and header, event types, sample payloads, retry policy | code for Stage 4 | A written contract and real sample events from a test account | AWS team |
 | 7 | **Test listing** (limited visibility) and **test buyer** account access | staging | Listing ID and buyer account(s) able to subscribe | AWS team |
@@ -526,97 +536,156 @@ authentication, entitlement or API access.
 5. The handle cookie can't help at `/auth/session`, because its `Path` is
    `/api/v1/aws-marketplace`.
 
-**Option 1: open normal capacity before accepting Marketplace buyers.**
-- No code.
-- Also opens direct sign-up to *everyone*, which affects ordinary users and
-  the waitlist.
-- Right if direct sign-up will be open anyway by listing time.
+**Decision (approved):** keep ordinary capacity, waitlist, authentication and
+rate limits exactly as they are, and let a first-time buyer with a
+**verified, paid** Marketplace agreement create an account through a
+dedicated, server-verified endpoint. **Implemented, off by default.**
 
-**Option 2 *(recommended if the waitlist stays closed while Marketplace sells)*: a narrow exemption behind a flag that defaults to off.**
+#### How `POST /api/v1/aws-marketplace/session` works
 
-`POST /api/v1/aws-marketplace/session` is the same exchange as
-`/auth/session`, under the cookie's path. It reuses the same code rather than
-a parallel identity system:
-- `get_upstream_identity` (Supabase/Cognito token verification);
-- the erased-identity refusal;
-- `ensure_founder_or_waitlist`;
-- token issuance and the refresh cookie;
-- an IP rate limit at the same 20/min.
+It is `/auth/session` placed under the cookie's path.
+`app/api/v1/auth/routes.py` now holds the whole of `/auth/session` in
+`issue_session()`. `/auth/session` calls it with no extra argument, so its
+behaviour, including the arguments it passes to provisioning, is unchanged.
+The Marketplace route calls the same function. In order:
 
-Only one thing differs. If `AWS_MARKETPLACE_CAPACITY_EXEMPTION` is on, the
-identity has no founder yet, and the server can **atomically claim** an
-exemption for the cookie's handle, then `_take_a_direct_signup_slot` is
-skipped. Everything else is identical to `/auth/session`.
+1. The same IP rate limit as sign-in (20/min, its own bucket), then the same
+   upstream-token verification (`get_upstream_identity`). A bad token gets
+   401 before anything else runs.
+2. **The erased-identity refusal comes first.** An erased account can never
+   spend an exemption.
+3. The exemption is attempted only if all of these hold. Each "no" leaves
+   the buyer exactly where `/auth/session` would.
+   - `AWS_MARKETPLACE_CAPACITY_EXEMPTION` is true.
+   - There is a handle cookie, and the identity has **no founder yet**. An
+     existing account never spends a licence's exemption.
+   - The handle is pending: it exists by hash, is unexpired and unconsumed,
+     its licence is unowned, and the licence's exemption is unspent.
+     (`exemption_candidate`, read-only, no locks held.)
+   - **AWS confirms a paid entitlement** for that licence: see the next
+     subsection. AWS is called outside any lock.
+   - **Atomic claim** (`claim_capacity_exemption`). Under the system RLS
+     context, on a separate DB session, it locks the handle and then the
+     licence (`FOR UPDATE`, the same order as `link()`), re-checks every
+     condition, and sets `aws_marketplace_customers.capacity_exemption_claimed_at`.
+     A concurrent claim waits on the row lock, then sees it spent.
+4. `issue_session(..., capacity_exempt=True)` makes
+   `ensure_founder_or_waitlist` skip the capacity check, **and nothing
+   else**: the identity, Cognito relink, existing-founder lookup,
+   `ENABLE_FOUNDER_PROVISIONING` and `create_founder_on_signup` are all
+   exactly as for anyone.
+5. **Release.** If no founder was created (an existing or relinked account,
+   or provisioning returning nothing) or the session step raised, the claim
+   is released and the licence keeps its exemption. Once a founder *was*
+   created, it is never released, so **one licence can create at most one
+   account** this way.
 
-The claim succeeds only when all of these hold. It runs under the system RLS
-context with `FOR UPDATE` on the handle, then the licence.
-- The handle exists, by hash, and is unexpired and unconsumed.
-- The licence has no owner.
-- The licence's `capacity_exemption_used_at` is NULL. The claim sets it, so
-  each licence gets **one** exemption.
-- If provisioning does not create a founder (an existing founder, Cognito
-  relink, failure), the claim is released.
+Nothing is linked: the explicit `POST /link` confirmation is still required.
+The client chooses only which endpoint to call; frontend state, query
+parameters, storage and any client "Marketplace" flag are never consulted.
+The only input is the HttpOnly handle, which is resolved and checked on the
+server.
 
-What it does **not** do:
-- link the licence (the explicit confirm is still required);
-- change `plan_type` (the founder is created exactly as a direct sign-up,
-  i.e. Free);
-- skip identity verification, erasure checks, account-state checks or rate
-  limits;
-- spend the public capacity pool.
+#### Entitlement verification (`app/aws_marketplace/entitlement.py`)
 
-Security notes:
-- **Eligibility proof** is server-side state reached through a 256-bit
-  HttpOnly handle that only a successful ResolveCustomer for *our* product
-  code creates. No browser flag. The frontend only chooses which endpoint to
-  call; with no valid handle the result is identical to `/auth/session`.
-- **Abuse ceiling:** one free account per Marketplace licence.
-  - Free trials and $0 private offers would also qualify, because until
-    Stage 5 the app can't check entitlement. Product must accept that, or
-    require Stage 5 entitlement verification before the exemption is
-    enabled.
-  - Provisioning also grants the Free plan's signup credits, as for any
-    direct sign-up.
-- **Handle theft:** a stolen handle could spend the exemption for the
-  thief's identity. That is the same exposure as today's link step, and the
-  same mitigations apply (HttpOnly, same browser, 60 min).
-- **Queue fairness:** Marketplace buyers bypass the waitlist. That is
-  intended, since they have paid.
+ResolveCustomer only proves a buyer subscribed. It says nothing about paid
+versus trial.
+- `GetEntitlements` applies only to SaaS *contracts*.
+- AWS states that free-trial customers pass entitlement checks "the same
+  way" as paid ones.
+- Free trials are identified with the Agreement API (Seller Guide,
+  "Creating a SaaS free trial offer").
 
-Effects:
-- **Existing users:** unchanged (no new row, same tokens).
-- **New buyers:** get a Free founder and can then link.
-- **Ordinary users:** unchanged; `/auth/session` is untouched.
+So the verifier asks the **AWS Marketplace Agreement Service** (us-east-1
+only), as the proposer. This works for every SaaS pricing model, so it does
+not depend on the unconfirmed pricing model:
 
-Exact files:
+1. `SearchAgreements` with `PartyType=Proposer`,
+   `AgreementType=PurchaseAgreement`, `LicenseArn=<the licence ResolveCustomer
+   returned>` and `Status=ACTIVE`. The answer is re-checked rather than
+   trusted:
+   - exactly one ACTIVE agreement must list this licence;
+   - its acceptor must be the same AWS account.
+2. `GetAgreementEntitlements`: this licence's entitlement must be
+   `PROVISIONED`. `PENDING`, `SCHEDULED`, `FAILED` and `DEPROVISIONED` are
+   not.
+3. `GetAgreementTerms`:
+   - **any `freeTrialPricingTerm` means not eligible**;
+   - otherwise at least one charge must be **strictly positive**, from:
+     usage-based rate-card prices, fixed-upfront price, recurring-payment
+     price, payment-schedule amounts, or configurable-upfront prices for the
+     configuration the buyer *selected*, on dimensions they took a positive
+     quantity of;
+   - all-zero prices (a **$0 offer**) mean not eligible.
+   - `variablePaymentTerm` (a ceiling on seller payment requests, not a
+     charge) and unknown term types are not counted.
+
+Verdicts: `paid` (the only eligible one), `free_trial`, `no_positive_charge`,
+`entitlement_not_provisioned`, `no_agreement`, `ambiguous_agreement`,
+`account_mismatch`, `unavailable`. Every AWS error is `unavailable`,
+including the `AccessDenied` that production will return until item 4 in §8
+is granted. Only the verdict and the internal licence id are logged, never
+AWS identifiers.
+
+#### What a buyer let in this way receives
+
+Confirmed in code, identical to every direct sign-up:
+- `plan_type='free'`, the column default;
+- 1,431 one-time signup credits (`PLANS[FREE].signup_credits`), written to
+  `credits_balance`, expiring after 30 days, with a `signup_credits` ledger
+  row (`create_founder_on_signup`);
+- Free features, which depend on `PUBLIC_LAUNCH`: the testing set before
+  launch, an empty set after it.
+
+No paid tier, feature or credit comes from the exemption or from AWS.
+
+#### Security assumptions
+- The verifier's decisions are only as good as AWS's Agreement API answers
+  for our seller account. Responses are validated against botocore's service
+  model in tests, but live behaviour still needs the staging check with the
+  AWS team's test listing (§8 item 7): one paid offer, one free trial, and
+  one $0 private offer.
+- Handle theft gives the same exposure as the link step: a thief could spend
+  the exemption for their own identity. The handle is a 256-bit HttpOnly
+  cookie that lives 60 minutes.
+- Queue fairness: verified paid buyers bypass the waitlist. That is
+  intended.
+
+#### Remaining entitlement decisions (product owner)
+1. **Pay-as-you-go:** a pay-as-you-go subscription with positive usage rates
+   counts as **paid** under this rule, even before any usage is billed.
+   Confirm, or require a positive upfront or recurring charge instead.
+2. **Signup credits:** should a paying Marketplace buyer get the Free plan's
+   signup credits? They do today, as every new founder does.
+3. **Trial conversion:** a free trial that converts to paid creates a new
+   agreement without the trial term, which then qualifies. The buyer has to
+   come back through AWS for a fresh handle. Confirm that is acceptable.
+
+#### Files
 | File | Change |
 |---|---|
-| `backend/alembic/versions/<new>_marketplace_capacity_exemption.py` | Add `aws_marketplace_customers.capacity_exemption_used_at timestamptz NULL`. Additive; downgrade drops it. |
+| `backend/alembic/versions/2026_10_16_1200-c2d8e4f1a937_aws_marketplace_registration.py` | Adds `capacity_exemption_claimed_at` to the (unmerged, undeployed) table migration, so there is no second migration. |
 | `backend/app/aws_marketplace/models.py` | The column. |
-| `backend/app/aws_marketplace/service.py` | `claim_capacity_exemption(handle) -> bool`, `release_capacity_exemption(handle)`. |
-| `backend/app/services/provisioning.py` | `ensure_founder_or_waitlist(..., capacity_exempt: bool = False)`: skips only `_take_a_direct_signup_slot`. |
-| `backend/app/api/v1/auth/routes.py` | Move `start_session`'s body into `issue_session(request, response, identity, db, *, capacity_exempt=False)`. `/auth/session` calls it unchanged. |
-| `backend/app/api/v1/aws_marketplace/router.py` | `POST /session`: rate limit, upstream identity, cookie, claim, then `issue_session`, then release if not created. |
-| `backend/app/core/config.py`, `.env.example` | `AWS_MARKETPLACE_CAPACITY_EXEMPTION: bool = False`. |
-| `frontend/src/services/auth.js` | `exchangeForBackendSession(token, path = '/auth/session')`; callers pass the Marketplace path when `returnTo` is the link page. |
-| `frontend/src/pages/guided/Login.jsx` | Pass that path when `returnTo === '/aws-marketplace/link'`. |
-| `docs/security/RETENTION_AND_ERASURE_POLICY.md` | Note the new column (no personal data). |
+| `backend/app/aws_marketplace/entitlement.py` | **New:** the Agreement API verifier. |
+| `backend/app/aws_marketplace/service.py` | `exemption_candidate`, `claim_capacity_exemption`, `release_capacity_exemption`. |
+| `backend/app/services/provisioning.py` | `ensure_founder_or_waitlist(..., *, capacity_exempt=False)`: skips only the capacity check. |
+| `backend/app/api/v1/auth/routes.py` | `issue_session()` extracted; `/auth/session` unchanged. |
+| `backend/app/api/v1/aws_marketplace/router.py` | `POST /session`. |
+| `backend/app/core/config.py`, `.env.example` | `AWS_MARKETPLACE_CAPACITY_EXEMPTION=false`. |
+| `frontend/src/services/auth.js`, `frontend/src/pages/guided/Login.jsx` | The frontend PR: use `/aws-marketplace/session` when signing in to finish a Marketplace link. |
 
-Tests are already written as strict `xfail` in
-`tests/test_aws_marketplace_buyer_journey.py` Part 2 (12 cases):
-- a first-time buyer is provisioned at capacity 0 without spending the pool,
-  with no link and no plan change, then links;
-- absent, forged, expired or consumed handles behave exactly like
-  `/auth/session`;
-- the exemption is spent once per licence;
-- an owned licence gives no exemption;
-- an existing founder is unchanged;
-- an erased identity is refused;
-- the flag defaults to off;
-- the rate limit applies;
-- a bad upstream token returns 401.
-
-Implementation removes the markers.
+#### Tests
+- `tests/test_aws_marketplace_buyer_journey.py` Part 2: 23 tests. The
+  former strict-xfail specifications now pass, plus:
+  - every non-paid verdict leads to the waitlist and spends nothing;
+  - a founder not created releases the claim, and so does a crash;
+  - a deterministic concurrent-claim test (mutation-checked: removing the
+    row lock or the "already spent" check fails it);
+  - `/auth/session` ignores Marketplace state.
+- `tests/test_aws_marketplace_entitlement.py`: 32 tests against the real
+  `marketplace-agreement` model.
+- `tests/test_aws_marketplace_rls_pg.py`: claim and release as `ally_app`;
+  a founder context cannot set the column.
 
 ---
 
@@ -628,7 +697,13 @@ How each side deploys today:
 - **Frontend:** Vercel deploys `main` itself, usually within minutes, so
   before the backend is live.
 
-One PR with both halves therefore has a window where
+Separate branches are prepared:
+- `claude/bold-euler-yl9vft-backend`: everything under `backend/`, the CI
+  test list and the retention policy;
+- `claude/bold-euler-yl9vft-frontend`: everything under `frontend/`.
+
+`claude/bold-euler-yl9vft` holds both, for reference. One PR with both
+halves would have a window where
 `app.goxlally.ai/aws-marketplace/register` already rewrites to a route the
 API does not have yet. During it, a POST returns the API's JSON 404 and
 `/aws-marketplace/link` shows its generic error. Nothing points buyers there
@@ -647,11 +722,25 @@ yet (the listing isn't configured), but it is avoidable.
      the §1 runbook **Phase B** in full on the preview, product code still
      unset. No AWS call is possible.
    - Merge, then repeat steps 1–2 of Phase B on `app.goxlally.ai`.
-3. **If approved:** a gate/exemption PR, with the flag off.
-4. **With the AWS team's limited test listing:** set the product code (owner),
-   point the test listing's fulfillment URL here, and run the real buyer
-   journey with test buyers.
-5. Only then: the policy gates (§7), then a public listing.
+   The capacity exemption ships in these same two PRs: the endpoint in the
+   backend one, the Login switch in the frontend one. The setting stays
+   **off**. The frontend switch is safe either way: while the setting is
+   off, `/aws-marketplace/session` behaves exactly like `/auth/session`. Do
+   not merge the frontend before the backend, though, or a returning buyer's
+   sign-in would hit a route that does not exist yet.
+3. **With the AWS team's limited test listing:**
+   - The owner sets the product code; the AWS team grants the Agreement API
+     permissions (§8 item 4) and points the test listing's fulfillment URL
+     here.
+   - Run the buyer journey with test buyers: paid, free trial and $0 private
+     offer. With the exemption still **off**, existing founders link and
+     first-time buyers are waitlisted.
+   - Then turn `AWS_MARKETPLACE_CAPACITY_EXEMPTION=true` **on staging** and
+     confirm the verdicts in the logs ("capacity exemption entitlement
+     check"): paid lets the buyer in; trial and $0 are waitlisted.
+4. Only after the launch gate is open (§7a, decided) and the policy gates
+   (§7, §9b) are answered: enable the exemption in production, then make the
+   listing public.
 
 Verifying the rewrite without a real token:
 - An empty or fake token with the product code unset is refused before any

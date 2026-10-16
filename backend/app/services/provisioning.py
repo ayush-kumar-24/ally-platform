@@ -302,9 +302,18 @@ def _take_a_direct_signup_slot(db: Session) -> bool:
 
 
 def ensure_founder_or_waitlist(
-    identity: AuthUser, db: Session, ip_address: str = "0.0.0.0"
+    identity: AuthUser, db: Session, ip_address: str = "0.0.0.0",
+    *, capacity_exempt: bool = False,
 ) -> tuple[Founder | None, bool, bool]:
     """As `ensure_founder_with_status`, plus the direct-signup capacity gate.
+
+    `capacity_exempt` skips the gate -- the slot claim and the waitlist check
+    -- and NOTHING else: identity, Cognito relinking, existing-founder lookup,
+    ENABLE_FOUNDER_PROVISIONING and the founder row itself are exactly as for
+    anyone. Only POST /aws-marketplace/session passes it, and only after AWS
+    has confirmed a paid agreement and the licence's one exemption has been
+    claimed atomically (app/api/v1/aws_marketplace/router.py). It never spends
+    a direct-signup slot.
 
     Registration is open at the client level now (see auth.js/Login.jsx): any
     address can ask Supabase for a sign-in code, and Supabase will make one.
@@ -371,7 +380,7 @@ def ensure_founder_or_waitlist(
     # application-log access, so the actual bug still gets found and fixed.
     # It only stops today's version of it from being a dead end at sign-in.
     try:
-        if not _came_through_the_waitlist(db, user_uuid):
+        if not capacity_exempt and not _came_through_the_waitlist(db, user_uuid):
             if not _take_a_direct_signup_slot(db):
                 db.rollback()  # release the FOR UPDATE lock; nothing to keep
                 return _queue_for_waitlist(db, identity, ip_address)

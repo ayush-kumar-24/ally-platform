@@ -56,6 +56,11 @@ class AwsMarketplaceCustomer(Base):
     founder_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("founders.founder_id", ondelete="RESTRICT"), nullable=True)
     linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set once, atomically, when this licence let a first-time buyer past the
+    # direct-signup capacity gate. Never cleared after a founder was created,
+    # so one licence can never mint a second account that way.
+    capacity_exemption_claimed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     first_registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now())
     last_registered_at: Mapped[datetime] = mapped_column(

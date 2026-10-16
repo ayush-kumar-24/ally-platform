@@ -14,7 +14,9 @@ aws_marketplace_customers
     until a signed-in founder explicitly claims it; the CHECK keeps founder_id
     and linked_at set or unset together. It records identity and ownership only
     -- no subscription state and no access, which come later from lifecycle
-    events and entitlement sync.
+    events and entitlement sync. capacity_exemption_claimed_at records the one
+    time this licence let a first-time buyer past direct-signup capacity
+    (AWS_MARKETPLACE_CAPACITY_EXEMPTION); it is never reset once used.
 
 aws_marketplace_registration_handles
     Short-lived single-use handles that carry a resolved registration from the
@@ -84,6 +86,8 @@ def upgrade() -> None:
                       sa.ForeignKey("founders.founder_id", ondelete="RESTRICT"),
                       nullable=True),
             sa.Column("linked_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("capacity_exemption_claimed_at", sa.DateTime(timezone=True),
+                      nullable=True),
             sa.Column("first_registered_at", sa.DateTime(timezone=True), nullable=False,
                       server_default=sa.func.now()),
             sa.Column("last_registered_at", sa.DateTime(timezone=True), nullable=False,

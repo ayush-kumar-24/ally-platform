@@ -176,13 +176,35 @@ def start_session(
     changing AUTH_PROVIDER does not sign existing sessions out -- it only
     changes what this one endpoint will accept.
     """
+    return issue_session(request, response, identity, db)
+
+
+def issue_session(
+    request: Request,
+    response: Response,
+    identity: AuthUser,
+    db: Session,
+    *,
+    capacity_exempt: bool = False,
+) -> SessionResponse:
+    """The whole of POST /auth/session, callable from the one other place that
+    starts a session: POST /aws-marketplace/session, which passes
+    `capacity_exempt` once it has verified and claimed a Marketplace buyer's
+    exemption. Everything else -- the erased-identity refusal, provisioning,
+    the device notice, the token pair and the refresh cookie -- is this one
+    code path for both.
+    """
     # An erased account's upstream token (minted before erasure deleted the IdP
     # user) must not provision a fresh founder row for it (D-91).
     if identity_is_erased(db, identity.id):
         raise AccountErasedError()
 
     ip = request.client.host if request.client else "0.0.0.0"
-    founder, created, waitlisted = ensure_founder_or_waitlist(identity, db, ip_address=ip)
+    # The keyword only when it is true: /auth/session's call stays exactly what
+    # it was before the Marketplace path existed.
+    exemption = {"capacity_exempt": True} if capacity_exempt else {}
+    founder, created, waitlisted = ensure_founder_or_waitlist(
+        identity, db, ip_address=ip, **exemption)
 
     # Ally's own JWT must use the canonical founder user_id, not necessarily
     # the upstream provider subject. For migrated Cognito users the Cognito
