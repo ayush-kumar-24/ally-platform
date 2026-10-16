@@ -325,4 +325,5 @@ jobs:
           tests/test_cross_founder_pg.py
           tests/test_share_lookup_pg.py
           tests/test_aws_marketplace_rls_pg.py
+          tests/test_aws_marketplace_migration_pg.py
           tests/test_log_redaction.py

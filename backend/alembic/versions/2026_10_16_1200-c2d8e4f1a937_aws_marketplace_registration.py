@@ -34,9 +34,11 @@ RLS, following e2b7c4d9a161:
     Without ally_app (local, Supabase) RLS is enabled with no policy, as in the
     other migrations: the connection role bypasses RLS, anon is denied.
 
-Rollback: downgrade() drops both tables. Any licence linked through them is
-forgotten -- AWS still holds it, and the buyer can register again from AWS
-Marketplace -- but no Razorpay or founder data is affected.
+Rollback: downgrade() drops both tables ONLY while they hold no licence. With
+any row in aws_marketplace_customers it refuses and changes nothing: those rows
+are the record of which AWS licence belongs to which founder, and dropping them
+cannot be undone. Rolling back the application does not need the downgrade at
+all -- the tables are additive and nothing older reads them. See downgrade().
 """
 
 from typing import Sequence, Union
@@ -148,7 +150,31 @@ def upgrade() -> None:
         op.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_{pk}_seq TO {ALLY_APP_ROLE}")
 
 
+class MarketplaceLicenceDataPresent(RuntimeError):
+    """Raised by downgrade() rather than drop licence records."""
+
+
 def downgrade() -> None:
+    """Drop both tables -- but never while they hold licence data.
+
+    Counted under the system RLS context, so on RDS (where ally_app is subject
+    to RLS) no row can hide from the check behind a policy; the context is
+    transaction-local and ends with the migration's transaction.
+    """
+    if _has_table(CUSTOMERS):
+        bind = op.get_bind()
+        bind.execute(text("SELECT set_config('app.current_admin', 'true', true)"))
+        licences = bind.execute(text(f'SELECT count(*) FROM public."{CUSTOMERS}"')).scalar()
+        if licences:
+            raise MarketplaceLicenceDataPresent(
+                f"[c2d8e4f1a937] refusing to downgrade: {CUSTOMERS} holds {licences} AWS "
+                "Marketplace licence row(s), and dropping the table would delete which licence "
+                "belongs to which founder for good. Nothing was changed. To roll back the "
+                "application, revert the code and LEAVE these tables in place -- they are "
+                "additive and nothing older reads them. Only if the licence data must really "
+                "go: export it, have the owner approve its deletion, delete the rows "
+                f"(DELETE FROM {CUSTOMERS}; handles cascade), then run the downgrade again."
+            )
     op.drop_table(HANDLES)
     op.drop_index("idx_aws_marketplace_customers_founder", table_name=CUSTOMERS)
     op.drop_table(CUSTOMERS)

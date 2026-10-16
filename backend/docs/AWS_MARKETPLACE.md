@@ -304,6 +304,7 @@ the decision marked `[PRODUCT/LEGAL DECISION]`.
 |---|---|---|
 | `tests/test_aws_marketplace_client.py` | nothing (botocore `Stubber`, validated against the real service model) | Success; legacy id; every documented ResolveCustomer error plus AccessDenied → kind; the token absent from the error, with no exception chaining; incomplete response; transport failure. |
 | `tests/test_aws_marketplace_registration.py` | Postgres (backend-tests CI job) | Valid registration and cookie attributes; the token absent from Location, cookie, DB and logs; missing, empty, malformed, oversized or JSON body; invalid, expired, throttled or SDK-failed token; wrong product; missing LicenseArn; unconfigured; duplicate POSTs; relative redirect when `PUBLIC_APP_URL` is empty; missing token still `invalid` while unconfigured; GET fallback; registration state; unauthenticated link; confirmation required; new founder; existing founder with an active Razorpay subscription (unchanged); missing or forged cookie; same-founder retry; replay by another founder; expiry; licence owned by another founder (409, not reassigned); concurrent claims (deterministic lock test, mutation-checked); rollback on commit failure. |
+| `tests/test_aws_marketplace_migration_pg.py` | `ALLY_DAY4_PG_DSN` (CI Day 4 step) | The downgrade refuses with licence data present, and the tables, rows, RLS and policies are unchanged afterwards; on empty tables the downgrade/upgrade round trip restores tables, RLS and policies. |
 | `tests/test_aws_marketplace_rls_pg.py` | `ALLY_DAY4_PG_DSN` (CI Day 4 step) | Runs as `ally_app`: register and link work; isolation between founders; handles invisible to founders; a founder context cannot claim directly; account erasure retains the licence row exactly as documented in §4a. |
 
 Integration tests needing AWS (not written; they need item 7 in §8): a real
@@ -574,11 +575,23 @@ The Marketplace route calls the same function. In order:
    else**: the identity, Cognito relink, existing-founder lookup,
    `ENABLE_FOUNDER_PROVISIONING` and `create_founder_on_signup` are all
    exactly as for anyone.
-5. **Release.** If no founder was created (an existing or relinked account,
-   or provisioning returning nothing) or the session step raised, the claim
-   is released and the licence keeps its exemption. Once a founder *was*
-   created, it is never released, so **one licence can create at most one
-   account** this way.
+5. **Release, decided from the database.**
+   - The claim is released only when the system session finds **no** founder
+     for this identity: an existing or relinked account, provisioning that
+     created nothing, or a failure before anything was committed.
+   - **It is never decided from the session step's own report.** Provisioning
+     commits the founder, then reads it back. If that read-back fails, the
+     catch-all reports "waitlisted" although the account exists. An exception
+     after the commit (issuing tokens) looks the same.
+   - Before the pre-merge fix, that released the exemption and let a second
+     identity create a second account from the same licence (reproduced
+     against `ed644d2`).
+   - Now a founder found, or an answer that could not be obtained, keeps the
+     exemption spent. **One licence can create at most one account** this way.
+   - The founder lookup and everything else before the AWS call run on the
+     system session. The request session's read-only transaction from the
+     erased-account check is ended first, so no request connection sits idle
+     in a transaction while AWS is asked.
 
 Nothing is linked: the explicit `POST /link` confirmation is still required.
 The client chooses only which endpoint to call; frontend state, query
@@ -675,13 +688,18 @@ No paid tier, feature or credit comes from the exemption or from AWS.
 | `frontend/src/services/auth.js`, `frontend/src/pages/guided/Login.jsx` | The frontend PR: use `/aws-marketplace/session` when signing in to finish a Marketplace link. |
 
 #### Tests
-- `tests/test_aws_marketplace_buyer_journey.py` Part 2: 23 tests. The
-  former strict-xfail specifications now pass, plus:
+- `tests/test_aws_marketplace_buyer_journey.py` Part 2. The former
+  strict-xfail specifications now pass, plus:
   - every non-paid verdict leads to the waitlist and spends nothing;
   - a founder not created releases the claim, and so does a crash;
   - a deterministic concurrent-claim test (mutation-checked: removing the
     row lock or the "already spent" check fails it);
   - `/auth/session` ignores Marketplace state.
+  - pre-merge regressions: an account committed but a failed read-back, or
+    a crash after the commit, keeps the exemption spent, and a second identity
+    cannot reuse the licence (mutation-checked); a raising verifier fails
+    closed; the request session is idle during the AWS check; a database
+    error in the candidate lookup means "no exemption".
 - `tests/test_aws_marketplace_entitlement.py`: 32 tests against the real
   `marketplace-agreement` model.
 - `tests/test_aws_marketplace_rls_pg.py`: claim and release as `ally_app`;
@@ -757,4 +775,4 @@ Verifying the rewrite without a real token:
 | Stop accepting registrations | Unset `AWS_MARKETPLACE_PRODUCT_CODE` (owner) | Every POST is refused; no AWS calls. Existing links are kept. |
 | Stop the capacity exemption (if shipped) | `AWS_MARKETPLACE_CAPACITY_EXEMPTION=false` | New buyers are waitlisted as before. |
 | Remove the page and rewrite | Vercel Instant Rollback, or revert the frontend PR | The POST URL falls back to the SPA catch-all. |
-| Remove the backend code | Revert the backend PR | **Leave the tables in place** (additive). Only run `alembic downgrade` to before `c2d8e4f1a937` if no linked licence needs keeping; it drops them. |
+| Remove the backend code | Revert the backend PR | **Leave the tables in place**: they are additive, and older code never reads them. `alembic downgrade` past `c2d8e4f1a937` **refuses** (`MarketplaceLicenceDataPresent`) while `aws_marketplace_customers` holds any row, and changes nothing. It succeeds only on empty tables. Deleting licence data first needs the owner's explicit approval and an export. |

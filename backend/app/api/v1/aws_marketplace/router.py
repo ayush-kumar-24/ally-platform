@@ -51,8 +51,6 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from uuid import UUID
-
 from app.api.deps import get_founder_record
 from app.api.v1.auth.routes import issue_session
 from app.aws_marketplace.client import MeteringClient, get_metering_client
@@ -62,11 +60,10 @@ from app.aws_marketplace.service import MarketplaceRegistrationService, Registra
 from app.core.auth import AccountErasedError, AuthUser, get_upstream_identity
 from app.core.config import settings
 from app.core.logger import logger
-from app.db.session import get_db, set_founder_rls_context
+from app.db.session import get_db
 from app.lifecycle.erased_identities import is_erased as identity_is_erased
 from app.middleware.rate_limit import ip_rate_limit
 from app.models import Founder
-from app.repositories import founder_repository
 from app.schemas.auth import SessionResponse
 
 router = APIRouter(prefix="/aws-marketplace", tags=["aws-marketplace"])
@@ -213,29 +210,32 @@ def forget_registration(response: Response) -> Response:
     return response
 
 
-def _has_founder(db: Session, identity: AuthUser) -> bool:
-    try:
-        user_uuid = UUID(str(identity.id))
-    except (ValueError, TypeError):
-        return True  # not a provisionable identity: nothing to exempt
-    set_founder_rls_context(db, str(user_uuid))
-    return founder_repository.get_by_user_id(db, user_uuid) is not None
-
-
-def _claim_exemption(identity: AuthUser, db: Session, handle: str | None,
+def _claim_exemption(identity: AuthUser, handle: str | None,
                      service: MarketplaceRegistrationService,
                      verifier: EntitlementVerifier) -> int | None:
     """The licence's customer_id if its one capacity exemption was claimed for
-    this sign-in, else None. Every "no" leaves the buyer exactly where
-    /auth/session would: the ordinary capacity gate."""
+    this sign-in, else None. Every "no" -- including any error -- leaves the
+    buyer exactly where /auth/session would: the ordinary capacity gate.
+
+    Runs entirely on the service's own system session. The request session is
+    not touched here, so it holds no open transaction while AWS is called.
+    """
     if not settings.AWS_MARKETPLACE_CAPACITY_EXEMPTION or not handle:
         return None
-    if _has_founder(db, identity):
-        return None  # an existing account never spends a licence's exemption
+    # An existing account never spends a licence's exemption -- and if we
+    # cannot tell (None), we do not claim.
+    if service.founder_exists(identity.id) is not False:
+        return None
     candidate = service.exemption_candidate(handle)
     if candidate is None:
         return None
-    verdict = verifier.verify(candidate.customer_aws_account_id, candidate.license_arn)
+    try:
+        verdict = verifier.verify(candidate.customer_aws_account_id, candidate.license_arn)
+    except Exception as exc:  # noqa: BLE001 -- a verifier failure is a "no"
+        logger.error("aws marketplace: entitlement verifier raised",
+                     extra={"marketplace_customer_id": candidate.customer_id,
+                            "error_type": type(exc).__name__})
+        return None
     logger.info("aws marketplace: capacity exemption entitlement check",
                 extra={"marketplace_customer_id": candidate.customer_id,
                        "verdict": verdict.reason})
@@ -244,6 +244,33 @@ def _claim_exemption(identity: AuthUser, db: Session, handle: str | None,
     if not service.claim_capacity_exemption(handle, candidate.customer_id):
         return None
     return candidate.customer_id
+
+
+def _settle_claim(service: MarketplaceRegistrationService, customer_id: int,
+                  identity: AuthUser, *, provisioned: bool) -> None:
+    """Keep or release a claimed exemption, decided by what the database holds
+    -- not by what the session step reported.
+
+    `provisioned` can be False although the founder row WAS committed:
+    provisioning commits, then reads the row back, and a failure on that read
+    is reported as "waitlisted" by ensure_founder_or_waitlist's catch-all. An
+    exception after the commit (tokens, cookie) looks the same from here.
+    Releasing then would hand the same licence's exemption to the next
+    identity: two accounts from one licence. So the exemption is released only
+    when the system session positively finds NO founder for this identity; a
+    founder found, or an answer we could not get, keeps it spent. Failing that
+    way costs at most a buyer meeting the ordinary capacity gate.
+    """
+    if provisioned:
+        logger.info("aws marketplace: first-time buyer provisioned past capacity",
+                    extra={"marketplace_customer_id": customer_id})
+        return
+    if service.founder_exists(identity.id) is False:
+        service.release_capacity_exemption(customer_id)
+        return
+    logger.warning("aws marketplace: capacity exemption kept spent -- a founder exists for "
+                   "this identity, or that could not be ruled out",
+                   extra={"marketplace_customer_id": customer_id})
 
 
 @router.post("/session", response_model=SessionResponse,
@@ -275,21 +302,22 @@ def marketplace_session(
     # Before any claim, so an erased identity can never spend an exemption.
     if identity_is_erased(db, identity.id):
         raise AccountErasedError()
+    # That read opened a transaction on the request session. End it now: the
+    # exemption check below may wait seconds on AWS, and the request session
+    # must not hold its pooled connection idle-in-transaction meanwhile.
+    # Read-only, so nothing is lost; issue_session() begins afresh.
+    db.rollback()
 
-    claimed = _claim_exemption(identity, db, handle, service, verifier)
+    claimed = _claim_exemption(identity, handle, service, verifier)
     try:
         result = issue_session(request, response, identity, db,
                                capacity_exempt=claimed is not None)
     except Exception:
         if claimed is not None:
-            service.release_capacity_exemption(claimed)
+            _settle_claim(service, claimed, identity, provisioned=False)
         raise
     if claimed is not None:
-        if result.provisioned:
-            logger.info("aws marketplace: first-time buyer provisioned past capacity",
-                        extra={"marketplace_customer_id": claimed})
-        else:
-            service.release_capacity_exemption(claimed)
+        _settle_claim(service, claimed, identity, provisioned=result.provisioned)
     return result
 
 
