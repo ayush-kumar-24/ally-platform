@@ -195,3 +195,33 @@ def test_account_erasure_retains_the_licence_row_as_documented(engine, AppSessio
     set_founder_rls_context(s, uid)
     assert s.execute(text("SELECT count(*) FROM aws_marketplace_customers")).scalar_one() == 0
     s.close()
+
+
+def test_capacity_exemption_claim_and_release_work_as_ally_app(engine, AppSession):
+    """The claim and its release run as the runtime role under the system RLS
+    context, exactly like link(); a founder context cannot touch the column."""
+    resolved = _resolved()
+    db = AppSession()
+    registration = _service(db, resolved).register("token-exemption")
+    db.close()
+
+    db = AppSession()
+    service = _service(db)
+    candidate = service.exemption_candidate(registration.handle)
+    assert candidate is not None and candidate.license_arn == resolved.license_arn
+    assert service.claim_capacity_exemption(registration.handle, candidate.customer_id)
+    assert not service.claim_capacity_exemption(registration.handle, candidate.customer_id)
+    assert service.exemption_candidate(registration.handle) is None
+    service.release_capacity_exemption(candidate.customer_id)
+    assert service.exemption_candidate(registration.handle) is not None
+    db.close()
+
+    _, uid = _founder(engine)
+    s = AppSession()
+    set_founder_rls_context(s, uid)
+    updated = s.execute(text(
+        "UPDATE aws_marketplace_customers SET capacity_exemption_claimed_at = now() "
+        "WHERE customer_id = :c"), {"c": candidate.customer_id}).rowcount
+    s.commit()
+    s.close()
+    assert updated == 0

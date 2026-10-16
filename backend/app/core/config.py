@@ -1091,6 +1091,14 @@ class Settings(BaseSettings):
     # to the marketplace API path. Secure must stay on outside local http dev.
     AWS_MARKETPLACE_COOKIE_NAME: str = "ally_mp_registration"
     AWS_MARKETPLACE_COOKIE_SECURE: bool = True
+    # Let a first-time buyer with a verified PAID Marketplace agreement create
+    # an Ally account while direct-signup capacity is 0 -- once per licence,
+    # through POST /aws-marketplace/session. Off by default: deploying the code
+    # changes nothing, and turning it off is the rollback. Needs the Agreement
+    # API permissions (SearchAgreements, GetAgreementEntitlements,
+    # GetAgreementTerms) on the task role; without them every verification
+    # fails closed. Grants a Free founder only -- see docs/AWS_MARKETPLACE.md §9b.
+    AWS_MARKETPLACE_CAPACITY_EXEMPTION: bool = False
 
     @property
     def cors_origins_list(self) -> list[str]:
