@@ -63,6 +63,11 @@ export default function Login() {
   const location = useLocation();
   // Where they were going before the session ran out, if anywhere.
   const returnTo = location.state?.from || '/guided/welcome';
+  // Signing in to finish an AWS Marketplace link: exchange at the Marketplace
+  // session endpoint, which the server may let a verified paid buyer past
+  // signup capacity. Only which endpoint is called depends on this; whether
+  // anything is different is decided server-side from the registration cookie.
+  const sessionOptions = { forMarketplaceLink: returnTo === AWS_MARKETPLACE_LINK_PATH };
   const { setUser } = useApp();
 
   const [step, setStep] = useState('email');
@@ -248,7 +253,7 @@ export default function Login() {
     setValidationError('');
 
     try {
-      const founder = await signInWithPassword(email, password);
+      const founder = await signInWithPassword(email, password, sessionOptions);
       // Their password already works -- Supabase has no notion of Ally's own
       // capacity -- but there is still no founders row behind it. Same check
       // handleVerify makes below, for the same reason: a returning visit
@@ -362,7 +367,7 @@ export default function Login() {
     setNotice('');
 
     try {
-      const founder = await verifyOtpAndSetPassword(email, code, newPassword, fullName);
+      const founder = await verifyOtpAndSetPassword(email, code, newPassword, fullName, sessionOptions);
       // Registration is open at the client, so the code just verified and the
       // password just chosen both worked -- Supabase created the identity the
       // moment the code was sent. Whether it comes with a founders row is a
