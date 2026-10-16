@@ -24,6 +24,8 @@ import { get } from '../../services/api';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from '../../services/supabaseConfig';
 import { firstSafe } from '../../utils/looksLikeToken';
 
+const AWS_MARKETPLACE_LINK_PATH = '/aws-marketplace/link';
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Keep in step with the minimum length configured in the Supabase dashboard.
@@ -188,7 +190,11 @@ export default function Login() {
        second. (Carried over from origin/main's OAuth mount effect, which this
        email/OTP flow replaced.) */
     if (profile?.profile_completed) {
-      navigate('/app', { replace: true });
+      // The one return-to honoured even for a finished profile: an AWS
+      // Marketplace buyer signed in to confirm a link, and dropping them on the
+      // dashboard would silently abandon it. Every other return-to keeps the
+      // behaviour described above.
+      navigate(returnTo === AWS_MARKETPLACE_LINK_PATH ? returnTo : '/app', { replace: true });
       return;
     }
 
