@@ -130,9 +130,16 @@ function translate(error, fallback) {
  * `persistSession` is already off, but this also clears the in-memory session
  * so a stale one can't be read again on re-render.
  */
-async function exchangeForBackendSession(supabaseToken) {
+async function exchangeForBackendSession(supabaseToken, { forMarketplaceLink = false } = {}) {
   clearTokens();
-  const result = await post('/auth/session', {}, {
+  // The one alternative: a buyer finishing an AWS Marketplace link exchanges
+  // at /aws-marketplace/session, under the path their registration cookie is
+  // scoped to. The server decides from that cookie -- verified there, never
+  // read here -- whether a first-time buyer may skip signup capacity; with no
+  // valid registration it is /auth/session exactly. A fixed choice of two
+  // paths, never a caller-supplied URL.
+  const sessionPath = forMarketplaceLink ? '/aws-marketplace/session' : '/auth/session';
+  const result = await post(sessionPath, {}, {
     headers: { Authorization: `Bearer ${supabaseToken}` },
   });
   setTokens(result);
@@ -213,7 +220,7 @@ export async function sendEmailOtp(email) {
  * them out of the password path permanently, and the code they hold is still
  * good for a retry.
  */
-export async function verifyOtpAndSetPassword(email, code, password, fullName = '') {
+export async function verifyOtpAndSetPassword(email, code, password, fullName = '', options = {}) {
   if (!supabaseConfigured) throw new AuthNotConfiguredError();
   if (devMockAuth) {
     if (code.trim() !== DEV_MOCK_CODE) {
@@ -253,11 +260,11 @@ export async function verifyOtpAndSetPassword(email, code, password, fullName = 
     } catch { /* keep the token we already hold */ }
   }
 
-  return exchangeForBackendSession(accessToken);
+  return exchangeForBackendSession(accessToken, options);
 }
 
 /** Returning founder: email + the password they set. Returns their identity. */
-export async function signInWithPassword(email, password) {
+export async function signInWithPassword(email, password, options = {}) {
   if (!supabaseConfigured) throw new AuthNotConfiguredError();
   if (devMockAuth) return mockSession(email);
   const supabase = await getSupabase();
@@ -270,7 +277,7 @@ export async function signInWithPassword(email, password) {
     throw translate(error, 'That email and password do not match. Try again, or reset your password.');
   }
 
-  return exchangeForBackendSession(data.session.access_token);
+  return exchangeForBackendSession(data.session.access_token, options);
 }
 
 /**
