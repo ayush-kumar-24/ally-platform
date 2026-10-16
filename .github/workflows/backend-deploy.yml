@@ -22,23 +22,17 @@ env:
 
   ECR_REPOSITORY: ally-backend
 
-  ECS_CLUSTER: ally-backend-cluster
-  ECS_SERVICE: ally-backend-service
-  CONTAINER_NAME: Main
 
-  # Production runtime now serves from EC2. ECS remains temporarily for
-  # migration/preflight one-off tasks until that dependency is removed.
+  # Everything in this workflow runs on EC2. ECS is gone from the pipeline:
+  # the one-off jobs it was still carrying now run over SSM in throwaway
+  # containers on this host (backend/scripts/run_ec2_deploy_job.sh).
   EC2_INSTANCE_ID: i-0ef5472904c0a3491
   EC2_BACKEND_CONTAINER: ally-backend-test
 
-  # Runtime ECS service keeps using its existing DATABASE_URL / ally_app role.
-  # Database migrations use a separate one-off task definition with the
-  # privileged schema-owner DATABASE_URL.
-  MIGRATION_TASK_FAMILY: ally_backend_migration_task
-  MIGRATION_DATABASE_URL_SECRET: "arn:aws:secretsmanager:ap-south-1:010724906865:secret:ally/backend/migration-Gy2dvu:DATABASE_URL::"
+  # Which database credential each job gets is decided by the runner, not
+  # here: migrations and embedding writes take the privileged schema-owner
+  # URL from Secrets Manager, everything else the app's own ally_app role.
 
-  SUBNETS: subnet-0e59e6f2a84ecf3a3,subnet-0f5a3c7d49c374b61
-  SECURITY_GROUP: sg-083db4ef98455c731
 
 jobs:
   deploy:
@@ -94,45 +88,6 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::010724906865:role/ally-github-deploy
           aws-region: ap-south-1
-
-      # ---------------------------------------------------------
-      # 3. CAPTURE CURRENT PRODUCTION TASK
-      #
-      # This exact production task definition becomes:
-      # - the template for the new runtime task
-      # - the rollback target if deployment fails
-      #
-      # This preserves:
-      # - runtime DATABASE_URL (ally_app)
-      # - Gotenberg sidecar
-      # - ports
-      # - existing secrets
-      # - environment variables
-      # - task/execution roles
-      # - logging configuration
-      # ---------------------------------------------------------
-
-      - name: Capture current production task definition
-        id: previous-task
-        run: |
-          CURRENT_TASK_ARN=$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_SERVICE" \
-            --query 'services[0].taskDefinition' \
-            --output text)
-
-          if [ -z "$CURRENT_TASK_ARN" ] || [ "$CURRENT_TASK_ARN" = "None" ]; then
-            echo "Could not determine current production task definition."
-            exit 1
-          fi
-
-          echo "arn=$CURRENT_TASK_ARN" >> "$GITHUB_OUTPUT"
-
-          echo "============================================"
-          echo "CURRENT PRODUCTION TASK"
-          echo "$CURRENT_TASK_ARN"
-          echo "============================================"
-
       # ---------------------------------------------------------
       # 4. LOGIN TO ECR
       # ---------------------------------------------------------
@@ -167,243 +122,14 @@ jobs:
           docker push "$IMAGE_URI"
 
           echo "uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
-
-      # ---------------------------------------------------------
-      # 6. CREATE NEW RUNTIME TASK DEFINITION
-      #
-      # This is the task definition that will eventually be
-      # deployed to ally-backend-service.
-      #
-      # IMPORTANT:
-      # Only the Main container image is changed.
-      #
-      # DATABASE_URL remains the existing production runtime
-      # secret, which connects as ally_app.
-      # ---------------------------------------------------------
-
-      - name: Create new runtime ECS task definition
-        id: runtime-taskdef
-        run: |
-          aws ecs describe-task-definition \
-            --task-definition "${{ steps.previous-task.outputs.arn }}" \
-            --query taskDefinition \
-            > current-taskdef.json
-
-          # Feature flags whose production value is a DEPLOY decision, not an
-          # operator one. They live here rather than being set by hand on the
-          # task definition because a hand-set variable survives only until the
-          # next deploy overwrites the revision -- which is how ADAPTIVE_QUESTIONS
-          # came to be off in production while the code for it was merged and
-          # tested. Anything in this list is re-asserted on every deploy.
-          #
-          # ADAPTIVE_QUESTIONS turns on the LLM layer across all three phases:
-          # the diagnosis next-question advisor (which reads the founder brief),
-          # the Founder DNA dimension-resolution advisor, and the LLM answer
-          # classifier. With it off, every one of those falls back to a
-          # deterministic path and no founder context reaches question choice.
-          #
-          # STAGE_INFERENCE_LLM works out the founder's stage from their own
-          # answers instead of leaving it at whatever the profile holds. NOTE
-          # WHAT IT DOES NOT DO: LLMStageInferenceStrategy defers to
-          # DeclaredStageStrategy and returns immediately when founders.stage_id
-          # is set, so a DECLARED stage is never inferred over. This covers
-          # founders whose profile was populated outside onboarding, which is
-          # measurably common, not founders who picked the wrong option.
-          #
-          # RECOMMENDATION_FALLBACK_LLM writes a recommendation when the curated
-          # intervention library covers none of a detected root cause. Off, that
-          # cause yields nothing, silently -- which is why reports have shown a
-          # tiffin cook "build a smoke test landing page". It produces advice
-          # with NO REVIEWED INTERVENTION BEHIND IT, which is the trade being
-          # made here deliberately: generic-but-relevant beats absent, and the
-          # alternative is writing interventions for every uncovered cause.
-          #
-          # FOUNDER_DNA_READS_LLM makes each Founder DNA card lead with a line
-          # on what the founder's answers show about them, instead of a shorter
-          # copy of the answer. It is the first thing here that makes a CLAIM
-          # ABOUT A PERSON, which is why the engine is allowed to say nothing:
-          # a facet whose answers name a moment without describing it gets no
-          # read and no card, rather than an invented founder. Measured on the
-          # report that prompted it, 14 cards became 7 -- and the 7 dropped were
-          # the ones a founder had pointed at as meaningless.
-          #
-          # PUBLIC_LAUNCH empties the Free tier. A founder with no plan is sent
-          # to the plans page on sign-in, and every feature gate closes at once
-          # rather than one route staying open because somebody forgot it. It
-          # belongs in this list for the same reason as the others: set by hand
-          # it would survive only until the next deploy re-registers the
-          # revision. docs/PUBLIC-LAUNCH-CHECKLIST.md has what must be true
-          # either side of it -- testers moved off plan_type='free' before,
-          # four checks after.
-          jq \
-            --arg IMAGE "${{ steps.image.outputs.uri }}" \
-            --arg CONTAINER "$CONTAINER_NAME" \
-            --argjson FLAGS '[
-              {"name": "ARCHETYPE_LLM", "value": "true"},
-              {"name": "ADAPTIVE_QUESTIONS", "value": "true"},
-              {"name": "PUBLIC_LAUNCH", "value": "true"},
-              {"name": "STAGE_INFERENCE_LLM", "value": "true"},
-              {"name": "RECOMMENDATION_FALLBACK_LLM", "value": "true"},
-              {"name": "FOUNDER_DNA_READS_LLM", "value": "true"},
-              {"name": "ACTION_PLAN_METHODS_LLM", "value": "true"},
-              {"name": "ACTION_PLAN_BALANCE_LLM", "value": "true"}
-            ]' \
-            '
-            .containerDefinitions |= map(
-              if .name == $CONTAINER
-              then .image = $IMAGE
-                | .environment = (
-                    ((.environment // [])
-                       | map(select(.name as $n | $FLAGS | map(.name) | index($n) | not)))
-                    + $FLAGS
-                  )
-              else .
-              end
-            )
-            |
-            del(
-              .taskDefinitionArn,
-              .revision,
-              .status,
-              .requiresAttributes,
-              .compatibilities,
-              .registeredAt,
-              .registeredBy
-            )
-            ' \
-            current-taskdef.json > runtime-taskdef.json
-
-          RUNTIME_TASK_ARN=$(aws ecs register-task-definition \
-            --cli-input-json file://runtime-taskdef.json \
-            --query 'taskDefinition.taskDefinitionArn' \
-            --output text)
-
-          if [ -z "$RUNTIME_TASK_ARN" ] || [ "$RUNTIME_TASK_ARN" = "None" ]; then
-            echo "Could not register runtime ECS task definition."
-            exit 1
-          fi
-
-          echo "arn=$RUNTIME_TASK_ARN" >> "$GITHUB_OUTPUT"
-
-          echo "============================================"
-          echo "NEW RUNTIME TASK DEFINITION"
-          echo "$RUNTIME_TASK_ARN"
-          echo "============================================"
-
-      # ---------------------------------------------------------
-      # 7. CREATE SEPARATE MIGRATION TASK DEFINITION
-      #
-      # This task definition is NEVER deployed to the ECS service.
-      #
-      # It clones the new runtime task, but:
-      # - uses a separate family
-      # - replaces ONLY Main -> DATABASE_URL
-      # - points DATABASE_URL at the privileged migration secret
-      #
-      # Runtime production tasks therefore continue using ally_app.
-      # ---------------------------------------------------------
-
-      # NOTHING CONSUMES THIS ANY MORE. The migration/embedding jobs now run
-      # on EC2 over SSM, so this task definition is registered and never used.
-      # Kept for this change only, because the brief is to prove the pipeline
-      # works without ECS before removing ECS -- deleting it here would mean
-      # the rollback from a bad deploy and the removal of the old path landed
-      # in the same commit. It goes in the follow-up.
-      - name: Create migration-only ECS task definition
-        id: migration-taskdef
-        run: |
-          jq \
-            --arg FAMILY "$MIGRATION_TASK_FAMILY" \
-            --arg CONTAINER "$CONTAINER_NAME" \
-            --arg DB_SECRET "$MIGRATION_DATABASE_URL_SECRET" \
-            '
-            .family = $FAMILY
-            |
-            .containerDefinitions |= map(
-              if .name == $CONTAINER then
-                .secrets = (
-                  (.secrets // [])
-                  | map(
-                      if .name == "DATABASE_URL"
-                      then .valueFrom = $DB_SECRET
-                      else .
-                      end
-                    )
-                )
-              else .
-              end
-            )
-            ' \
-            runtime-taskdef.json > migration-taskdef.json
-
-          MAIN_CONTAINER_COUNT=$(jq \
-            --arg CONTAINER "$CONTAINER_NAME" \
-            '[.containerDefinitions[] | select(.name == $CONTAINER)] | length' \
-            migration-taskdef.json)
-
-          DATABASE_SECRET_COUNT=$(jq \
-            --arg CONTAINER "$CONTAINER_NAME" \
-            '[
-              .containerDefinitions[]
-              | select(.name == $CONTAINER)
-              | (.secrets // [])[]
-              | select(.name == "DATABASE_URL")
-            ] | length' \
-            migration-taskdef.json)
-
-          DATABASE_SECRET_VALUE=$(jq -r \
-            --arg CONTAINER "$CONTAINER_NAME" \
-            '
-            .containerDefinitions[]
-            | select(.name == $CONTAINER)
-            | (.secrets // [])[]
-            | select(.name == "DATABASE_URL")
-            | .valueFrom
-            ' \
-            migration-taskdef.json)
-
-          if [ "$MAIN_CONTAINER_COUNT" != "1" ]; then
-            echo "Expected exactly one Main container."
-            echo "Found: $MAIN_CONTAINER_COUNT"
-            exit 1
-          fi
-
-          if [ "$DATABASE_SECRET_COUNT" != "1" ]; then
-            echo "Expected exactly one DATABASE_URL secret on Main."
-            echo "Found: $DATABASE_SECRET_COUNT"
-            exit 1
-          fi
-
-          if [ "$DATABASE_SECRET_VALUE" != "$MIGRATION_DATABASE_URL_SECRET" ]; then
-            echo "Migration DATABASE_URL secret replacement failed."
-            exit 1
-          fi
-
-          MIGRATION_TASK_ARN=$(aws ecs register-task-definition \
-            --cli-input-json file://migration-taskdef.json \
-            --query 'taskDefinition.taskDefinitionArn' \
-            --output text)
-
-          if [ -z "$MIGRATION_TASK_ARN" ] || [ "$MIGRATION_TASK_ARN" = "None" ]; then
-            echo "Could not register migration ECS task definition."
-            exit 1
-          fi
-
-          echo "arn=$MIGRATION_TASK_ARN" >> "$GITHUB_OUTPUT"
-
-          echo "============================================"
-          echo "MIGRATION-ONLY TASK DEFINITION"
-          echo "$MIGRATION_TASK_ARN"
-          echo "============================================"
-
       # ---------------------------------------------------------
       # 8. MIGRATION DATABASE PREFLIGHT
       #
-      # Uses the migration-only task definition and therefore the
-      # privileged schema-owner DATABASE_URL.
+      # Runs in migration mode, i.e. with the privileged schema-owner
+      # DATABASE_URL.
       # ---------------------------------------------------------
 
-      - name: Check migration task against production DB
+      - name: Migration DB preflight
         timeout-minutes: 20
         run: >-
           .github/scripts/ssm_run_job.sh
@@ -413,9 +139,11 @@ jobs:
       # 9. RUN ALEMBIC MIGRATION EXACTLY ONCE
       #
       # IMPORTANT:
-      # This uses the privileged migration-only task definition.
+      # Runs in migration mode, i.e. with the privileged schema-owner
+      # DATABASE_URL rather than the app's ally_app role.
       #
-      # The ECS production service has NOT been changed yet.
+      # Production is NOT touched yet -- the live container is only replaced
+      # further down, after every check below has passed.
       # ---------------------------------------------------------
 
       - name: Run Alembic migration once
@@ -481,8 +209,8 @@ jobs:
       # ---------------------------------------------------------
       # 9B. VERIFY BUSINESS-DNA QUESTIONS 2130-2229
       #
-      # Uses the normal runtime task definition, not migration DB
-      # credentials. Deployment stops unless the runtime role sees:
+      # Runs in runtime mode, i.e. as the app's own ally_app role and not
+      # with migration credentials. Deployment stops unless it sees:
       #
       #   100 questions
       #   exact IDs 2130-2229
@@ -517,12 +245,11 @@ jobs:
       # The migration has now completed, but the production service
       # still has NOT been updated.
       #
-      # Run the new runtime task definition using its normal
-      # ally_app DATABASE_URL to confirm that the runtime role can
-      # still connect to the migrated database.
+      # Run the candidate image as the app's own ally_app role to confirm
+      # that the runtime role can still connect to the migrated database.
       # ---------------------------------------------------------
 
-      - name: Check runtime task against migrated production DB
+      - name: Runtime DB compatibility check
         timeout-minutes: 20
         run: >-
           .github/scripts/ssm_run_job.sh
@@ -531,9 +258,8 @@ jobs:
       # ---------------------------------------------------------
       # 11. DEPLOY NEW RUNTIME IMAGE TO EC2
       #
-      # ECS is still used above for migration/preflight one-off tasks only.
-      # The production API target is EC2, so the tested image must be
-      # installed on the EC2 host rather than updating the ECS service.
+      # The first thing in this workflow that changes production. Everything
+      # above it is a check, and every one of them has passed to get here.
       # ---------------------------------------------------------
 
       - name: Deploy runtime image to production EC2
@@ -634,70 +360,6 @@ jobs:
 
           echo "Timed out waiting for EC2 rollback command."
           exit 1
-
-      # ---------------------------------------------------------
-      # 14. SYNC PARKED ECS SERVICE POINTER
-      #
-      # Production stays on EC2. Keep the parked ECS service at
-      # desired/running/pending = 0 while advancing only its task
-      # definition pointer to the exact runtime revision created
-      # by this deployment. This preserves a current rollback/
-      # fallback template without starting any Fargate tasks.
-      #
-      # This step intentionally runs after the rollback step so a
-      # housekeeping failure here cannot trigger an EC2 rollback.
-      # ---------------------------------------------------------
-
-      - name: Sync parked ECS service task definition
-        if: success()
-        run: |
-          set -euo pipefail
-
-          NEW_TASK="${{ steps.runtime-taskdef.outputs.arn }}"
-
-          read -r DESIRED RUNNING PENDING CURRENT_TASK <<<"$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_SERVICE" \
-            --query 'services[0].[desiredCount,runningCount,pendingCount,taskDefinition]' \
-            --output text)"
-
-          echo "Before sync: desired=$DESIRED running=$RUNNING pending=$PENDING"
-          echo "Current task definition: $CURRENT_TASK"
-          echo "New task definition:     $NEW_TASK"
-
-          if [ "$DESIRED" != "0" ] || [ "$RUNNING" != "0" ] || [ "$PENDING" != "0" ]; then
-            echo "Refusing to sync ECS task definition because the service is not fully parked."
-            exit 1
-          fi
-
-          aws ecs update-service \
-            --cluster "$ECS_CLUSTER" \
-            --service "$ECS_SERVICE" \
-            --task-definition "$NEW_TASK" \
-            --desired-count 0 \
-            >/dev/null
-
-          read -r POST_DESIRED POST_RUNNING POST_PENDING POST_TASK <<<"$(aws ecs describe-services \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_SERVICE" \
-            --query 'services[0].[desiredCount,runningCount,pendingCount,taskDefinition]' \
-            --output text)"
-
-          echo "After sync: desired=$POST_DESIRED running=$POST_RUNNING pending=$POST_PENDING"
-          echo "Parked task definition: $POST_TASK"
-
-          if [ "$POST_DESIRED" != "0" ] || [ "$POST_RUNNING" != "0" ] || [ "$POST_PENDING" != "0" ]; then
-            echo "ECS service changed state during pointer sync."
-            exit 1
-          fi
-
-          if [ "$POST_TASK" != "$NEW_TASK" ]; then
-            echo "ECS service task-definition pointer did not advance to the expected revision."
-            exit 1
-          fi
-
-          echo "Parked ECS service pointer synced successfully; no Fargate tasks were started."
-
       # ---------------------------------------------------------
       # 15. SUCCESS SUMMARY
       # ---------------------------------------------------------
@@ -713,5 +375,5 @@ jobs:
           echo "Runtime: EC2 $EC2_INSTANCE_ID / $EC2_BACKEND_CONTAINER"
           echo "API:     https://api.goxlally.ai"
           echo
-          echo "ECS remains in this workflow only for migration/preflight one-off tasks."
+          echo "Every job in this workflow ran on EC2. No ECS."
           echo "============================================"
