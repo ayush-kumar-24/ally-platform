@@ -291,6 +291,20 @@ def test_unconfigured_product_code_refuses_without_calling_aws(client, monkeypat
     assert fake.calls == 0
 
 
+def test_unconfigured_still_tells_a_missing_token_apart(client, monkeypatch):
+    """The preview runbook's body-preservation check relies on this: with the
+    product code unset, a POST without the field is 'invalid' and one with it
+    is 'unavailable' -- so a deployment can prove the form body arrives
+    without ever calling AWS."""
+    monkeypatch.setattr(settings, "AWS_MARKETPLACE_PRODUCT_CODE", "")
+    fake = _use(FakeMetering(resolved=_resolved()))
+    without = client.post(f"{BASE}/register", data={"other": "1"})
+    with_field = _register(client, "preview-check-not-a-real-token")
+    assert without.headers["location"].endswith("?outcome=invalid")
+    assert with_field.headers["location"].endswith("?outcome=unavailable")
+    assert fake.calls == 0
+
+
 def test_repeated_registration_is_one_licence_with_fresh_handles(client, cleanup):
     resolved = _resolved()
     cleanup.append(resolved.customer_aws_account_id)

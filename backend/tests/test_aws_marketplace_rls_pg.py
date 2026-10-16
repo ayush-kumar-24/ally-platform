@@ -140,3 +140,58 @@ def test_a_founder_context_cannot_claim_an_unowned_licence_directly(engine, AppS
                                "WHERE customer_aws_account_id = :a"),
                           {"a": resolved.customer_aws_account_id}).scalar_one()
     assert owner is None
+
+
+def test_account_erasure_retains_the_licence_row_as_documented(engine, AppSession, tmp_path):
+    """Pins the CURRENT retention behaviour (backend/docs/AWS_MARKETPLACE.md
+    §4a), which awaits privacy/legal sign-off: erasure anonymises the founder
+    and leaves the licence row exactly as it was, still pointing at the
+    anonymised founder_id. If that decision changes, this test should change
+    with it -- deliberately, not by accident."""
+    from app.db.session import set_admin_rls_context
+    from app.privacy.deletion_executor import AccountDeletionExecutor
+    from tests.test_erasure_pg import FakeExternal, FakeStorage
+
+    fid, uid = _founder(engine)
+    resolved = _resolved()
+    db = AppSession()
+    registration = _service(db, resolved).register("token-erasure")
+    db.close()
+    db = AppSession()
+    set_founder_rls_context(db, uid)
+    _service(db).link(fid, registration.handle)
+    db.close()
+
+    with engine.connect() as c:
+        before = dict(c.execute(text("SELECT * FROM aws_marketplace_customers WHERE "
+                                     "founder_id = :f"), {"f": fid}).mappings().one())
+
+    uploads = tmp_path / "uploads"
+    (uploads / "avatars").mkdir(parents=True)
+    (uploads / "vision").mkdir()
+    job = AppSession()
+    set_admin_rls_context(job)
+    result = AccountDeletionExecutor(job, external=FakeExternal(), storage=FakeStorage(),
+                                     uploads_root=uploads).run(fid)
+    job.close()
+    assert result.status == "executed"
+
+    with engine.connect() as c:
+        after = dict(c.execute(text("SELECT * FROM aws_marketplace_customers WHERE "
+                                    "founder_id = :f"), {"f": fid}).mappings().one())
+        founder = c.execute(text("SELECT email, user_id::text FROM founders WHERE "
+                                 "founder_id = :f"), {"f": fid}).one()
+        handles = c.execute(text("SELECT count(*) FROM aws_marketplace_registration_handles "
+                                 "WHERE customer_id = :c"), {"c": before["customer_id"]}).scalar()
+    assert after == before
+    assert founder.email == f"deleted-founder-{fid}@erased.ally.local"
+    assert founder.user_id != uid
+    # The consumed handle (hash + timestamps, no founder column) is untouched by
+    # erasure; it is swept a day after expiry by a later registration.
+    assert handles == 1
+    # No founder session can ever read the licence again: the erased founder's
+    # user_id was replaced, so get_founder_id() matches nothing for the old one.
+    s = AppSession()
+    set_founder_rls_context(s, uid)
+    assert s.execute(text("SELECT count(*) FROM aws_marketplace_customers")).scalar_one() == 0
+    s.close()
