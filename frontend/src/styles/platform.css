@@ -2772,6 +2772,29 @@ body.lp-done #landing-page { display:none; }
    revealed on hover (there is no hover on a phone). */
 .fd-ring-cta{font-size:9.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#34d399}
 .fd-ring-btn:hover .fd-ring-cta{color:#6ee7b7}
-/* Room for the fixed closing bar, so an answer control shown while it is up
+/* Room for the fixed closing bar, so nothing that scrolls can finish
+   underneath it.
+
+   --jbar-h IS the bar's height: 16px of padding above and below a button that
+   is ~38px tall (.j-bar padding + .btn), 44px where the pointer is coarse and
+   .btn grows to meet it. Declared once because two separate columns have to
+   clear the same bar, and a second hardcoded number is a number that drifts --
+   the panel was missing from this rule entirely, which is how the "Founder
+   Profile Complete" banner ended up sitting under the Continue button at the
+   end of the guided profile, its last line unreadable.
+
+   Padding rather than margin, and on the scroll containers rather than on
+   their last child: both of these are `overflow-y:auto`, so padding-bottom
+   extends the scrollable area and the content can actually come to rest above
+   the bar. A margin on the banner alone would move it up but leave the panel
+   ending at the same place, so the problem would just reappear for whatever
+   the last element happened to be. */
+.chat-view.has-jbar{--jbar-h:72px}
+@media(pointer:coarse){ .chat-view.has-jbar{--jbar-h:80px} }
+/* The conversation column, so an answer control shown while the bar is up
    (editing an answer in review mode) is never partly underneath it. */
-.chat-view.has-jbar .chat-main{padding-bottom:64px}
+.chat-view.has-jbar .chat-main{padding-bottom:var(--jbar-h)}
+/* And the Founder DNA panel beside it, which scrolls independently -- and on
+   a narrow screen stacks BELOW the conversation, where it is the last thing
+   above the bar and needs this most. */
+.chat-view.has-jbar .kg-panel{padding-bottom:var(--jbar-h)}
