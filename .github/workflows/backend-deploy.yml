@@ -23,9 +23,9 @@ env:
   ECR_REPOSITORY: ally-backend
 
 
-  # Everything in this workflow runs on EC2. ECS is gone from the pipeline:
-  # the one-off jobs it was still carrying now run over SSM in throwaway
-  # containers on this host (backend/scripts/run_ec2_deploy_job.sh).
+  # Everything in this workflow runs on EC2. The one-off jobs -- migrations,
+  # embeddings, verifications -- run over SSM in throwaway containers on this
+  # host (backend/scripts/run_ec2_deploy_job.sh).
   EC2_INSTANCE_ID: i-0ef5472904c0a3491
   EC2_BACKEND_CONTAINER: ally-backend-test
 
@@ -375,5 +375,5 @@ jobs:
           echo "Runtime: EC2 $EC2_INSTANCE_ID / $EC2_BACKEND_CONTAINER"
           echo "API:     https://api.goxlally.ai"
           echo
-          echo "Every job in this workflow ran on EC2. No ECS."
+          echo "Every job in this workflow ran on EC2."
           echo "============================================"

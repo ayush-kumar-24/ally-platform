@@ -5,8 +5,7 @@
 # redundant by the deploy's own runtime-DB check, which only tells you after
 # the migrations have already run.
 #
-# Runs on EC2 over SSM, like every other deployment job. Nothing here touches
-# ECS any more.
+# Runs on EC2 over SSM, like every other deployment job.
 name: Backend Deployment Preflight
 
 on:
