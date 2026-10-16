@@ -19,7 +19,9 @@ from app.core.logger import logger
 def send_email(to: str, subject: str, body_text: str, body_html: str | None = None) -> bool:
     """Send one email. Returns True if actually sent, False in stub mode / on error."""
     if not settings.email_enabled:
-        logger.info("Email (stub, not sent)", extra={"path": f"to={to} subject={subject!r}"})
+        # Never the recipient or subject (D-62): an address is contact data and a
+        # subject can carry the founder's name.
+        logger.info("Email (stub, not sent)", extra={"stage": "email_stub"})
         return False
 
     msg = EmailMessage()
@@ -41,7 +43,8 @@ def send_email(to: str, subject: str, body_text: str, body_html: str | None = No
                 server.login(settings.EMAIL_USER, settings.EMAIL_PASSWORD)
             server.send_message(msg)
         return True
-    except Exception:
+    except Exception as exc:
         # Never let an email failure bubble up into the caller's request.
-        logger.warning("Email send failed", extra={"path": f"to={to} subject={subject!r}"})
+        logger.warning("Email send failed",
+                       extra={"stage": "email_send", "error_type": type(exc).__name__})
         return False

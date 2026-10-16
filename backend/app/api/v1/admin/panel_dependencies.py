@@ -97,12 +97,9 @@ def get_panel_service(db: Session = Depends(get_db)):
 def client_ip(request: Request) -> str | None:
     """Caller IP for the audit trail.
 
-    X-Forwarded-For is honoured because the app runs behind a proxy, but only the
-    FIRST entry (the original client) is taken -- later entries are proxy hops. This
-    header is client-controllable, so it is evidence, not authentication: nothing is
+    The entry our own proxy chain appended to X-Forwarded-For (D-108,
+    app/core/client_ip.py) -- evidence, not authentication: nothing is
     authorized on its basis.
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
-    return request.client.host if request.client else None
+    from app.core.client_ip import client_ip as _proxy_aware_ip
+    return _proxy_aware_ip(request)

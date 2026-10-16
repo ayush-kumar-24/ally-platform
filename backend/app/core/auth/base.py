@@ -29,6 +29,29 @@ class AccountSuspendedError(AppError):
         super().__init__(message, status_code=status.HTTP_403_FORBIDDEN)
 
 
+class AccountErasedError(AccountSuspendedError):
+    """The token belongs to an account that has been erased (D-91).
+
+    403 like a suspension: a fresh token will not help. The message names no
+    founder detail -- there is none left to name.
+    """
+
+    def __init__(self, message: str = "This account has been deleted"):
+        super().__init__(message)
+
+
+class AccountDeletionPendingError(AccountSuspendedError):
+    """The founder asked for their account to be deleted and is inside the
+    grace window (D-91). Only signing in, the privacy routes (status, export,
+    cancel) and signing out work until they cancel; everything else is 403.
+    The frontend's DeletionPendingGate shows the founder why and offers both.
+    """
+
+    def __init__(self, message: str = "This account is scheduled for deletion. "
+                                      "Cancel the deletion to keep using Ally."):
+        super().__init__(message)
+
+
 @dataclass(frozen=True)
 class AuthUser:
     """The identity behind a request, normalised across auth providers.

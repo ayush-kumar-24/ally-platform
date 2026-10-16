@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from app.admin.errors import AdminDataUnavailableError
 from app.admin.rbac import capabilities_for
@@ -127,8 +127,12 @@ def list_users(
 
 @router.get("/users/{founder_id}", response_model=UserDetailResponse, summary="User detail")
 def get_user(founder_id: int, admin: PanelAdmin = Depends(get_panel_admin),
-             service=Depends(get_panel_service)) -> UserDetailResponse:
-    return UserDetailResponse.from_domain(service.get_user(admin, founder_id))
+             service=Depends(get_panel_service),
+             ip: str | None = Depends(client_ip),
+             x_admin_reason: str | None = Header(default=None, max_length=500)) -> UserDetailResponse:
+    # Audited (D-105): who looked at which founder, and why if they said.
+    return UserDetailResponse.from_domain(
+        service.get_user(admin, founder_id, reason=x_admin_reason, ip_address=ip))
 
 
 @router.patch("/users/{founder_id}", response_model=UserSummaryResponse,

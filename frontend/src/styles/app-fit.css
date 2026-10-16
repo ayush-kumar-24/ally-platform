@@ -1,0 +1,55 @@
+/* The app scales with the screen (utils/appFit.js puts `zoom` on <html> and
+   the same number in --app-z). Anything sized from the viewport would be
+   scaled a second time -- 100svh at zoom .85 is 85% of the screen, and the
+   shell would stop short with a band of nothing under it; at 1.2 it would
+   spill past the bottom. Each such rule is divided back out here, so it
+   still means "the whole screen". */
+
+html.app-fit .platform{height:calc(100svh / var(--app-z, 1));max-height:calc(100svh / var(--app-z, 1))}
+html.app-fit .np{max-height:calc(74vh / var(--app-z, 1))}
+html.app-fit .hw-panel{height:min(560px, calc(100dvh / var(--app-z, 1) - 140px))}
+html.app-fit .ac{min-height:calc(100vh / var(--app-z, 1) - 64px) !important}   /* AllyChat sets this inline */
+
+/* ── Smallest text ───────────────────────────────────────────────────────
+   Labels across the app were set as small as 8.5-10.5px (the sidebar's
+   group headings, kickers, badges, counts), and the screen-fit zoom takes a
+   small laptop down another eighth. Nothing reads below 11 screen pixels
+   now, and sentences below 12: on a screen scaled DOWN each floor is divided
+   by the zoom, so it is still that many pixels on the screen; on one scaled
+   up (min(..., 1)) it is left alone, so a large monitor keeps the larger
+   text. Only text drawn smaller than its floor is listed, so nothing here
+   makes anything smaller. */
+
+html.app-fit :is(
+  .sb-group, .nav-badge, .u-stage, .ally-badge, .ey,
+  .compass-kicker, .compass-loop-node b, .compass-ns-row dt, .crl, .cs-ix, .dash-badge.small, .dash-kicker,
+  .ac-hist-lbl, .kg-panel h3, .m-meta,
+  .pl-prog-title, .pl-prog-ring-c small, .pl-priority-opt,
+  .jny-kicker, .ach-kicker, .gl-kicker, .rcm-kicker,
+  .dc-day-lbl, .dc-info-badge, .dc-soon-tag,
+  .fw-kicker, .fw-tab-count, .fw-meta-label, .wt-pick, .wt-sub, .gl-chip-n, .gl-h-n, .gl-bar .gl-count, .msg-act-text,
+  .hp-card-head, .fd-ring-cta, .fd-hero-kicker, .pr-lbl, .pr-danger-head, .pr-open-tag, .pr-eye,
+  .pc-ribbon
+){font-size:calc(11px / min(var(--app-z, 1), 1))}
+
+html.app-fit :is(
+  .ci-hint, .ac-remain, .np-sub, .kp-sub, .ac-ttl .s,
+  .cal-foot-hint, .pl-prog-footer, .dc-picker-sub, .fw-card-note,
+  .pr-settings-desc, .pr-privacy-action-desc, .pr-danger-desc, .pr-sec-sub, .hp-contact-footer
+){font-size:calc(12px / min(var(--app-z, 1), 1))}
+
+/* The brand lockup's tagline ("by GoXL Entrepreneurship") shares one row with
+   the collapse button in a 248px sidebar; at 11px it pushed that button past
+   the sidebar's edge. 9.5px (up from 8.5) with its letter-spacing taken out
+   keeps the lockup exactly as wide as before, so the button stays put. */
+html.app-fit .sb-brand .sub{font-size:9.5px;letter-spacing:0}
+
+/* ── Phones ──────────────────────────────────────────────────────────────
+   Plan Your Day: "Time" and "Remind me" share one wrapping row, so on a phone
+   the reminder menu broke away onto a line of its own, away from its label.
+   Two rows instead, each label beside its control. (The row's flex layout is
+   inline in PlanYourDay.jsx, hence !important.) */
+@media (max-width:560px){
+  .pl-time-row{display:grid !important;grid-template-columns:auto minmax(0, 1fr);align-items:center}
+  .pl-time-row .pl-time-input, .pl-time-row .pl-reminder-select{width:100%}
+}

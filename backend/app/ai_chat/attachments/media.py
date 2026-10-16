@@ -27,7 +27,7 @@ import io
 
 from app.ai_chat.attachments.schemas import SupportedMimeType
 from app.api.v1.ally.execution.schemas import MediaBlock, MediaKind
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 
 # Anthropic resizes anything above 1568px on an edge server-side, so going
 # beyond it costs upload bandwidth and buys no detail. Sitting AT that ceiling
@@ -95,7 +95,7 @@ def _image_block(content: bytes, mime_type: SupportedMimeType, filename: str) ->
                           base64.b64encode(data).decode("ascii"), filename)
     except Exception as exc:  # noqa: BLE001 -- fail closed, never raise
         logger.warning("attachments: image media build failed",
-                       extra={"stage": "build_image_media", "error": str(exc)})
+                       extra={"stage": "build_image_media", **error_fields(exc)})
         return None
 
 
@@ -175,5 +175,5 @@ def _pdf_block(content: bytes, filename: str, *, max_pages: int) -> MediaBlock |
                           pages_sent=min(max_pages, total), pages_total=total)
     except Exception as exc:  # noqa: BLE001 -- fail closed, never raise
         logger.warning("attachments: PDF media build failed",
-                       extra={"stage": "build_pdf_media", "error": str(exc)})
+                       extra={"stage": "build_pdf_media", **error_fields(exc)})
         return None

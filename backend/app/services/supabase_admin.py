@@ -10,7 +10,8 @@ SCOPE, DELIBERATELY NARROW
 The service role key bypasses RLS on every table in the project. This module
 exists so that fact is contained in one reviewable file: it makes exactly one
 kind of request (create a user), against exactly one endpoint, and returns a
-uuid. It does not hold a client, expose a generic request helper, or get
+uuid -- plus, since Day 4, the inverse: deleting that user when the founder's
+account is erased (D-90 step 2, `delete_auth_user`). It does not hold a client, expose a generic request helper, or get
 imported anywhere except the waitlist approval path. Anything that wants a
 second use of this key should have to add it here, in the open.
 
@@ -34,7 +35,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import settings
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.middleware.error_handler import AppError
 
 _TIMEOUT_SECONDS = 10
@@ -95,7 +96,7 @@ def create_auth_user(email: str, *, full_name: str | None = None) -> UUID:
             timeout=_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
-        logger.warning("Supabase admin create_user failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin create_user failed", extra={**error_fields(exc)})
         raise IdentityProviderError(
             "Could not reach the identity provider. Nothing was changed -- try again."
         ) from exc
@@ -145,7 +146,7 @@ def _find_by_email(email: str) -> UUID | None:
             if (user.get("email") or "").lower() == email.lower():
                 return UUID(str(user["id"]))
     except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Supabase admin lookup failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin lookup failed", extra={**error_fields(exc)})
     return None
 
 
@@ -170,5 +171,42 @@ def last_sign_in_at(user_id) -> str | None:
         response.raise_for_status()
         return (response.json() or {}).get("last_sign_in_at")
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("Supabase admin get_user failed", extra={"error": str(exc)})
+        logger.warning("Supabase admin get_user failed", extra={**error_fields(exc)})
         return None
+
+
+def delete_auth_user(user_id) -> str:
+    """Delete the Supabase identity of an erased founder (D-90 step 2).
+
+    Returns "deleted", or "absent" when Supabase has no such user (already
+    deleted -- e.g. the erasure was scheduled by the `user.deleted` webhook).
+    Raises IdentityProviderNotConfigured without a key and IdentityProviderError
+    on any other outcome, so the erasure run aborts and is retried rather than
+    stamping a founder erased while their login still exists.
+
+    Only the status code is ever logged: the user id is an identifier the
+    erasure is about to unlink, and error bodies can echo the request.
+    """
+    if not is_configured():
+        raise IdentityProviderNotConfigured()
+    uid = str(UUID(str(user_id)))  # refuse anything that is not a uuid
+    url = f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/admin/users/{uid}"
+    key = settings.SUPABASE_SERVICE_ROLE_KEY
+    try:
+        response = httpx.delete(
+            url,
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Supabase admin delete_user failed",
+                       extra={"error_type": type(exc).__name__})
+        raise IdentityProviderError("Could not reach the identity provider.") from exc
+    if response.status_code in (200, 204):
+        return "deleted"
+    if response.status_code == 404:
+        return "absent"
+    logger.warning("Supabase admin delete_user rejected",
+                   extra={"status_code": response.status_code})
+    raise IdentityProviderError(
+        f"The identity provider refused the delete ({response.status_code}).")

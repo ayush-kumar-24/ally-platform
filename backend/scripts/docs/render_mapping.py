@@ -244,6 +244,8 @@ def main() -> int:
             reach = ", ".join(scr[:3]) or "—"
             if len(scr) > 3:
                 reach += f" +{len(scr) - 3}"
+            if T[name]["rows"] == 0:
+                short = f"{short} · **0 rows: {D.empty_short(name)}**"
             w(f"| {n} | `{name}` | {part} | {short} | {owned} | {reach} |")
     w("")
 

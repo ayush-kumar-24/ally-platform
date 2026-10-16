@@ -15,6 +15,19 @@ from app.services.llm.registry import register_provider
 _DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 _DEFAULT_MAX_TOKENS = 1024
 
+# Below this, do not ask for the system prompt to be cached.
+#
+# A prefix shorter than the model's minimum is simply not cached -- no error,
+# no charge, nothing happens -- so the flag is harmless on short prompts. The
+# threshold is here to keep intent honest rather than to prevent a failure: the
+# tasks that pay for caching are the ones sending a large fixed rubric every
+# call (question selection sends roughly 1,800 tokens of unchanging
+# instructions, about two thirds of its prompt), and a short system line that
+# happened to clear a vendor minimum would be paying the store premium for a
+# prefix nothing reuses. ~4 chars per token, deliberately above the largest
+# current minimum.
+_CACHE_SYSTEM_MIN_CHARS = 4000
+
 
 class AnthropicLLMProvider(BaseHTTPLLMProvider):
     name = "anthropic"
@@ -63,8 +76,30 @@ class AnthropicLLMProvider(BaseHTTPLLMProvider):
             "thinking": {"type": "disabled"},
         }
         if system_text:
-            payload["system"] = system_text
+            payload["system"] = self._system_field(system_text)
         return payload
+
+    @staticmethod
+    def _system_field(system_text: str):
+        """The `system` field, asking for a cache store when it is worth one.
+
+        Caching is a prefix match over tools -> system -> messages, so it pays
+        only where the leading bytes are identical call to call. That is exactly
+        the shape our reasoning prompts already have: a fixed rubric in the
+        system message, and everything that varies -- the founder's answer, the
+        recent history, the candidate questions -- in the user message after it.
+        Nothing had to be reordered to earn this.
+
+        A plain string stays a plain string below the threshold, so short
+        prompts are sent exactly as before.
+        """
+        if len(system_text) < _CACHE_SYSTEM_MIN_CHARS:
+            return system_text
+        return [{
+            "type": "text",
+            "text": system_text,
+            "cache_control": {"type": "ephemeral"},
+        }]
 
     def _parse(self, data: dict, request: LLMRequest) -> LLMResponse:
         blocks = data.get("content") or []
@@ -75,8 +110,14 @@ class AnthropicLLMProvider(BaseHTTPLLMProvider):
             model=data.get("model", self.model),
             provider=self.name,
             usage=LLMUsage(
+                # `input_tokens` from Anthropic is the UNCACHED remainder: with
+                # a cache hit it drops sharply and the difference reappears
+                # under cache_read. Keeping both is what lets us tell a working
+                # cache from a shrinking prompt.
                 input_tokens=usage.get("input_tokens"),
                 output_tokens=usage.get("output_tokens"),
+                cache_write_tokens=usage.get("cache_creation_input_tokens"),
+                cache_read_tokens=usage.get("cache_read_input_tokens"),
             ),
             raw=None,
         )

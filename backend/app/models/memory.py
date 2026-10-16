@@ -24,6 +24,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.crypto import catalog as _enc_catalog
+from app.core.crypto.orm import EncryptedAttribute
 from app.db.session import Base
 
 
@@ -40,7 +42,11 @@ class FounderMemory(Base):
     memory_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     founder_id: Mapped[int] = mapped_column(Integer, nullable=False)
     memory_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Day 3 dual-format: `content` is an EncryptedAttribute (app/core/crypto/orm.py).
+    content_plain: Mapped[str] = mapped_column("content", Text, nullable=False)
+    content_enc: Mapped[str | None] = mapped_column(Text)
+    content = EncryptedAttribute(_enc_catalog.MEMORY_CONTENT, plain_attr="content_plain",
+                                 enc_attr="content_enc", placeholder="")
     key: Mapped[str | None] = mapped_column(String(255))
     retention: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'active'"))

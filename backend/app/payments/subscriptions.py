@@ -33,7 +33,7 @@ from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.coupons.service import CouponService
 from app.credits.service import CreditService
 from app.payments.errors import (
@@ -149,7 +149,7 @@ class SubscriptionService:
         except PaymentGatewayError as exc:
             logger.error("subscriptions: could not create trial subscription",
                          extra={"founder_id": founder_id, "gateway_status": exc.status_code,
-                                "gateway_message": exc.gateway_message, "error": str(exc)})
+                                "gateway_message": exc.gateway_message, **error_fields(exc)})
             raise PaymentGatewayUnavailableError() from exc
 
         gateway_sub_id = sub["id"]
@@ -284,7 +284,7 @@ class SubscriptionService:
                                              at_cycle_end=not in_trial)
         except PaymentGatewayError as exc:
             logger.error("subscriptions: cancel failed at gateway",
-                         extra={"founder_id": founder_id, "error": str(exc),
+                         extra={"founder_id": founder_id, **error_fields(exc),
                                 "subscription": sub.gateway_subscription_id})
             raise PaymentGatewayUnavailableError() from exc
         now = self._now()
@@ -385,7 +385,7 @@ class SubscriptionService:
             self.repository.db.commit()
         except Exception as exc:  # noqa: BLE001 -- the grant above must stand
             logger.error("subscriptions: trial granted but coupon not confirmed",
-                         extra={"payment_id": pending["payment_id"], "error": str(exc)})
+                         extra={"payment_id": pending["payment_id"], **error_fields(exc)})
         self._grant_credits(founder_id, plan, f"{plan.name} trial started ({gid})")
         logger.info("subscriptions: trial activated",
                     extra={"founder_id": founder_id, "subscription": gid,
@@ -456,7 +456,7 @@ class SubscriptionService:
             self.credits.start_plan_period(founder_id, plan.monthly_credits)
         except Exception as exc:  # noqa: BLE001 -- the plan grant must stand
             logger.error("subscriptions: plan granted but credit grant failed",
-                         extra={"founder_id": founder_id, "error": str(exc)})
+                         extra={"founder_id": founder_id, **error_fields(exc)})
 
     def _gateway_plan_id(self, tier: PlanTier, price_inr: int, name: str) -> str:
         plan_id = self.repository.get_gateway_plan(tier=tier.value, amount_inr=price_inr,
@@ -521,7 +521,7 @@ class SubscriptionService:
                 logger.warning(
                     "subscriptions: could not re-read an unsettled trial",
                     extra={"subscription": gid, "founder_id": row["founder_id"],
-                           "gateway_status": exc.status_code, "error": str(exc)})
+                           "gateway_status": exc.status_code, **error_fields(exc)})
                 continue
 
             status = entity.get("status")
@@ -559,7 +559,7 @@ class SubscriptionService:
                 self.repository.db.rollback()
                 logger.error("subscriptions: reconcile could not activate a trial",
                              extra={"subscription": gid,
-                                    "founder_id": row["founder_id"], "error": str(exc)})
+                                    "founder_id": row["founder_id"], **error_fields(exc)})
                 continue
 
             if result.outcome is WebhookOutcome.CAPTURED:
@@ -633,7 +633,7 @@ class SubscriptionService:
                 logger.warning(
                     "subscriptions: could not re-read a due renewal",
                     extra={"subscription": gid, "founder_id": sub.founder_id,
-                           "gateway_status": exc.status_code, "error": str(exc)})
+                           "gateway_status": exc.status_code, **error_fields(exc)})
                 continue
 
             for invoice in invoices:
@@ -650,7 +650,7 @@ class SubscriptionService:
                     self.repository.db.rollback()
                     logger.error("subscriptions: reconcile could not record a charge",
                                  extra={"subscription": gid, "founder_id": sub.founder_id,
-                                        "payment": gpid, "error": str(exc)})
+                                        "payment": gpid, **error_fields(exc)})
                     continue
                 if result.outcome is WebhookOutcome.CAPTURED:
                     charges += 1
@@ -669,7 +669,7 @@ class SubscriptionService:
                 self.repository.db.rollback()
                 logger.error("subscriptions: reconcile could not apply a lifecycle change",
                              extra={"subscription": gid, "founder_id": sub.founder_id,
-                                    "event": event, "error": str(exc)})
+                                    "event": event, **error_fields(exc)})
                 continue
             lifecycle += 1
             logger.warning(
@@ -740,7 +740,7 @@ class SubscriptionService:
                            dedup_key=f"trial_ending:{sub.gateway_subscription_id}")
                 except Exception as exc:  # noqa: BLE001 -- the email is what matters
                     logger.warning("subscriptions: trial reminder bell failed",
-                                   extra={"error": str(exc)})
+                                   extra={**error_fields(exc)})
             self.repository.update_subscription(sub.subscription_id, reminder_sent_at=now)
             sent += int(bool(delivered))
         return {"reminders_sent": sent}

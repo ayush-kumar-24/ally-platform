@@ -201,9 +201,10 @@ def test_archive_restore_delete_persist(founder_and_conversation):
     db.commit()
     assert s.get_attachment(a.attachment_id).status is AttachmentStatus.ACTIVE
 
-    s.delete_attachment(a.attachment_id)
-    db.commit()
-    assert s.get_attachment(a.attachment_id).status is AttachmentStatus.DELETED
+    # Delete is hard (RC-6): afterwards the row does not exist.
+    assert s.delete_attachment(a.attachment_id).status is AttachmentStatus.DELETED
+    assert db.execute(text("select count(*) from file_uploads where external_id=:a"),
+                      {"a": a.attachment_id}).scalar() == 0
     db.close()
 
 

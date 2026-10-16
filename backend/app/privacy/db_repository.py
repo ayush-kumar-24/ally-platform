@@ -10,9 +10,12 @@ in-memory repository.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from sqlalchemy import text
+
+from app.core.crypto.rows import decrypt_rows
 
 from app.privacy.errors import (
     FounderNotFoundError,
@@ -122,6 +125,15 @@ _EXPORT_SECTIONS: tuple[tuple[str, str], ...] = (
 # else needs to change.
 
 
+_FROM_TABLE = re.compile(r"\bfrom\s+([a-z_]+)", re.IGNORECASE)
+
+
+def _source_table(sql: str) -> str:
+    """The table a section's rows come from (its first FROM)."""
+    match = _FROM_TABLE.search(sql)
+    return match.group(1) if match else ""
+
+
 class SqlAlchemyPrivacyRepository(PrivacyRepository):
     def __init__(self, db):
         self.db = db
@@ -136,7 +148,11 @@ class SqlAlchemyPrivacyRepository(PrivacyRepository):
                 continue
             try:
                 rows = self.db.execute(text(sql), {"fid": founder_id}).mappings().all()
-                sections[label] = [dict(r) for r in rows]
+                # Encrypted fields are exported decrypted, and the `_enc`
+                # columns are not exported at all. A value that cannot be
+                # decrypted fails the section (below) -- it is never replaced by
+                # a placeholder or a stale plaintext copy.
+                sections[label] = decrypt_rows(self.db, _source_table(sql), rows)
             except Exception:
                 # A table that does not exist in this environment must not abort the
                 # whole export -- the founder still has a right to the rest. The

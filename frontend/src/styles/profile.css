@@ -127,6 +127,10 @@
   padding: 22px 24px;
   box-shadow: var(--shadow-card);
 }
+/* Two cards in one section (Privacy Center: cookie preferences, then the
+   data rights) sat edge to edge -- every other card has a section heading
+   above it to space it, these two did not. */
+.pr-card + .pr-card { margin-top: 14px; }
 
 .pr-grid {
   display: grid;

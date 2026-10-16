@@ -10,7 +10,10 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 
+import pytest
+
 from app.ai_chat import (
+    ConversationNotFoundError,
     ConversationStatus,
     InMemoryConversationRepository,
     MessageRole,
@@ -107,10 +110,9 @@ def test_full_lifecycle_create_chat_summarize_archive_restore_delete():
     s.append_message(cid, U, "back again")                   # append works after restore
     assert s.get_conversation(cid).message_count == 3
 
-    s.delete_conversation(cid)
-    assert s.get_conversation(cid).status == ConversationStatus.DELETED
-    s.restore_conversation(cid)
-    assert s.get_conversation(cid).is_active                 # recoverable
+    assert s.delete_conversation(cid).status == ConversationStatus.DELETED
+    with pytest.raises(ConversationNotFoundError):           # hard delete (RC-2):
+        s.get_conversation(cid)                              # nothing left to restore
 
 
 def test_archived_chats_listing_variants():
@@ -123,8 +125,9 @@ def test_archived_chats_listing_variants():
 
     assert {c.title for c in s.list_conversations(1)} == {"active"}
     assert {c.title for c in s.list_conversations(1, include_archived=True)} == {"active", "archived"}
+    # Deleted is gone (RC-2), not a third listable state.
     assert {c.title for c in s.list_conversations(1, include_archived=True, include_deleted=True)} == {
-        "active", "archived", "deleted"}
+        "active", "archived"}
 
 
 # --- context trimming across a long conversation ----------------------------

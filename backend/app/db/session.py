@@ -135,6 +135,10 @@ engine = create_engine(
     # as an error somebody can act on.
     pool_timeout=10,
     connect_args=_connect_args,
+    # D-62: a DB error's message must not carry its bound parameters -- they
+    # are founder content, emails and token hashes. Applies to str(exc) and to
+    # tracebacks alike.
+    hide_parameters=True,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

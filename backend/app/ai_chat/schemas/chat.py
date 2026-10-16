@@ -48,6 +48,9 @@ class ChatRequest:
     #: ceiling in that check, because a budget test is only meaningful if its
     #: answer holds for the reply that actually arrives.
     reply_token_cap: int = 800
+    #: False = "don't remember this": the message is stored in its conversation
+    #: as usual but is never offered to memory extraction (DATA_LIFECYCLE RC-9).
+    remember: bool = True
 
 
 @dataclass(frozen=True)

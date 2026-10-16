@@ -177,8 +177,9 @@ def test_deleted_conversation_leaves_the_default_list():
     # Deleted is distinct from archived: "show me my archived ones" must not
     # resurrect something the founder deleted.
     assert [c.conversation_id for c in s.list_conversations(FOUNDER, include_archived=True)] == []
+    # And it is not merely hidden: delete is hard (RC-2).
     assert [c.conversation_id
-            for c in s.list_conversations(FOUNDER, include_deleted=True)] == [conv]
+            for c in s.list_conversations(FOUNDER, include_deleted=True)] == []
 
 
 def test_mark_read_clears_an_unread_reply():

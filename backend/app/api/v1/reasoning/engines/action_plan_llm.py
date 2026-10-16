@@ -50,7 +50,7 @@ import asyncio
 import json
 from collections.abc import Sequence
 
-from app.core.logger import logger
+from app.core.logger import error_fields, logger
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import loads_json, run_sync
 
@@ -114,7 +114,7 @@ class LLMActionPlanBalancer:
                 ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.warning(
                 "Action-plan balancing failed; leaving the plan as the library built it",
-                extra={"error": str(exc), "confirm": len(have_confirm),
+                extra={**error_fields(exc), "confirm": len(have_confirm),
                        "solve": len(have_solve)},
             )
             return have_confirm, have_solve

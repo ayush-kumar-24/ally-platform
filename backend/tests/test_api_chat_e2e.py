@@ -426,7 +426,9 @@ def test_openapi_documents_every_chat_endpoint(world):
     # every assistant message and nothing ever cleared it, so it only counted up.
     # (Rename and delete added no path: rename is PATCH on the conversation, and
     # delete is DELETE with ?mode=delete rather than a second endpoint.)
-    assert len(paths) == 14
+    # 15, not 14: PUT /conversations/{id}/memory -- conversation-level "don't
+    # remember this" (Day 3, DATA_LIFECYCLE.md RC-9).
+    assert len(paths) == 15
     # every operation documents a response model (no undocumented responses)
     for path, ops in schema["paths"].items():
         if path.startswith("/api/v1/chat/"):

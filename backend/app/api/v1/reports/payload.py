@@ -8,6 +8,13 @@ absent stays None and its section is later omitted -- never guessed.
 
 from __future__ import annotations
 
+from app.core.crypto.catalog import (
+    ANSWER_TEXT,
+    CURRENT_PROBLEM_ANSWER_TEXT,
+    SESSION_CATEGORY_RISK_SCORES,
+)
+from app.core.crypto.fields import open_json, open_text
+
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -309,14 +316,41 @@ def action_items(raw) -> tuple[ActionItem, ...]:
     return tuple(out)
 
 
+def _strength_evidence(db: Session, report) -> tuple[tuple[str, str, str], ...]:
+    """Green-scored answers that have text, as (category, question, answer).
+
+    The "has text" test used to be SQL (`coalesce(btrim(a.answer_text), '') <> ''`),
+    which cannot see inside an encrypted answer -- it moved to Python, after the
+    dual-format read, with identical semantics."""
+    rows = db.execute(
+        text("select q.category, q.question_text, a.answer_text, a.answer_text_enc "
+             "from answers a "
+             "join questions q on q.question_id = a.question_id "
+             "where a.session_id = :sid and a.score_label = 'green' "
+             "order by a.answered_at"),
+        {"sid": report.session_id},
+    ).mappings()
+    out = []
+    for r in rows:
+        answer = open_text(db, ANSWER_TEXT, report.founder_id, r["answer_text"], r["answer_text_enc"])
+        if (answer or "").strip():
+            out.append((str(r["category"] or ""), str(r["question_text"] or ""), str(answer)))
+    return tuple(out)
+
+
 def build_report_payload(db: Session, report) -> ReportPayload:
     """Assemble the strict payload for one founder_reports row. Read-only."""
     sess = db.execute(
-        text("select category_risk_scores, session_state, overall_confidence_score, "
-             "founder_stage_id, questions_answered_count from sessions "
-             "where session_id = :sid"),
+        text("select category_risk_scores, category_risk_scores_enc, session_state, "
+             "overall_confidence_score, founder_stage_id, questions_answered_count "
+             "from sessions where session_id = :sid"),
         {"sid": report.session_id},
     ).mappings().first() or {}
+    sess = dict(sess)
+    # Dual-format read (fails closed if ciphertext exists and cannot be read).
+    sess["category_risk_scores"] = open_json(
+        db, SESSION_CATEGORY_RISK_SCORES, report.founder_id,
+        sess.get("category_risk_scores"), sess.get("category_risk_scores_enc"))
 
     stage_label = None
     if sess.get("founder_stage_id") is not None:
@@ -458,7 +492,7 @@ def build_report_payload(db: Session, report) -> ReportPayload:
     # symptom to contradict.
     symptom_rows = db.execute(
         text(
-            "select q.question_text, a.answer_text, q.is_symptom "
+            "select q.question_text, a.answer_text, a.answer_text_enc, q.is_symptom "
             "from current_problem_answers a "
             "join current_problem_questions q "
             "  on q.current_problem_question_id = a.current_problem_question_id "
@@ -467,6 +501,12 @@ def build_report_payload(db: Session, report) -> ReportPayload:
         ),
         {"fid": report.founder_id},
     ).mappings().all()
+    symptom_rows = [
+        {"question_text": r["question_text"], "is_symptom": r["is_symptom"],
+         "answer_text": open_text(db, CURRENT_PROBLEM_ANSWER_TEXT, report.founder_id,
+                                  r["answer_text"], r["answer_text_enc"])}
+        for r in symptom_rows
+    ]
     stated_symptom = next(
         (r["answer_text"] for r in symptom_rows if r["is_symptom"]), None
     )
@@ -504,19 +544,7 @@ def build_report_payload(db: Session, report) -> ReportPayload:
         solve_actions=action_items(report.solve_actions),
         category_risk_scores=dict(sess.get("category_risk_scores") or {}),
         diagnosis_answers=int(sess.get("questions_answered_count") or 0),
-        strength_evidence=tuple(
-            (str(r["category"] or ""), str(r["question_text"] or ""),
-             str(r["answer_text"] or ""))
-            for r in db.execute(
-                text("select q.category, q.question_text, a.answer_text "
-                     "from answers a "
-                     "join questions q on q.question_id = a.question_id "
-                     "where a.session_id = :sid and a.score_label = 'green' "
-                     "and coalesce(btrim(a.answer_text), '') <> '' "
-                     "order by a.answered_at"),
-                {"sid": report.session_id},
-            ).mappings()
-        ),
+        strength_evidence=_strength_evidence(db, report),
         distress_evidence=int(
             db.execute(
                 text("select count(*) from answers a "

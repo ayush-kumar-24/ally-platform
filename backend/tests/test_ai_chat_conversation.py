@@ -189,10 +189,11 @@ def test_append_to_archived_raises():
 
 
 def test_append_to_deleted_raises():
+    # Delete is hard (RC-2): the conversation no longer exists.
     s = svc()
     c = s.create_conversation(1)
     s.delete_conversation(c.conversation_id)
-    with pytest.raises(InvalidConversationStateError):
+    with pytest.raises(ConversationNotFoundError):
         s.append_message(c.conversation_id, U, "hi")
 
 
@@ -270,17 +271,23 @@ def test_archive_deleted_raises():
     s = svc()
     c = s.create_conversation(1)
     s.delete_conversation(c.conversation_id)
-    with pytest.raises(InvalidConversationStateError):
+    with pytest.raises(ConversationNotFoundError):
         s.archive_conversation(c.conversation_id)
 
 
-def test_soft_delete_hidden_by_default():
+def test_delete_is_hard():
+    """RC-2 / D-21: delete removes the conversation and its messages; nothing
+    is left to list, read or restore."""
     s = svc()
     c = s.create_conversation(1)
-    s.delete_conversation(c.conversation_id)
+    s.append_message(c.conversation_id, U, "my runway is six weeks")
+    gone = s.delete_conversation(c.conversation_id)
+    assert gone.status == ConversationStatus.DELETED  # the response reports what was deleted
     assert s.list_conversations(1) == ()
-    assert len(s.list_conversations(1, include_deleted=True)) == 1
-    assert s.get_conversation(c.conversation_id).status == ConversationStatus.DELETED
+    assert s.list_conversations(1, include_archived=True, include_deleted=True) == ()
+    with pytest.raises(ConversationNotFoundError):
+        s.get_conversation(c.conversation_id)
+    assert s.repository.list_messages(c.conversation_id) == ()
 
 
 def test_restore_from_archived():
@@ -290,11 +297,24 @@ def test_restore_from_archived():
     assert s.restore_conversation(c.conversation_id).status == ConversationStatus.ACTIVE
 
 
-def test_restore_from_deleted():
+def test_restore_from_deleted_is_impossible():
+    # RC-4 / D-23: only archive is reversible.
     s = svc()
     c = s.create_conversation(1)
     s.delete_conversation(c.conversation_id)
-    assert s.restore_conversation(c.conversation_id).is_active
+    with pytest.raises(ConversationNotFoundError):
+        s.restore_conversation(c.conversation_id)
+
+
+def test_a_legacy_soft_deleted_row_is_never_restored():
+    """Rows soft-deleted before hard delete existed stay unrestorable until the
+    purge-raw-chat job removes them."""
+    s = svc()
+    c = s.create_conversation(1)
+    s.repository.replace_conversation(
+        s._touch(c, c.updated_at, status=ConversationStatus.DELETED))
+    with pytest.raises(InvalidConversationStateError):
+        s.restore_conversation(c.conversation_id)
 
 
 def test_restore_active_is_idempotent():

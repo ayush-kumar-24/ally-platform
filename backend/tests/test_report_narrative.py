@@ -156,8 +156,8 @@ def test_shared_is_strict_subset():
     assert any(s.facts for s in n.sections)
 
 
-# 7. Cross-founder access -> 403; missing -> 404.
-def test_cross_founder_forbidden_and_missing_not_found():
+# 7. Cross-founder access and missing are indistinguishable: both 404 (D-100).
+def test_cross_founder_and_missing_are_both_not_found():
     from app.api.v1.reports.routes import _owned_report
 
     class _DB:
@@ -168,7 +168,8 @@ def test_cross_founder_forbidden_and_missing_not_found():
     other = SimpleNamespace(report_id=1, founder_id=999)  # someone else's report
     with pytest.raises(HTTPException) as e:
         _owned_report(_DB(other), founder, 1)
-    assert e.value.status_code == 403
+    assert e.value.status_code == 404
+    assert "another founder" not in str(e.value.detail)
 
     with pytest.raises(HTTPException) as e:
         _owned_report(_DB(None), founder, 1)

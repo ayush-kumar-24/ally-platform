@@ -1,5 +1,8 @@
 """POST /frontend-errors -- the sink for uncaught frontend errors.
 
+Rate-limited per client IP (30/min) and sanitised before logging (D-62):
+see sanitise_url and _clean below.
+
 Public-tolerant on purpose: an error can happen before login (the landing
 page, a broken auth handshake), and those are exactly the reports most worth
 seeing, not the ones to 401 away. `optional_founder_id` resolves the caller's
@@ -9,6 +12,8 @@ route never rejects a report for lacking one.
 
 from __future__ import annotations
 
+import re
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
@@ -17,8 +22,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.auth.tokens import ACCESS, decode_token, identity_from_claims
-from app.core.logger import logger
-from app.db.session import get_db
+from app.core.logger import logger, redact_text
+from app.db.session import get_db, set_founder_rls_context
+from app.middleware.rate_limit import ip_rate_limit
 from app.repositories import founder_repository
 
 router = APIRouter(prefix="/frontend-errors", tags=["frontend-errors"])
@@ -64,11 +70,41 @@ def optional_founder_id(
         user_uuid = UUID(str(auth_user.id))
     except Exception:  # noqa: BLE001 -- any failure here means "unknown caller", not an error
         return None
+    # The founder's own RLS context: as ally_app, without it the lookup sees no
+    # rows and every report was attributed to nobody.
+    set_founder_rls_context(db, str(user_uuid))
     founder = founder_repository.get_by_user_id(db, user_uuid)
     return founder.founder_id if founder else None
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED, summary="Report an uncaught frontend error")
+# A path segment that looks like a capability rather than a route word: share
+# links (/r/<token>), signed ids, uuids. Long, and made only of token characters.
+_TOKEN_SEGMENT = re.compile(r"^[A-Za-z0-9_-]{20,}$")
+
+_MESSAGE_MAX = 500
+_STACK_MAX = 2000
+
+
+def sanitise_url(url: str) -> str:
+    """Scheme, host and path only (D-62): the query string and fragment can
+    carry OAuth codes, tokens and search text; capability-like path segments
+    are replaced, because a share link's path IS its token (D-64)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "[unparseable]"
+    path = "/".join("{token}" if _TOKEN_SEGMENT.match(seg) else seg
+                    for seg in parts.path.split("/"))
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def _clean(text: str | None, limit: int) -> str | None:
+    return redact_text(text)[:limit] if text else None
+
+
+@router.post("", status_code=status.HTTP_202_ACCEPTED, summary="Report an uncaught frontend error",
+             dependencies=[Depends(ip_rate_limit(key="frontend-errors", limit=30,
+                                                 window_seconds=60))])
 def report_frontend_error(
     payload: FrontendErrorReport,
     request: Request,
@@ -77,12 +113,13 @@ def report_frontend_error(
     logger.error(
         "frontend error reported",
         extra={
-            "fe_source": payload.source,
-            "fe_message": payload.message,
-            "fe_stack": payload.stack,
-            "fe_component_stack": payload.component_stack,
-            "fe_url": payload.url,
-            "fe_user_agent": payload.user_agent,
+            # D-62: no query strings, no tokens, bounded size, and no user
+            # agent (device fingerprinting is not needed to fix a bug).
+            "fe_source": payload.source[:50],
+            "fe_message": _clean(payload.message, _MESSAGE_MAX),
+            "fe_stack": _clean(payload.stack, _STACK_MAX),
+            "fe_component_stack": _clean(payload.component_stack, _STACK_MAX),
+            "fe_url": sanitise_url(payload.url),
             "fe_event_id": payload.event_id,
             "founder_id": founder_id,
             "request_id": getattr(request.state, "request_id", None),

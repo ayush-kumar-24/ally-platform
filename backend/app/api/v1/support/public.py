@@ -82,14 +82,12 @@ _BUSY_REPLY = (
 def _client_ip(request: Request) -> str:
     """The caller's address, for counting only.
 
-    X-Forwarded-For's first entry is the original client; later entries are
-    proxy hops. Client-controllable, so this is a rate-limit key and nothing
-    else -- it authorises nothing and is never trusted as identity.
+    The entry our own proxy chain appended to X-Forwarded-For (D-108,
+    app/core/client_ip.py). A rate-limit key and nothing else -- it authorises
+    nothing and is never trusted as identity.
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:45]
-    return request.client.host if request.client else "unknown"
+    from app.core.client_ip import client_ip
+    return client_ip(request) or "unknown"
 
 
 def _prune(q: deque[float], window: float, now: float) -> None:
