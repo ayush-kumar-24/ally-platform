@@ -1071,6 +1071,35 @@ class Settings(BaseSettings):
     # Only for S3-compatible stores (MinIO/LocalStack); empty means real AWS.
     ATTACHMENT_S3_ENDPOINT_URL: str = ""
 
+    # --- AWS Marketplace (SaaS registration) ---
+    # See app/aws_marketplace/. The product code AWS assigned to the listing;
+    # ResolveCustomer's ProductCode must equal it or the registration is
+    # refused. Empty (the default) means the integration is OFF: the
+    # registration route answers every POST with the "unavailable" outcome
+    # and never calls AWS. Supplied by the AWS team -- not a secret.
+    AWS_MARKETPLACE_PRODUCT_CODE: str = ""
+    # Region for the Marketplace Metering API client. Credentials are NOT read
+    # from here: boto3 resolves them from the standard chain (the ECS task
+    # role), and ResolveCustomer only succeeds from the seller account that
+    # published the listing. Region and account are AWS-team confirmations.
+    AWS_MARKETPLACE_REGION: str = "us-east-1"
+    # How long the browser has, after AWS sends it to us, to sign in or sign
+    # up and confirm the link. AWS registration tokens live 4 hours; ours is
+    # shorter and single-use.
+    AWS_MARKETPLACE_REGISTRATION_TTL_MINUTES: int = 60
+    # The temporary registration-handle cookie. Host-only (no Domain), scoped
+    # to the marketplace API path. Secure must stay on outside local http dev.
+    AWS_MARKETPLACE_COOKIE_NAME: str = "ally_mp_registration"
+    AWS_MARKETPLACE_COOKIE_SECURE: bool = True
+    # Let a first-time buyer with a verified PAID Marketplace agreement create
+    # an Ally account while direct-signup capacity is 0 -- once per licence,
+    # through POST /aws-marketplace/session. Off by default: deploying the code
+    # changes nothing, and turning it off is the rollback. Needs the Agreement
+    # API permissions (SearchAgreements, GetAgreementEntitlements,
+    # GetAgreementTerms) on the task role; without them every verification
+    # fails closed. Grants a Free founder only -- see docs/AWS_MARKETPLACE.md §9b.
+    AWS_MARKETPLACE_CAPACITY_EXEMPTION: bool = False
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
