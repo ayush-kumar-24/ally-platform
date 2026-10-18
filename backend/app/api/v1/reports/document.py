@@ -28,6 +28,7 @@ from app.api.v1.reports.non_answers import is_non_answer, rejects_the_premise
 from app.api.v1.reports.plain_words import (
     band_words, confidence_words, fact_label, status_words,
 )
+from app.api.v1.reports.trimming import trim_at_sentence
 
 # --- band thresholds ---------------------------------------------------------
 # Shared by every bar and chip so a 42 is the same colour wherever it appears.
@@ -577,8 +578,7 @@ def _working(strengths: Sequence[Mapping[str, Any]]) -> str:
         # Long answers are trimmed, not summarised -- a paraphrase here would
         # be the report putting words in the founder's mouth on the one page
         # that is meant to be purely their own.
-        if len(answer) > 400:
-            answer = answer[:400].rsplit(" ", 1)[0] + "\u2026"
+        answer = trim_at_sentence(answer, 400)
         cat_html = (f'<span class="quote-cat">{e(category)}</span>' if category else "")
         quotes.append(
             f'<div class="quote quote-good">{cat_html}'
@@ -632,8 +632,7 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
     steps: list[tuple[str, str]] = []
     if stated:
         # The founder's own framing, trimmed -- their words open the trail.
-        steps.append(("What you described", stated[:240].rstrip() +
-                      ("…" if len(stated) > 240 else "")))
+        steps.append(("What you described", trim_at_sentence(stated, 240)))
     if strongest:
         names = ", ".join(str(p.get("pillar_name")) for p in strongest)
         steps.append(("What we ruled out",
@@ -647,8 +646,13 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
         steps.append(("The link to you",
                       "The same pattern showed up across answers that were not about "
                       "the same topic."))
+    # NAMED ONCE. The heading two inches above this trail already says
+    # "What looks like it is in your way: <label>", and repeating the label
+    # here was one of five appearances of the same phrase across the document
+    # -- honesty read back as padding. The status sentence stays: that is the
+    # caveat, not the repetition.
     steps.append(("What we think it is",
-                  f"One thing explains most of the rest: {label}."
+                  "The pattern named above explains most of the rest."
                   + (f" This one is {status_words(status)}." if status else "")))
 
     trail = "".join(
@@ -656,14 +660,20 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
         f'<p><b>{e(title)}</b> &mdash; {e(text)}</p></div>'
         for i, (title, text) in enumerate(steps, start=1)
     )
+    # THE OTHERS, NOT THE LEAD. This grid is headed "What else pointed the same
+    # way" and its first card was the primary finding again, labelled "the main
+    # one" -- the heading of the section it sits inside. A founder read the same
+    # phrase as the headline, in the trail, and then in a grid of alternatives.
+    # When there is no second cause the grid is dropped entirely rather than
+    # printed with one card restating the lead.
     cards = "".join(
         f'<div class="cause"><span class="cause-cat">'
         f'{e(c.get("category") or "Pattern")}</span>'
         f'<span class="cause-name">{e(c.get("label") or c.get("name"))}</span>'
         f'<span class="cause-conf">'
         f'{e(status_words(c.get("confirmation_status")) or "not tested yet")}'
-        f' &middot; {"the main one" if i == 0 else "also showed up"}</span></div>'
-        for i, c in enumerate(causes[:3])
+        f' &middot; also showed up</span></div>'
+        for c in causes[1:4]
     )
     strength = "High" if conf >= 75 else ("Moderate" if conf >= 50 else "Early")
     lead = _paras(sec.prose) if sec is not None and sec.prose else ""
@@ -772,6 +782,38 @@ def _plan_lines(narrative) -> tuple[list[str], list[str]]:
     return lines("confirm_actions"), lines("solve_actions")
 
 
+def _answer_derived(narrative) -> frozenset[str]:
+    """The plan lines written from this founder's own answers.
+
+    A line with no reviewed library row behind it was authored for this session
+    -- by the recommendation gap-filler or the action-plan balancer -- and the
+    generator marks its group `from_your_answers`.
+
+    Those are the lines a founder recognises. The engine ranks every line by
+    the rank of the root cause it serves, which is right for CAUSES and wrong
+    for this page: the curated library covers the top-ranked causes, so the
+    authored lines serve the lower-ranked ones and sort underneath. Live that
+    put "Fix three daily anchors" and "Protect the first hour from messages" in
+    round one, and "stop writing new spec versions until five owners have used
+    the current one", "assign compliance to a named person by Friday" and "zero
+    hours on the financial model until ten shop visits" in round two, under
+    "Once those come back".
+
+    An older report whose snapshot predates the flag marks nothing, and keeps
+    the order it already had rather than being reshuffled on a guess.
+    """
+    facts = _facts(narrative, "priority_actions")
+    out: set[str] = set()
+    for key in ("confirm_actions", "solve_actions"):
+        for entry in (facts.get(key) or []):
+            if not isinstance(entry, Mapping) or not entry.get("from_your_answers"):
+                continue
+            for step in (entry.get("next_actions") or []):
+                if (text := str(step).strip()):
+                    out.add(text)
+    return frozenset(out)
+
+
 def _action_rows(items: Sequence[str], start: int, impact: str, tag_class: str) -> str:
     return "".join(
         f'<div class="action"><span class="action-num">{i}</span>'
@@ -794,8 +836,22 @@ STEPS_SHOWN = 3
 _CONFIRM_IN_STEPS = 2
 
 
+def _specific_first(lines: Sequence[str], specific: frozenset[str]) -> list[str]:
+    """Answer-derived lines ahead of library ones, order preserved within each.
+
+    Stable on purpose: this only lifts the lines that came from the founder's
+    own answers above the curated ones. It does not re-rank either group, so
+    the engine's priority ordering still decides everything else.
+    """
+    if not specific:
+        return list(lines)
+    return ([l for l in lines if l in specific]
+            + [l for l in lines if l not in specific])
+
+
 def _three_steps(
-    confirm: Sequence[str], solve: Sequence[str]
+    confirm: Sequence[str], solve: Sequence[str],
+    specific: frozenset[str] = frozenset(),
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Split the plan into the three numbered steps and the follow-on lines.
 
@@ -806,6 +862,8 @@ def _three_steps(
 
     Returns (headline, rest) as (line, kind) pairs where kind is Confirm/Solve.
     """
+    confirm = _specific_first(confirm, specific)
+    solve = _specific_first(solve, specific)
     tagged = [(line, "Confirm") for line in confirm] + [(line, "Solve") for line in solve]
     if not tagged:
         return [], []
@@ -858,7 +916,7 @@ def _actions(narrative, actions: Sequence[Mapping[str, Any]]) -> str:
     """
     confirm, solve = _plan_lines(narrative)
     if confirm or solve:
-        headline, rest = _three_steps(confirm, solve)
+        headline, rest = _three_steps(confirm, solve, _answer_derived(narrative))
         parts = [_step_rows(headline)]
         if rest:
             rows = "".join(f"<li>{e(line)}</li>" for line, _kind in rest)
@@ -903,11 +961,19 @@ _ROAD_STAGES = (
 
 
 def _roadmap(steps: Sequence[str], stats: Sequence[tuple[str, str]]) -> str:
+    """The plan, spread across the fortnight, with the count of what is in it.
+
+    EVERY step given here is scheduled. This used to divide `min(len(steps), 6)`
+    by the stage count and then slice the FULL list by the result, so a plan of
+    ten put six on the page and dropped four without saying so -- and the stat
+    beside the cards was counted from a different list again, which is how a
+    founder got one action per week under a heading reading "6 Actions to start
+    in the next two weeks". A number next to a plan has to be the number of
+    things in that plan.
+    """
     if not steps:
         return ""
-    # ceil, capped at 2 cards x 3 lines. Six actions is already more than most
-    # people start in a fortnight; a longer list reads as a backlog, not a plan.
-    per = max(1, -(-min(len(steps), 6) // len(_ROAD_STAGES)))
+    per = max(1, -(-len(steps) // len(_ROAD_STAGES)))
     cards: list[str] = []
     for idx, (when, title) in enumerate(_ROAD_STAGES):
         chunk = list(steps)[idx * per:(idx + 1) * per]
@@ -995,6 +1061,42 @@ def _read_for(facts: Mapping[str, Any], key: str) -> str:
     return line.strip() if isinstance(line, str) else ""
 
 
+#: One card's evidence quote. Long enough to be a real line of the founder's
+#: own, short enough that a dozen cards still read as a report.
+_EVIDENCE_QUOTE_CHARS = 180
+
+
+def _evidence_quote(value: Any) -> str:
+    """The founder's own words under a read -- one quote, not the transcript.
+
+    A dimension holds up to three answers to three different questions, and
+    printing every one of them with its question above it turned Founder DNA
+    into a transcript of the session the founder had just finished: a page of
+    "we asked X, you said Y", which they already knew, instead of a page that
+    told them something.
+
+    The read above the quote is the report's reading of the dimension. This is
+    the one line they can check it against -- and checking takes a quote, not
+    the record.
+
+    The longest answer is the quote. The short ones in a dimension are the bare
+    replies -- "The bridge", "Monday", "Steering alone" -- that mean nothing
+    without the question printed over them, and the long one is where the
+    founder said why. Returns "" when there is nothing quotable, so the caller
+    can fall back to the paired rendering rather than show a read with no
+    evidence under it.
+    """
+    values = value if isinstance(value, (list, tuple)) else [value]
+    answers = [" ".join(str(v).split()) for v in values
+               if isinstance(v, (str, int, float)) and str(v).strip()]
+    if not answers:
+        return ""
+    quote = trim_at_sentence(max(answers, key=len), _EVIDENCE_QUOTE_CHARS)
+    return (f'<div class="fact-evidence">'
+            f'<span class="fact-evidence-k">In your words</span>'
+            f'<p class="fact-quote">&ldquo;{e(quote)}&rdquo;</p></div>')
+
+
 def _asked_and_answered(value: Any, questions: Sequence[str]) -> str:
     """Answers paired with the question each one actually answers.
 
@@ -1075,9 +1177,16 @@ def _facts_html(facts: Mapping[str, Any], skip: Sequence[str] = ()) -> str:
         # line down.
         read = _read_for(facts, key)
         if read:
+            # ONE QUOTE, NOT THE Q&A. The question/answer pairing below exists
+            # for cards with no read, where a bare answer needs the question to
+            # mean anything. Where there IS a read, the read carries the
+            # meaning and repeating the whole exchange under it is what made
+            # this section a transcript.
             body = (f'<p class="fact-read">{e(read)}</p>'
-                    f'<div class="fact-evidence"><span class="fact-evidence-k">'
-                    f'In your words</span>{body}</div>')
+                    + (_evidence_quote(value)
+                       or f'<div class="fact-evidence">'
+                          f'<span class="fact-evidence-k">In your words</span>'
+                          f'{body}</div>'))
         rows.append(f'<div class="fact"><span class="fact-k">{e(label)}</span>'
                     f'<div class="fact-v">{body}</div></div>')
     return f'<div class="facts">{"".join(rows)}</div>' if rows else ""
@@ -1343,19 +1452,38 @@ def build_report_document(
     # the caveat the top of the page already made.
     hedged = "hedge" in keys
 
+    # ONE LIST BEHIND THE PLAN, THE WEEKS AND THE COUNT.
+    #
+    # The two-week cards were built from insights["next_steps"] while the count
+    # beside them was taken from the narrative's 3+3 plan -- two independent
+    # lists, printed touching each other, free to disagree. Live they did:
+    # "Week 1: one action, Week 2: one action", under "6 / Actions to start in
+    # the next two weeks".
+    #
+    # The plan is the plan. The weeks schedule it (the stage headings already
+    # say so -- "First moves", then "See what comes back", which is the same
+    # split priority_actions makes with "Once those come back"), and the count
+    # counts it. next_steps stays as the fallback for a report whose snapshot
+    # predates the plan, so an older report keeps its roadmap rather than
+    # losing the section.
     confirm_lines, solve_lines = _plan_lines(narrative)
-    planned = len(confirm_lines) + len(solve_lines) or len(actions)
+    # Same order the numbered steps use, so Week 1 holds the same three lines
+    # the page just called the first moves.
+    _specific = _answer_derived(narrative)
+    scheduled = (_specific_first(confirm_lines, _specific)
+                 + _specific_first(solve_lines, _specific)) or steps
 
     stats: list[tuple[str, str]] = []
-    if planned:
-        stats.append((str(planned), "Actions to start in the next two weeks"))
+    if scheduled:
+        stats.append((str(len(scheduled)),
+                      "Actions to start in the next two weeks"))
     if flagged:
         stats.append((str(flagged), "Dimensions needing attention"))
 
     ctx = {
         "pillars": pillars, "categories": categories, "causes": causes,
         "hedged": hedged,
-        "actions": actions, "symptoms": symptoms, "steps": steps, "stats": stats,
+        "actions": actions, "symptoms": symptoms, "steps": scheduled, "stats": stats,
         "bands": _pillar_bands(narrative),
     }
 

@@ -323,6 +323,10 @@ STYLE = """
    the quieter tone the evidence under it uses. */
 .rp .fact-read{font-size:14.5px;line-height:1.55;color:var(--ink);margin:0 0 12px;}
 .rp .fact-evidence{padding-top:10px;border-top:1px solid var(--rule,#e3e1d8);}
+/* The quote under a read: the founder's own line, set quieter than the read so
+   the card reads as a finding with evidence rather than two equal paragraphs. */
+.rp .fact-quote{font-size:13.5px;line-height:1.5;color:var(--ink-soft);
+  margin:0;font-style:italic;overflow-wrap:anywhere;}
 .rp .fact-evidence-k{display:block;font-size:10.5px;font-weight:700;
   letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint);
   margin:0 0 6px;}
