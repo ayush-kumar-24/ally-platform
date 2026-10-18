@@ -210,7 +210,10 @@ export default function ProfileBuild() {
      last question, and each bubble's entry animation, both add height after
      the message itself is committed -- the old one-shot jump ran before that
      and left the newest question sitting below the fold. */
-  const scrollRef = useAutoScroll([messages, typing, activeQ]);
+  /* Anchored on the question being asked: when its options run taller than the
+     window, the question stays in view at the top instead of scrolling away
+     above them. */
+  const scrollRef = useAutoScroll([messages, typing, activeQ], { anchor: '.msg.current' });
   const taRef = useRef(null);
   const searchRef = useRef(null);
   const qiRef = useRef(0);
@@ -1113,6 +1116,21 @@ export default function ProfileBuild() {
      is the way out of the one already open. */
   const canEdit = !editing && (activeQ >= 0 || complete);
 
+  /* The question being asked right now: the newest Ally bubble with its text,
+     after the founder's last answer. It is highlighted until it is answered.
+     Not while editing -- the banner names the question being changed. */
+  const lastMe = messages.reduce((n, m, i) => (m.who === 'me' ? i : n), -1);
+  const curIdx = ctrl && !typing && !editing
+    ? messages.findIndex((m, i) => i > lastMe && m.who === 'ally' && m.text === ctrl.q)
+    : -1;
+  /* What to do with the options, said above them. */
+  const pickLabel = !ctrl ? '' : ({
+    stage: 'Choose one',
+    single: 'Choose one',
+    dropdown: 'Search or choose one',
+    yesno: 'Answer each one',
+  })[ctrl.type] || (ctrl.max ? 'Choose up to ' + ctrl.max : 'Choose all that apply');
+
   const needsOther = (ctrl?.type === 'chips' || ctrl?.type === 'multi') && !!ctrl?.otherValue && picked.includes(ctrl.otherValue);
   const atMax = ctrl?.max ? picked.length >= ctrl.max : false;
 
@@ -1152,7 +1170,7 @@ export default function ProfileBuild() {
       return (
         <div className="ob-cards">
           <button type="button" className="ob-back" onClick={() => setStageGroup(null)}>
-            ← {group.label}
+            ← All stages
           </button>
           {group.stages.map((s) => (
             <button
@@ -1461,7 +1479,7 @@ export default function ProfileBuild() {
           {/* aria-live alone announced nothing useful without a role or a name. */}
           <div className="chat-scroll" ref={scrollRef} role="log" aria-live="polite" aria-label="Your conversation with Ally">
             {messages.map((m, i) => (
-              <div key={i} className={`msg ${m.who === 'me' ? 'me' : 'ally'}`}>
+              <div key={i} className={`msg ${m.who === 'me' ? 'me' : 'ally'}${i === curIdx ? ' current' : ''}`}>
                 {/* Ally is the product's mark, not a monogram -- "A" read as
                     another person's initial next to the founder's own. */}
                 <span className={`m-av ${m.who === 'me' ? 'me' : 'ally'}`}>
@@ -1490,9 +1508,12 @@ export default function ProfileBuild() {
                 </div>
               </div>
             )}
-          </div>
-
-          {editing && (
+            {/* Options sit under the question they answer, the way a chat app
+                shows choices, so asking never pushes the question out of view. */}
+            {ctrl && !isText && !typing && (
+              <div className="ob-turn">
+                <p className="ob-turn-k">{pickLabel}</p>
+                {editing && (
             <div className="ob-editing">
               <span className="ob-editing-t">
                 <span className="ob-editing-tag">Editing</span>
@@ -1503,9 +1524,28 @@ export default function ProfileBuild() {
               </button>
             </div>
           )}
-          {renderControl()}
+                {renderControl()}
+              </div>
+            )}
+          </div>
+
+          {/* Typed answers go in the composer at the bottom; every other kind of
+              answer is picked from a card under the question, inside the chat
+              (see .ob-turn above). */}
+          {isText && editing && (
+            <div className="ob-editing">
+              <span className="ob-editing-t">
+                <span className="ob-editing-tag">Editing</span>
+                {editing.q}
+              </span>
+              <button type="button" className="ob-back ob-editing-x" onClick={cancelEdit}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {isText && renderControl()}
           {!isText && q && (
-            <p className="ci-hint ob-standalone-hint">Ally is building your founder profile as you talk</p>
+            <p className="ci-hint ob-standalone-hint">Choose your answer above · Ally is building your founder profile as you talk</p>
           )}
         </div>
 

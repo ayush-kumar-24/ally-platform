@@ -83,7 +83,11 @@ export default function Login() {
      come back on screen while that is pending -- see the note on the render. */
   const [signedIn, setSignedIn] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
-  const [agreeDiagnosis, setAgreeDiagnosis] = useState(false);
+  /* Diagnosis consent is not asked at sign-up any more: it is asked on its own,
+     on the Welcome screen, right before the diagnosis it covers (Welcome.jsx
+     posts it to /consents). Sending false here leaves that the only place it
+     is given, so it stays unbundled from the Terms. */
+  const agreeDiagnosis = false;
   // The Terms already say "you confirm you are at least 18" -- this is what
   // makes that sentence something the founder actually asserted, on a date,
   // against a version, rather than a line in a document nobody must read.
@@ -472,19 +476,6 @@ export default function Login() {
         />
         <span className="consent-text">
           I confirm I am 18 years of age or older <span className="req">*</span>
-        </span>
-      </label>
-
-      <label className="consent-item">
-        <input
-          type="checkbox"
-          id="consent-diagnosis"
-          checked={agreeDiagnosis}
-          disabled={submitting}
-          onChange={(e) => setAgreeDiagnosis(e.target.checked)}
-        />
-        <span className="consent-text">
-          I consent to the collection and processing of my business's diagnostic information as described in the Privacy Policy.
         </span>
       </label>
     </div>

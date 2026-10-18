@@ -144,18 +144,6 @@ export default function Welcome() {
               <span className="wc-t">Then how your business really runs.</span>
             </div>
 
-            {/* Founder DNA and Business DNA are not two separate quizzes -- they are
-                one adaptive read, each question shaped by the answer before it. The
-                brace says that visually instead of asking the founder to infer it. */}
-            <div className="wc-group">
-              <span className="wc-group-brace" aria-hidden="true"></span>
-              <span className="wc-group-k">Adaptive Diagnosis</span>
-              {/* Once the grid collapses the brace stops pointing at anything, so
-                  the pairing has to be said in words instead of drawn. */}
-              <span className="wc-group-scope">Founder DNA + Business DNA</span>
-              <span className="wc-group-t">One adaptive read — every question follows your last answer.</span>
-            </div>
-
             <div className="wc-node" style={{ '--wd': '.41s', '--wl': '2.1s' }}>
               <span className="wc-ic">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -215,19 +203,19 @@ export default function Welcome() {
               <span className="wc-device-key"> Press <kbd>{fullscreenKey}</kbd> for full screen.</span>
             </span>
           </p>
-        </div>
 
-        <div className="j-bar on" id="jBar" style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}>
-          <span className="jb-note" id="jbNote">About 21 minutes — a conversation, not a form.</span>
-          <div className="spacer"></div>
-          <button 
-            className="btn btn-em cta-pulse" 
-            id="jbBtn" 
-            type="button" 
-            onClick={handleContinue}
-          >
-            I'm ready <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block ml-1" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
+          {/* The CTA sits under the page it answers, centred, rather than in a
+              fixed bar in the far corner where founders on wide screens missed it. */}
+          <div className="wc-cta-row">
+            <button
+              className="btn btn-em cta-pulse wc-cta"
+              id="jbBtn"
+              type="button"
+              onClick={handleContinue}
+            >
+              I'm ready <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block ml-1" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </div>
         </div>
       </section>
 

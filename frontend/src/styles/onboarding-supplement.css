@@ -370,7 +370,7 @@ body.gate .j-bar{display:none!important}
    height -- so the flex box was only ever as tall as its content and had
    nothing to centre within. 100vh is exact: this stage starts at the top of
    the document with no offset above it. */
-body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:center;min-height:100vh;padding-top:96px;padding-bottom:88px}
+body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:center;min-height:100vh;padding-top:96px;padding-bottom:56px}
 #v-welcome .j-inner{width:100%}
 .wc-inner{position:relative;z-index:2;text-align:center}
 .wc-title{margin:12px auto 7px}
@@ -401,13 +401,12 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
 /* the last stage is the one that never ends — a live dot says so without a word */
 .wc-live{width:6px;height:6px;border-radius:50%;background:var(--emerald-bright);box-shadow:0 0 0 0 rgba(52,211,153,.55);animation:wcPulse 2.4s ease-out infinite}
 @keyframes wcPulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}70%{box-shadow:0 0 0 7px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
-/* ---- Adaptive Diagnosis: one brace under Founder DNA + Business DNA ---- */
-.wc-group{grid-row:2;grid-column:2/span 2;position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:12px;margin-top:14px;opacity:0;animation:wcIn .6s var(--primary) .34s forwards}
-.wc-group-brace{position:absolute;top:0;left:8%;right:8%;height:11px;border:1px solid rgba(16,185,129,.42);border-top:none;border-radius:0 0 12px 12px}
-.wc-group-brace::before{content:"";position:absolute;left:50%;top:100%;width:1px;height:11px;background:rgba(16,185,129,.42)}
-.wc-group-k{margin-top:22px;font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--emerald-bright);padding:5px 13px;border-radius:999px;background:rgba(16,185,129,.13);border:1px solid rgba(16,185,129,.3)}
-.wc-group-t{margin-top:7px;font-size:11.5px;line-height:1.45;color:var(--on-dark-muted);max-width:34ch}
-.wc-group-scope{display:none;margin-top:7px;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--emerald-bright)}
+/* ---- I'm ready: centred under the journey, a size up from a normal button.
+   It used to sit in a fixed bar at the bottom right, far from everything it
+   answers; on a wide screen founders had to hunt for it. ---- */
+.wc-cta-row{display:flex;justify-content:center;margin-top:26px;opacity:0;animation:wcIn .6s var(--primary) .86s forwards}
+#v-welcome .wc-cta{padding:16px 38px;font-size:17px;border-radius:999px;gap:6px}
+#v-welcome .wc-cta svg{width:19px;height:19px}
 /* ---- "open this on a laptop" — said once, quietly, before they start ---- */
 .wc-device{display:inline-flex;align-items:center;justify-content:center;gap:9px;margin:14px auto 0;font-size:12px;line-height:1.45;color:var(--on-dark-muted);opacity:0;animation:wcIn .6s var(--primary) .74s forwards}
 .wc-device-ic{display:grid;place-items:center;flex-shrink:0;color:var(--emerald-bright)}
@@ -419,9 +418,9 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
 .wc-daily-ic{width:24px;height:24px;flex-shrink:0;border-radius:50%;display:grid;place-items:center;font-size:12px;color:var(--emerald-bright);background:rgba(16,185,129,.16);border:1px solid rgba(16,185,129,.34)}
 .wc-daily span:last-child{font-size:12.5px;color:var(--on-dark-muted)}
 .wc-daily b{color:#fff;font-weight:650}
-@media(max-width:900px){ .wc-flow{grid-template-columns:repeat(3,1fr);max-width:560px} .wc-line{display:none} .wc-node{grid-row:auto} .wc-group{grid-row:auto;grid-column:1/-1;padding-top:0;margin-top:20px} .wc-group-brace{display:none} .wc-group-k{margin-top:0} .wc-group-scope{display:block} }
+@media(max-width:900px){ .wc-flow{grid-template-columns:repeat(3,1fr);max-width:560px} .wc-line{display:none} .wc-node{grid-row:auto} }
 @media(max-width:680px){ .wc-flow{grid-template-columns:repeat(2,1fr);gap:22px 14px} .wc-device-key{display:none} .wc-device{margin-top:18px;padding:9px 14px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.26);text-align:left} }
-@media(prefers-reduced-motion:reduce){ .wc-node,.wc-daily,.wc-group,.wc-device{animation:none;opacity:1;transform:none} .wc-spark,.wc-live,.wc-node .wc-ic{animation:none} }
+@media(prefers-reduced-motion:reduce){ .wc-node,.wc-daily,.wc-cta-row,.wc-device{animation:none;opacity:1;transform:none} .wc-spark,.wc-live,.wc-node .wc-ic{animation:none} }
 
 /* ---------------------------------------------------------------------------
    Welcome on a laptop: the whole journey, no scrolling.
@@ -439,7 +438,7 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
    not to need this.
    --------------------------------------------------------------------------- */
 @media(max-height:940px){
-  body.guided #v-welcome.j-stage{padding-top:88px;padding-bottom:80px}
+  body.guided #v-welcome.j-stage{padding-top:88px;padding-bottom:40px}
   #v-welcome .j-avatar{width:46px;height:46px;margin-bottom:13px}
   #v-welcome .j-eye{margin-bottom:11px}
   #v-welcome .wc-title{margin-top:6px;margin-bottom:6px}
@@ -448,7 +447,7 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
   #v-welcome .wc-sub{max-width:54ch}
   #v-welcome .wc-expect{margin-top:14px}
   #v-welcome .wc-flow{margin-top:22px}
-  #v-welcome .wc-group{margin-top:10px;padding-top:10px}
+  #v-welcome .wc-cta-row{margin-top:20px}
   #v-welcome .wc-daily{margin-top:16px}
   #v-welcome .wc-device{margin-top:9px}
 }
@@ -458,7 +457,7 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
    not for these. Here the title and the stage icons come down a size too --
    the alternative is the founder scrolling to find the CTA. */
 @media(max-height:800px){
-  body.guided #v-welcome.j-stage{padding-top:76px;padding-bottom:72px}
+  body.guided #v-welcome.j-stage{padding-top:76px;padding-bottom:32px}
   #v-welcome .j-avatar{width:36px;height:36px;margin-bottom:8px}
   #v-welcome .j-eye{margin-bottom:7px}
   #v-welcome .wc-title{font-size:clamp(26px,3.1vw,34px);margin-top:4px;margin-bottom:4px}
@@ -470,8 +469,7 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
   #v-welcome .wc-ic svg{width:21px;height:21px}
   #v-welcome .wc-line{top:22px}
   #v-welcome .wc-k{margin-top:9px}
-  #v-welcome .wc-group{margin-top:7px;padding-top:8px}
-  #v-welcome .wc-group-k{margin-top:18px}
+  #v-welcome .wc-cta-row{margin-top:14px}
   #v-welcome .wc-daily{margin-top:9px;padding-top:8px;padding-bottom:8px}
   #v-welcome .wc-device{margin-top:6px}
 }

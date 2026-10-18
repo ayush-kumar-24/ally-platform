@@ -37,14 +37,23 @@ const NEAR_BOTTOM_PX = 120;
  *   messages. The founder is then held where they were reading rather than
  *   thrown to the bottom — the exact opposite of what "load older" was clicked
  *   for. Cleared once honoured.
+ * @param {string} [options.anchor] selector for the message being asked right
+ *   now. When it and everything under it (its answer options) are taller
+ *   than the window, the transcript stops with that message at the top
+ *   rather than at the very bottom, so the question is never scrolled out of
+ *   view by its own options. With an anchor, new content is always followed:
+ *   it only arrives when the founder answers.
  * @returns {Function & {current: HTMLElement|null}} ref for the scroll
  *   container; also readable as `.current`, like a plain ref.
  */
-export default function useAutoScroll(deps = [], { holdRef = null } = {}) {
+export default function useAutoScroll(deps = [], { holdRef = null, anchor = null } = {}) {
   const [el, setEl] = useState(null);
   // Whether new content should be followed. Starts true: a transcript opens on
   // its newest message.
   const stuck = useRef(true);
+  // Where the last anchored scroll left the transcript: sitting there counts
+  // as following, the same as sitting at the bottom does.
+  const pinned = useRef(null);
 
   /* A callback ref rather than a plain object one. Several of these
      transcripts mount well after their page does — the help widget's feed
@@ -63,6 +72,16 @@ export default function useAutoScroll(deps = [], { holdRef = null } = {}) {
 
   const held = () => holdRef && holdRef.current != null;
 
+  /* To the bottom -- or, with an anchor on screen, only as far as keeps the
+     anchor at the top. */
+  const pin = (box) => {
+    const a = anchor && box.querySelector(anchor);
+    if (!a) { box.scrollTop = box.scrollHeight; pinned.current = null; return; }
+    const top = box.scrollTop + a.getBoundingClientRect().top - box.getBoundingClientRect().top - 16;
+    box.scrollTop = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, top));
+    pinned.current = box.scrollTop;
+  };
+
   useEffect(() => {
     if (!el) return undefined;
 
@@ -72,13 +91,14 @@ export default function useAutoScroll(deps = [], { holdRef = null } = {}) {
        read a stale answer. The two places that scroll deliberately say so
        themselves, synchronously. */
     const onScroll = () => {
-      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX
+        || (pinned.current != null && Math.abs(el.scrollTop - pinned.current) < 4);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
 
     const follow = () => {
       if (!stuck.current || held()) return;
-      el.scrollTop = el.scrollHeight;
+      pin(el);
     };
 
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(follow);
@@ -122,7 +142,8 @@ export default function useAutoScroll(deps = [], { holdRef = null } = {}) {
       stuck.current = false;
       return;
     }
-    if (stuck.current) el.scrollTop = el.scrollHeight;
+    if (anchor) stuck.current = true;
+    if (stuck.current) pin(el);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [el, ...deps]);
 
