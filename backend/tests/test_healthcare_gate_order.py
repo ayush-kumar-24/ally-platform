@@ -21,6 +21,8 @@ moves back.
 
 from __future__ import annotations
 
+import pathlib
+
 import pytest
 from sqlalchemy import text
 
@@ -81,17 +83,43 @@ def test_the_three_questions_from_the_live_run_all_sort_after_it(care_questions)
 
 # --- what must not change --------------------------------------------------
 
-def test_no_care_question_was_deleted(care_questions):
-    """They are correct for a clinic or a device. Only the order changed."""
-    session = SessionLocal()
-    try:
-        total = session.execute(text(
-            "SELECT count(*) FROM questions WHERE question_text ILIKE '%patient%' "
-            "OR question_text ILIKE '%clinician%' OR question_text ILIKE '%clinic%'"
-        )).scalar()
-    finally:
-        session.close()
-    assert total >= 40, f"care-model questions appear to have been removed: {total}"
+def test_the_migration_only_reorders_and_never_removes():
+    """The care questions are correct for a clinic or a device. Only the order
+    changed -- asserted against the migration itself.
+
+    This replaces an earlier version that counted the bank and required >= 40.
+    That number was tied to a fully-seeded database and CI deliberately runs on
+    a partial one: it skips 18_questions.sql, so its bank holds 37 of these
+    where a full local bank holds 43. The test failed in CI while the code was
+    correct, which is the worst kind of test -- it would have trained us to
+    treat a red Backend Test Suite as noise.
+
+    Reading the migration is stable against bank size and tests the actual
+    claim: that this change cannot delete a question.
+    """
+    migration = (pathlib.Path(__file__).resolve().parents[1]
+                 / "alembic" / "versions"
+                 / "2026_10_18_1500-d1a4f8c62b73_healthcare_gate_asked_first.py")
+    assert migration.is_file(), f"migration not found at {migration}"
+    body = migration.read_text()
+    # Statements only -- the prose explains at length that nothing is deleted,
+    # so a naive keyword scan over the whole file matches its own reassurance.
+    statements = " ".join(
+        line for line in body.splitlines()
+        if "UPDATE" in line or "DELETE" in line.upper() or "DROP" in line.upper()
+        if not line.lstrip().startswith("#")
+    )
+    assert "UPDATE questions SET difficulty_level" in statements
+    for destructive in ("DELETE FROM", "DROP TABLE", "DROP COLUMN", "TRUNCATE"):
+        assert destructive not in statements.upper(), (
+            f"{destructive} appeared in a migration that should only reorder")
+
+
+def test_the_gated_questions_are_all_still_present(care_questions):
+    """Whatever the bank's size, the ones this gate exists for are in it."""
+    texts = " ".join(r["question_text"] for r in care_questions)
+    assert "Who actually hands over the money" in texts
+    assert "How will you ask patients for permission" in texts
 
 
 def test_the_gate_still_sits_in_its_original_category(care_questions):
