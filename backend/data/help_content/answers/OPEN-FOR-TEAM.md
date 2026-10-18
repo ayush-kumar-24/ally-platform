@@ -4,7 +4,9 @@ A running list. Every question here has been deliberately left empty rather than
 answered badly. Each one needs a decision, a piece of the product, or access I do
 not have.
 
-Updated as each group is worked through. Last updated: **5 September 2026**.
+Updated as each group is worked through. Last updated: **18 October 2026** — the
+action register was checked against the current code; see *Status check* below.
+The numbered sections after the register were not revisited and date from 5 September.
 
 **Start with the register directly below** — it is everything that needs you or
 your team, gathered in one place. The numbered sections after it are the working
@@ -20,6 +22,27 @@ fixed by writing code, so none of it is done and none of it will be until
 somebody decides or configures something.
 
 Ordered by what it costs you if it is left alone.
+
+## Status check, 18 October 2026
+
+Each item below was checked against the repository (and, where marked, the AWS
+team's Phase 1–5 completion report of 17 October). Items not listed here could
+not be confirmed either way from the code and are **still open**.
+
+| # | Status | Evidence |
+|---|---|---|
+| A3 | **Resolved (per AWS report, not visible in the repo)** | Discovery reminders run every 15 minutes as a systemd timer on the production EC2 host (completion report, Phase 5). No schedule for `send-call-reminders` exists in this repository. |
+| A4 | **Resolved** | Checkout is wired: `frontend/src/pages/Billing.jsx` opens Razorpay's hosted widget and collects no card data; orders come from `POST /payments/checkout` (`frontend/src/services/payments.js`, `backend/app/payments/`). |
+| A5 | **Resolved** | Every production deploy runs `alembic upgrade head` as a one-off job before the new image goes live (`.github/workflows/backend-deploy.yml`, "Run Alembic migration once"). |
+| A6 | **Resolved** | Team accounts are held at Pro by `TEAM_FULL_ACCESS_EMAILS` (`backend/app/core/config.py`) and migrations `c7e4b19d5a20` (8 Sep) and `c8e5a1d40f73` (15 Sep). |
+| B3 | **Partly resolved** | The support bot prompt now states "not legal, tax or investment advice" (`backend/app/support_bot/prompts.py`). The main Ally chat prompts still carry no such boundary. |
+| B10 | **Resolved** | Settled 6 Sep: Starter (Rs 199) is paid once (`one_time=True`, `backend/app/plans/catalog.py`). |
+| D1 | **Resolved** | Application, database and backups read from production as AWS `ap-south-1` on 23 Sep (`backend/docs/SECURITY-EVIDENCE.md`). |
+| D2 | **Partly resolved** | RDS encryption at rest confirmed (KMS key, 23 Sep, `SECURITY-EVIDENCE.md`). S3 bucket encryption is not recorded there. |
+| E1 | **Resolved** | Same as A4: the mock card form is gone. |
+| E3 | **Resolved** | The Privacy Policy no longer claims AES-256; it says "encrypted at rest under a key held in AWS Key Management Service" (`frontend/src/pages/PrivacyPolicy.jsx`), matching `SECURITY-EVIDENCE.md`. |
+| E2, E4, E5, E6 | **Still open** | The policy still says aggregated data may be kept "to improve our AI models"; the Right to Nominate is still published with no feature behind it; there is still no sale or shutdown clause; Terms clause 6 is unchanged. |
+| A1, A2, B1–B2, B4–B9, B11–B14, C1–C5 | **Not verifiable from the repo** | Server settings, product decisions, or pages on the marketing site, which is a separate codebase. The AWS team reported production email via SES verified on 28 Sep, which bears on A1; confirm with them. |
 
 ## A. Blocking a paid feature, right now
 
