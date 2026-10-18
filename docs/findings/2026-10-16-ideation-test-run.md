@@ -8,6 +8,19 @@ The founder was a deliberately strong Ideation case: 47 customer interviews,
 built. Answers were specific and consistent throughout, by design, so that
 anything the engine got wrong would be the engine rather than the input.
 
+## Status, 18 Oct 2026
+
+Fixed and shipped: **B1, H2, H3, H4, H5, M6, M7, M8, M9, M10**. Each one
+carries its own tests, and the three recommendations named below as the ones
+worth keeping are pinned by a test of their own.
+
+Still open: the "Ally is thinking" page (**T11-T16**), and a re-run of the
+Ideation diagnosis to see what the new headline root cause is now that B1's
+lone half-answer no longer clears the floor. That re-run has not happened, so
+nobody should assume what it will say.
+
+---
+
 ## What worked, and should not be broken while fixing the rest
 
 - **The uncertainty framing is excellent and rare.** "You did not answer enough

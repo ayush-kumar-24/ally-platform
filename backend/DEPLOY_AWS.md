@@ -1,44 +1,67 @@
 # Deploying the backend to AWS
 
-For a ~200-300 user beta. Frontend stays on Vercel (already live at
-goxlally.ai) -- this covers the backend only. See `../DEPLOY.md` for how the
-two connect.
+For a ~200-300 user beta. This covers the backend only; see `../DEPLOY.md`
+for the frontend and how the two connect.
 
-**This document described App Runner and Supabase until 2026-09-16. Neither is
-what runs.** The backend runs on **ECS Fargate** and the database is **RDS**.
-The corrections are marked below where they matter; the authority for anything
-about the deploy itself is `.github/workflows/backend-deploy.yml`, which is the
-thing that actually does it.
+Last checked against the repo: 18 October 2026.
+
+**What runs has changed twice.** This document described App Runner and
+Supabase until 2026-09-16, then ECS Fargate until October 2026. Neither is
+what runs now: the backend runs in **Docker on a single EC2 instance**, and the
+database is **RDS**. The ECS cluster, service, task definitions and old target
+groups were deleted after the move (AWS team's Phase 1–5 completion report,
+17 October 2026). The authority for anything about the deploy itself is
+`.github/workflows/backend-deploy.yml`, which is the thing that actually does
+it.
 
 ## What actually runs
 
 | | |
 |---|---|
-| Compute | ECS Fargate — cluster `ally-backend-cluster`, service `ally-backend-service` |
+| Compute | One EC2 instance, `i-0ef5472904c0a3491` (t3a.medium), running Docker. Backend container `ally-backend-test` on port `8000` |
+| PDF renderer | Gotenberg container (`gotenberg/gotenberg:8`) on the same host, `127.0.0.1:3000`, Docker network `ally-test-net` |
 | Region | `ap-south-1` |
 | Image | ECR repo `ally-backend`, tagged with the deploy SHA |
-| Database | **RDS Postgres.** Not Supabase. |
-| Public entry | `https://api.goxlally.ai`, TLS terminated ahead of the task |
-| Deploy | `.github/workflows/backend-deploy.yml` (OIDC, no long-lived keys) |
-| Migrations | a **separate one-off ECS task**, before the service is updated |
+| Database | **RDS Postgres** (`ally-postgres`). Not Supabase. |
+| Public entry | `https://api.goxlally.ai` → AWS WAF → ALB `ally-backend-alb` → target group `ally-backend-ec2-tg-8000` → the instance on `8000`. TLS terminates ahead of the container |
+| Runtime config | `/root/ally-backend-test.env` on the instance (`backend/scripts/deploy_ec2_runtime.sh`) |
+| Deploy | `.github/workflows/backend-deploy.yml`: build → ECR → **SSM** → EC2 (OIDC, no long-lived keys) |
+| Migrations | a **throwaway container on the EC2 host**, run over SSM before the live container is replaced |
 
-Supabase still exists and is kept seeded as a second copy of the reference
-data. It is not what production reads.
+The instance and container names are pinned in the workflow's `env:` block.
+"test" in `ally-backend-test` is a leftover from the migration's test phase; it
+is the production container.
 
-## Migrations do NOT run when a task starts
+Supabase still exists: **Supabase Auth is the live login provider**, and the
+Supabase database is kept seeded as a second copy of the reference data. It
+is not what production reads.
+
+## Migrations do NOT run when the container starts
 
 This document previously said "the Dockerfile runs it on every start, so this
-happens automatically". It does not, and the Dockerfile says so in a comment:
+happens automatically". It does not. The container's `CMD` is uvicorn and
+nothing else (the Dockerfile's comment about this still says "ECS task"; the
+rule is unchanged on EC2).
 
-> Database migrations are NOT run automatically when each ECS task starts.
-> The CI/CD deployment workflow will run Alembic once before updating ECS.
-> This avoids multiple ECS tasks trying to migrate the database concurrently.
+Migrations run as a one-off job instead. `backend-deploy.yml` calls
+`.github/scripts/ssm_run_job.sh`, which uses SSM to run
+`backend/scripts/run_ec2_deploy_job.sh` on the instance. That script starts a
+throwaway `docker run --rm` container **from the image about to be deployed**
+and runs one job from a fixed whitelist: `migration-preflight`, `migrate`,
+three embedding jobs, two verification jobs and `runtime-db-check`.
 
-The container's `CMD` is uvicorn and nothing else. `backend-deploy.yml`
-registers `ally_backend_migration_task` — a task definition identical to the
-runtime one except that `DATABASE_URL` points at a privileged Secrets Manager
-entry — runs it once, and only then updates the service. A migration that has
-not been merged and deployed has not run.
+* Migration and embedding jobs get the privileged schema-owner
+  `DATABASE_URL` from Secrets Manager (`ally/backend/migration`), overriding
+  the env file's.
+* Read-only checks use the env file untouched, i.e. the ordinary `ally_app`
+  role, so they see what the application will see.
+
+Any job failing stops the deploy before the live container is replaced. A
+migration that has not been merged and deployed has not run.
+
+*History:* until October 2026 these jobs ran as `aws ecs run-task` against
+Fargate (`ally_backend_migration_task`). That was the last thing keeping ECS
+alive after traffic moved to EC2.
 
 `backend-deploy-preflight.yml` does a read-only Alembic state check against
 production first, so a deploy whose migrations would not apply fails before it
@@ -53,10 +76,10 @@ port 6543. Both are Supabase concepts and neither applies to RDS. Ignore any
 
 What carries over is the pool sizing, for a different reason. `app/db/session.py`
 reads `DB_POOL_SIZE` / `DB_POOL_MAX_OVERFLOW` (default 2 + 3 = 5 per process),
-so each Fargate task holds at most five connections. RDS's ceiling is
-`max_connections`, which scales with instance class, and every task, every
-one-off migration task and every developer's psql draws on the same number.
-Five per task leaves room; raising it is a decision to make against the
+so each backend container holds at most five connections. RDS's ceiling is
+`max_connections`, which scales with instance class, and the live container,
+every one-off deploy job, the rollback container while it runs, and every
+developer's psql draws on the same number. Five per container leaves room; raising it is a decision to make against the
 instance's actual `max_connections`, not by feel.
 
 ```sql
@@ -82,8 +105,8 @@ Proxy**, not a smaller pool.
 
 ### The instance — confirmed 2026-09-16
 
-The workflow pins the cluster, region, subnets and security group. Everything
-below was unrecorded until an infrastructure review answered it:
+Everything below was unrecorded until an infrastructure review answered it.
+The instance was not changed by the move to EC2 (only compute moved):
 
 | | |
 | --- | --- |
@@ -98,9 +121,9 @@ below was unrecorded until an infrastructure review answered it:
 
 Two things follow from those numbers and are worth keeping in view:
 
-**The connection ceiling is ~13 tasks.** Each Fargate task holds at most five
-connections (`DB_POOL_SIZE` 2 + `DB_POOL_MAX_OVERFLOW` 3), and every one-off
-migration task and every developer's psql session draws on the same 81. At 13
+**The connection ceiling is ~13 backend processes.** Each container holds at
+most five connections (`DB_POOL_SIZE` 2 + `DB_POOL_MAX_OVERFLOW` 3), and every
+one-off deploy job and every developer's psql session draws on the same 81. At 13
 in use there is plenty of room today; `db.t3.micro` is what sets the ceiling,
 so raising the pool is a decision against that number and not a free one. If
 connections ever become the constraint the answer is RDS Proxy, not a bigger
@@ -113,7 +136,7 @@ be a decision someone has made rather than one nobody noticed.
 
 - [ ] **Whether the `ally_app` role exists.** The one item here that can have
       failed silently and permanently. The role itself is confirmed present
-      (the runtime task connects as it, and the post-migration compatibility
+      (the runtime container connects as it, and the post-migration compatibility
       check passes), but the four conditional RLS policies below have not been
       queried yet.
 
@@ -168,9 +191,10 @@ this session had no credentials for it.
 
 ## 1. Building and shipping the image
 
-`backend-deploy.yml` does this on every merge: builds `backend/Dockerfile`,
-tags it with the deploy SHA, pushes to the `ally-backend` ECR repo in
-`ap-south-1`, and registers a new task definition from it. The manual commands
+`backend-deploy.yml` does this on every merge to `main` that passes Backend
+CI: builds `backend/Dockerfile`, tags it with the deploy SHA, and pushes to the
+`ally-backend` ECR repo in `ap-south-1`. The EC2 host pulls that exact image
+when it is deployed (§2). The manual commands
 below are for a first-time setup or a break-glass deploy only -- the workflow
 is the normal path, and it tags by SHA rather than `latest` so a rollback has
 something to roll back to.
@@ -188,28 +212,60 @@ docker push <account-id>.dkr.ecr.ap-south-1.amazonaws.com/ally-backend:<sha>
 `ap-south-1` (Mumbai) matches the beta's users and the app's own
 `DISCOVERY_TIMEZONE=Asia/Kolkata` default.
 
-## 2. The ECS service
+## 2. The EC2 runtime
 
-**Not App Runner.** The service is `ally-backend-service` on cluster
-`ally-backend-cluster`, Fargate, with `awsvpcConfiguration` pinned in the
-workflow (two subnets, one security group, `assignPublicIp=ENABLED`).
+**Not ECS, not App Runner.** One EC2 instance (`i-0ef5472904c0a3491`,
+t3a.medium, `ap-south-1a`) runs the backend and Gotenberg as Docker containers
+on the network `ally-test-net`. The ALB `ally-backend-alb` sends traffic to it
+through the target group `ally-backend-ec2-tg-8000`.
+
+The workflow deploys over SSM: it installs `backend/scripts/deploy_ec2_runtime.sh`
+on the host as `/usr/local/sbin/ally-deploy-backend` and runs it with the new
+image. That script:
+
+1. builds the runtime env from `/root/ally-backend-test.env` and forces the
+   deploy-controlled feature flags listed in the script;
+2. starts the candidate image on `127.0.0.1:18000` and waits for
+   `/api/v1/health` to pass;
+3. only then renames the live container to a `…-rollback-<timestamp>` copy and
+   starts the new one as `ally-backend-test` on port `8000`.
 
 | Setting | Value |
 |---|---|
 | Container port | `8000` |
-| Health check path | `/api/v1/health` — checks database connectivity and returns 503 when it is unreachable, so a broken task stops receiving traffic. `/` always returns 200 and checks nothing; pointing the health check there means a task with a dead database keeps serving. |
-| Rollout | the workflow waits for the service to stabilise, then health-checks `https://api.goxlally.ai/api/v1/health`, and rolls back to the previous task definition if that fails |
+| Health check path | `/api/v1/health` — checks database connectivity and returns 503 when it is unreachable, so a broken container stops receiving traffic. `/` always returns 200 and checks nothing; pointing the health check there means a container with a dead database keeps serving. |
+| Rollout | after the switch, the workflow health-checks `https://api.goxlally.ai/api/v1/health` (12 tries, 10 s apart). If that fails it runs `ally-deploy-backend rollback`, which restores the previous container. Migrations are not reversed, so they must stay backward-compatible with the previous image. |
 
-Changing CPU, memory, desired count or networking means editing the task
-definition and the workflow, not clicking in a console -- otherwise the next
+Changing the instance, ports or deploy flags means editing the workflow and
+`deploy_ec2_runtime.sh`, not clicking in a console -- otherwise the next
 deploy overwrites it.
+
+### Recurring jobs
+
+Per the AWS team's completion report (17 October 2026), the recurring sweeps
+run as **systemd timers on the EC2 host**, through `/usr/local/sbin/ally-run-job`:
+
+| Job | Schedule |
+|---|---|
+| Discovery-call reminders | every 15 minutes |
+| Notification sweep | every 4 hours |
+| Account deletion sweep | daily, 02:30 UTC |
+
+The task-reminder sweep stays on **EventBridge**: rule `ally-task-reminders`,
+`rate(1 minute)`, API destination to
+`https://api.goxlally.ai/api/v1/internal/jobs/send-task-reminders`.
+`.github/workflows/internal-job-sweeps.yml` also calls the sweeps every ten
+minutes as a backstop. The timer units themselves are not in this repository;
+the AWS team holds them.
 
 ## 3. Environment variables
 
-Store secrets in **Secrets Manager** and reference them from the ECS task
-definition rather
-than pasting real values into the console — anyone with read access to the
-service configuration can otherwise see them in plain text.
+The running container reads its settings from **`/root/ally-backend-test.env`**
+on the EC2 instance (`deploy_ec2_runtime.sh`). Keep that file root-only. The
+privileged migration `DATABASE_URL` is not in it: deploy jobs fetch it from
+Secrets Manager (`ally/backend/migration`) at run time. How each value in the
+env file is sourced and rotated (copied from Secrets Manager, or set by hand)
+is not recorded in this repository; the AWS team should write it down here.
 
 Values that must differ from `backend/.env.example`'s development defaults:
 
@@ -220,7 +276,7 @@ Values that must differ from `backend/.env.example`'s development defaults:
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` | **The database move did not change the identity provider.** Supabase Auth and Supabase Postgres are separate services; the app reads RDS and still verifies logins against Supabase. This is the setting that matters: user tokens are ES256 and are verified against the JWKS at `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. |
 | `SUPABASE_JWT_SECRET` | Supabase → Settings → API → JWT Secret | The LEGACY shared HS256 secret, kept as a fallback. A project on asymmetric signing never uses it for logins — verifying the anon key against it proves the secret is right and proves nothing about user tokens. |
 | `SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` | signs this app's own tokens |
-| `DATABASE_URL` | the RDS endpoint, `postgresql+psycopg://...@<rds-endpoint>:5432/<db>` | **Not a Supabase pooler URI.** 5432 is correct here and nothing rewrites it — the 6543 move in `app/db/session.py` fires only for `*.pooler.supabase.com`. Held in Secrets Manager; the migration task uses a separate, more privileged entry. |
+| `DATABASE_URL` | the RDS endpoint, `postgresql+psycopg://...@<rds-endpoint>:5432/<db>` | **Not a Supabase pooler URI.** 5432 is correct here and nothing rewrites it — the 6543 move in `app/db/session.py` fires only for `*.pooler.supabase.com`. This is the `ally_app` URL; migration jobs use a separate, more privileged entry from Secrets Manager. |
 | `CORS_ORIGINS` | `https://goxlally.ai,https://www.goxlally.ai` | belt-and-suspenders: the Vercel rewrite keeps normal browser traffic same-origin so this shouldn't matter day to day, but anything that calls the API directly (not through the rewrite) needs these two allowed |
 | `ANTHROPIC_API_KEY` | | diagnosis reasoning + the founder's first impression |
 | `OPENAI_API_KEY` | | chat + voice transcription |
@@ -228,7 +284,7 @@ Values that must differ from `backend/.env.example`'s development defaults:
 | `PLAN_ENFORCEMENT_ENABLED` | `true` (now the code default too, as of 2026-08-16 — this row is a "don't override it to false" reminder, not an action item) | with it off, chat LLM usage is unbounded per user — see cost-controls note below |
 | `ADAPTIVE_QUESTIONS` | `true` | **This table previously omitted this row and the one below, and that omission was the bug.** These two flags are coupled: `ADAPTIVE_QUESTIONS=true` is the only thing that writes `answers.score_label`, and `ANSWER_CLASSIFIER=llm` is the only thing that derives a band at report time. Set to `false` alongside `ANSWER_CLASSIFIER=stored` — which is what `.env.example` used to ship — and *every answer reaches the reasoning pipeline unscored*, every one is skipped, and each diagnosis produces a report with no root causes in it. Silently: 200 response, no error, a founder reading an empty report after thirty questions. |
 | `ANSWER_CLASSIFIER` | `stored` | Keep it `stored` **with `ADAPTIVE_QUESTIONS=true`** — the advisor already scored each answer at submit time and the pipeline reuses the label. Setting this to `llm` as well is not broken, just wasteful: it re-derives all 30 labels from scratch, which measured as 161s of a 203s pipeline. |
-| `GOTENBERG_URL` | the private URL of the Gotenberg service (see §3a) | Report PDFs are rendered by a **separate** Gotenberg container. Leave this at its `http://localhost:3000` default and nothing is listening there, so every export silently falls back to a plain reportlab PDF — 200 OK, a real file, and none of the founder's report design. See §3a; this is the single most invisible misconfiguration in this table. |
+| `GOTENBERG_URL` | the address of the Gotenberg container (see §3a) | Report PDFs are rendered by a **separate** Gotenberg container. Leave this at its `http://localhost:3000` default and nothing is listening there, so every export silently falls back to a plain reportlab PDF — 200 OK, a real file, and none of the founder's report design. See §3a; this is the single most invisible misconfiguration in this table. |
 
 ### Verifying the scoring pair is right
 
@@ -247,7 +303,7 @@ Reasoning no longer runs inside the founder's final `POST /diagnosis/answer` —
 was a 203-second pipeline on a request the load balancer cuts off long before
 that, which left `COMPLETED` sessions with no report and no way back short of an
 admin. It now runs as a background task after the response is sent. A background
-task still dies with its container, so **this sweep is the durability
+task still dies with its container (a redeploy replaces it), so **this sweep is the durability
 guarantee**, not the background task. It finds completed sessions with no active
 report and re-runs them; idempotent, so running it often costs a lookup.
 
@@ -302,40 +358,31 @@ when the renderer is down the export answers **503** and records that someone
 is waiting, which `backfill_pending_pdfs` picks up later. A founder gets their
 real report or an honest "not yet" -- never a lookalike.
 
-### On ECS it CAN be a sidecar — which App Runner could not
-
-This section used to say "App Runner is one image per service, so Gotenberg has
-to be somewhere else". On **ECS that restriction is gone**: a task definition
-holds multiple containers, they share a network namespace, and a sidecar is
-reachable at `localhost` — which is exactly what `GOTENBERG_URL` already
-defaults to.
+### Where it runs: a second container on the EC2 host
 
 `backend/Dockerfile` deliberately does not ship Chromium (it would roughly
-triple the image and put a browser inside the API's blast radius), so Gotenberg
-stays a separate container either way. The question is only where it runs.
+triple the image and put a browser inside the API's blast radius), so
+Gotenberg is a separate container. On EC2 it runs on the same host as the
+backend, on the Docker network `ally-test-net`, published only on
+`127.0.0.1:3000` (completion report, 17 October 2026). Set `GOTENBERG_URL` in
+the env file to wherever the backend container reaches it on that network.
 
-1. **A sidecar in the same task definition** (preferred now). Add a second
-   container from `gotenberg/gotenberg:8` on port `3000` and set
-   `GOTENBERG_URL=http://localhost:3000`, which is the default — so the
-   setting that is most often wrong becomes the setting you do not touch. It
-   is not publicly reachable, it scales with the API, and it cannot drift out
-   of sync with it.
-2. **A separate service behind a private load balancer**, if you would rather
-   scale or restart it independently.
-
-Either way it must **not** be publicly reachable: Gotenberg converts arbitrary
-HTML that is POSTed to it, so an open instance is a free rendering service and
-an SSRF surface. A sidecar is private by construction; a standalone service
-needs an ingress rule admitting only the API's security group.
+It must **not** be publicly reachable: Gotenberg converts arbitrary HTML that
+is POSTed to it, so an open instance is a free rendering service and an SSRF
+surface. Binding to `127.0.0.1` and the instance security group admitting only
+`8000` from the ALB keep it private.
 
 | Image | `gotenberg/gotenberg:8` |
 | Port | `3000` |
-| CPU / Memory | 1 vCPU / **2 GB** |
 | Health check path | `/health` |
 
-The memory line is not padding. Gotenberg runs headless Chromium per request;
-under 1 GB it starts failing conversions under any concurrency, and every one of
-those failures lands as a silent fallback rather than an error.
+Gotenberg runs headless Chromium per request; starved of memory it starts
+failing conversions under any concurrency. On a shared t3a.medium it competes
+with the backend for the same memory, so watch both if export volume grows.
+
+*History:* on ECS, Gotenberg ran as a sidecar in the backend's task
+definition (1 vCPU / 2 GB). On App Runner it could not run alongside the API at
+all.
 
 ### Confirming it actually works
 
@@ -372,35 +419,34 @@ no fallback to detect.
 ## 4. Vercel
 
 Already done and committed. `frontend/vercel.json` rewrites
-`/api/:path*` to `https://api.goxlally.ai/api/:path*`, so the browser only ever
-talks to `www.goxlally.ai` and the calls are same-origin. The older instruction
-here — replace `REPLACE-ME.awsapprunner.com` with the service's default domain —
-describes a placeholder that no longer exists in the file.
+`/api/:path*` to `https://api.goxlally.ai/api/:path*`, so browser calls to the
+API are same-origin. It also rewrites `/aws-marketplace/register` and the
+share-token route `/r/:token` to the backend.
 
-What still needs checking after a domain or load-balancer change: that both
-rewrite destinations in `vercel.json` still resolve, including the
-share-token one (`/r/:token` → the public report view), which is the route
-people outside the product hit.
+What still needs checking after a domain or load-balancer change: that every
+rewrite destination in `vercel.json` still resolves, especially `/r/:token`
+(the public report view), which is the route people outside the product hit.
+See `../DEPLOY.md` for the S3 frontend workflow that also exists.
 
 ## 5. The API domain
 
-`api.goxlally.ai` is live and is where the ECS service is reached; TLS
-terminates in front of the task, not in it — which is why the container runs
+`api.goxlally.ai` is live and reaches the EC2 container through WAF and the
+ALB; TLS terminates in front of the container, not in it — which is why it runs
 uvicorn with `--proxy-headers`, and why a trailing-slash redirect once came
 back pointing at `http://origin-api.goxlally.ai` (the Dockerfile records that
 incident).
 
-The old text here told you to add a custom domain through the App Runner
-console. That is not how this is wired, and nobody should follow it. **Whoever
-set up the current DNS and certificate should write the real arrangement
-down here** — which record points where, where the certificate lives, and what
-has to change if the service moves.
+**Whoever set up the current DNS and certificate should write the real
+arrangement down here** — which record points where, where the certificate
+lives, and what has to change if the service moves. (An older note here
+described adding a custom domain through the App Runner console; App Runner
+was never the final setup, so ignore it.)
 
 ## Before you call it done
 
-- [ ] The **migration task** ran and succeeded in this deploy's workflow run.
-      It is a separate one-off ECS task, not something a starting container
-      does — a green service does not mean the migrations applied
+- [ ] The **`migrate` job** ran and succeeded in this deploy's workflow run.
+      It is a one-off container run over SSM, not something a starting
+      container does — a healthy API does not mean the migrations applied
 - [ ] `backend-deploy-preflight.yml` passed its read-only Alembic state check
 - [ ] `DATABASE_URL` is the **RDS endpoint on 5432**. Any 6543 pooler URI here
       is left over from Supabase and points at the wrong database
@@ -414,13 +460,14 @@ has to change if the service moves.
       `unavailable` (see §3a). A report export that returns 503 means the
       renderer is down and a backfill has been queued — not that the request
       failed
-- [x] **The Gotenberg service is not reachable from the public internet** —
-      confirmed 2026-09-16: it runs as an ECS sidecar on port 3000, and while
-      the task has a public IP, the security group admits only port 8000 from
-      the ALB's security group. There is no inbound rule for 3000
+- [ ] **The Gotenberg container is not reachable from the public internet** —
+      on EC2 it is published on `127.0.0.1:3000` only, and the instance
+      security group should admit only port 8000 from the ALB's security
+      group. (Confirmed for the old ECS sidecar on 2026-09-16; re-confirm for
+      the EC2 host's security group.)
 - [ ] `frontend/vercel.json`'s rewrite destination matches `api.goxlally.ai`,
       committed and pushed
-- [ ] Full journey works end to end through `www.goxlally.ai`: sign in →
+- [ ] Full journey works end to end through `app.goxlally.ai`: sign in →
       onboarding → diagnosis → report → tour → dashboard
 - [x] **`select count(*) from pg_stat_activity` is comfortably under the
       instance's `max_connections`** — confirmed 2026-09-16: 13 of 81. The old

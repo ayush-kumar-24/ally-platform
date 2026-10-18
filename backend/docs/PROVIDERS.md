@@ -5,6 +5,12 @@ embedding services through the vendor-agnostic `LLMProvider` / `EmbeddingProvide
 interfaces. **Engines never see a provider-specific object** — adapters return
 only `LLMResponse` and `list[float]`.
 
+**Last checked against the repo: 18 October 2026.** This page covers the
+provider layer in `app/services/llm/providers/` and
+`app/services/embeddings/providers/`. Ally chat and the reasoning tasks also go
+through a second layer, `app/integrations/llm/` (see *Chat routing* below), whose
+adapters carry their own defaults.
+
 ## Supported providers
 
 | Kind | Provider | `*_PROVIDER` value | Default model | Endpoint |
@@ -29,7 +35,7 @@ LLM_MODEL=                     # optional; empty -> the adapter's default model
 RETRIEVAL_ENABLED=true
 EMBEDDING_PROVIDER=openai       # openai | gemini
 EMBEDDING_MODEL=                # optional; empty -> the adapter's default
-EMBEDDING_DIMENSION=384         # adapters request exactly this dimensionality
+EMBEDDING_DIMENSION=1536        # config default; adapters request exactly this dimensionality
 
 # --- Credentials (read from env, never logged) ---
 OPENAI_API_KEY=sk-...
@@ -75,12 +81,27 @@ Every adapter (LLM and embeddings) applies, in the shared HTTP base:
 
 ## Embedding dimension compatibility (important)
 
-The retrieval corpus was embedded with **gte-small (384-d)**. Vectors from a
-different model are **not comparable**, even at the same dimension count. To use
-the OpenAI or Gemini embedding adapter you must **re-embed the corpus** with that
-model and set `EMBEDDING_DIMENSION` to match. The `RetrievalEngine` guards on
-dimension count; it cannot detect a model mismatch, so this is an operational
-requirement.
+The corpus was first embedded with the local **gte-small (384-d)** model. It has
+since been moved to **OpenAI `text-embedding-3-small` (1536-d)**: that is the
+config default (`EMBEDDING_MODEL`, `EMBEDDING_DIMENSION=1536` in
+`app/core/config.py`), and the production deploy re-embeds new rows with it
+(`embed-industry-seed` and related jobs in `backend/scripts/run_ec2_deploy_job.sh`,
+which call `scripts/embedding_migration/02_regenerate_embeddings.py`).
+
+Vectors from different models are **not comparable**, even at the same
+dimension count. Switching embedding model (for example to Gemini) means
+**re-embedding the whole corpus** and setting `EMBEDDING_DIMENSION` to match.
+The `RetrievalEngine` guards on dimension count; it cannot detect a model
+mismatch, so this is an operational requirement.
+
+## Chat routing (`app/integrations/llm/`)
+
+Ally chat uses a separate routing layer with an ordered fallback chain —
+**OpenAI → Claude → Gemini → Mock** (`app/integrations/llm/routing.py`). Its
+adapters in `app/integrations/llm/adapters.py` default to `gpt-4o-mini`,
+`claude-sonnet-5` and `gemini-1.5-flash` when no model is configured. Per-task
+models for the reasoning jobs are chosen in `app/services/llm/tasks.py` and the
+`*_LLM` settings in `app/core/config.py`.
 
 ## Adding a new provider
 

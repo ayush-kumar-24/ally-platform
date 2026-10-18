@@ -10,6 +10,26 @@ encryption at rest" and "regular security audits and vulnerability assessments"
 with nothing behind them. Two of those three now have evidence and are stated
 again, more precisely. The third does not, and is not claimed.
 
+> **Status, 18 October 2026.** The figures below are still the 23 September
+> reading. Since then the backend moved from ECS Fargate to one EC2 instance
+> running Docker (AWS completion report, 17 October 2026). This pass checked the
+> file against the repository only; nothing was re-read from production.
+>
+> - **Unaffected by the move, still the 23 Sep figures:** CloudFront and ALB TLS
+>   policies, RDS encryption, KMS key, backups. The ALB (`ally-backend-alb`) and
+>   RDS instance (`ally-postgres`) are the same resources; only the compute
+>   behind the ALB changed.
+> - **Changed by the move:** runtime configuration no longer comes from an ECS
+>   task definition. It is the env file `/root/ally-backend-test.env` on the EC2
+>   host (`backend/scripts/run_ec2_deploy_job.sh`), with migration credentials
+>   from Secrets Manager.
+> - **The AI provider section is incomplete against the current code;** see
+>   the note under that section.
+>
+> **Needs the AWS team (Pranjal / Savitri) to re-read:** every table in this
+> file, the routing rows in `model_task_routing`, and the EC2 env file, before
+> this is quoted in any compliance submission.
+
 ## Transport encryption
 
 | Where | Setting | Value |
@@ -46,7 +66,7 @@ Service", which is what the console shows.
 
 ## External AI providers
 
-Read from `model_task_routing` on production, plus the ECS task definition.
+Read from `model_task_routing` on production, plus the ECS task definition (23 September; the backend has since moved to EC2, see the status note above).
 
 | Provider | Model | Tasks |
 |---|---|---|
@@ -64,6 +84,28 @@ task added later without a routing row would fail closed with
 false and is not overridden, and `EMBEDDING_PROVIDER` is unset, so no text is
 sent for embedding at all. Gemini adapters exist in the codebase and are
 **not in use**.
+
+> **What the code shows since 23 September (18 October check, repository
+> only):**
+>
+> - `LLMTask.ALL` now has **thirteen** tasks. The thirteenth,
+>   `action_plan_method` (added 12 October), is seeded by migration
+>   `a3d7f19c5e84` to **Anthropic `claude-haiku-4-5-20251001`**. The table
+>   above does not list it.
+> - **Talk to Ally (chat) is not routed through `model_task_routing`.** It
+>   runs its own provider chain under the task name `ally_chat`, ordered by
+>   `ALLY_LLM_FALLBACK` (`app/integrations/llm/routing.py`, `settings.py`);
+>   `docs/decisions/llm-cost-and-finetuning.md` records it as OpenAI, then
+>   Claude, then Gemini. Whether Gemini is ever reached depends on the env
+>   file on production, which this check could not see.
+> - **Embeddings.** The deploy pipeline embeds reference content (questions,
+>   root causes, problems) with OpenAI `text-embedding-3-small` as one-off jobs
+>   (`backend/scripts/run_ec2_deploy_job.sh`). That is our own content, not
+>   founder data. Whether founder search text is embedded depends on
+>   `RETRIEVAL_ENABLED` and `EMBEDDING_PROVIDER` in the EC2 env file.
+>
+> Until production is re-read, treat "That is the complete list" above as the
+> 23 September position, not the current one.
 
 ### Cross-border
 

@@ -6,6 +6,8 @@ bottom once; after that use it as a lookup table.
 Where something is installed but **not actually in use**, it's marked so — you'll
 otherwise waste time studying dead paths.
 
+Last checked against the repo: 18 October 2026.
+
 ---
 
 ## 1. Language & runtime
@@ -48,26 +50,28 @@ notifications, feedback, webhooks, …) plus `GET /api/v1/health` which pings th
 
 | Library | Role |
 |---|---|
-| **PostgreSQL, hosted on Supabase** | The database |
+| **PostgreSQL** | The database. Production: **AWS RDS** (`ally-postgres`, ap-south-1, private, 7-day backups — see `DEPLOY_AWS.md`). Development: Supabase Postgres or a local database |
 | **SQLAlchemy 2.0** | ORM + Core. **Sync** engine/session (`Session`, not `AsyncSession`) |
 | **psycopg 3** (`psycopg` + `psycopg-binary`) | The Postgres driver — the URL must read `postgresql+psycopg://` |
 | **psycopg2-binary** | ⚠️ Safety net only. Production's `DATABASE_URL` secret still lacks the `+psycopg` suffix, so SQLAlchemy falls back to psycopg2. Deploying without it crash-looped every task. Do not build anything new on it — see the comment in `requirements.txt` |
-| **Alembic** `1.18` | All schema DDL. 44 revisions in `alembic/versions/`. **Alembic owns the schema — never hand-edit tables in Supabase** |
+| **Alembic** `1.18` | All schema DDL. 164 revisions in `alembic/versions/`. **Alembic owns the schema — never hand-edit tables in RDS or Supabase** |
 | **pgvector** `0.5` | Vector column type for embeddings / semantic retrieval |
 | **greenlet**, **Mako**, **MarkupSafe** | Transitive deps of SQLAlchemy/Alembic, not used directly |
 
 **Engine/session:** [app/db/session.py](../app/db/session.py) — one module-level `engine`,
 `SessionLocal`, `Base`, and the `get_db()` FastAPI dependency (yield + close).
 
-⚠️ Pool size is deliberately tiny (`DB_POOL_SIZE=2`, `DB_POOL_MAX_OVERFLOW=3`). Supabase's
-session-mode pooler allows only **15 client connections total, shared by everything**.
-Higher numbers caused a real outage with just two local processes. Context in `DEPLOY_AWS.md`.
+⚠️ Pool size is deliberately tiny (`DB_POOL_SIZE=2`, `DB_POOL_MAX_OVERFLOW=3`). This was set for
+Supabase's session-mode pooler, which allows only **15 client connections total, shared by
+everything** — higher numbers caused a real outage with just two local processes. Production RDS
+allows 81 connections, so the limit matters most when you point at Supabase. Context in `DEPLOY_AWS.md`.
 
 ⚠️ `app/db/session.py` and `app/core/auth/*` are treated as protected — ask before changing them.
 
 **Models:** [app/models/](../app/models/) — grouped by domain, not one file per table:
 `schema.py` (the large shared one), `auth.py`, `diagnosis.py`, `reasoning.py`, `scoring.py`,
-`memory.py`, `llm.py`, `suggestions.py`, `partitioned.py`, `enums.py`. ~56 tables.
+`memory.py`, `llm.py`, `suggestions.py`, `partitioned.py`, `enums.py`. About 105 tables — see
+`docs/architecture/ER_Diagram.md` (repo root) for the full list.
 
 ```bash
 alembic upgrade head
@@ -112,17 +116,16 @@ easily mockable providers.
 |---|---|---|
 | **Diagnosis** (answer classification, adaptive questioning, reasoning) | **Anthropic** | `claude-sonnet-5` |
 | **Chat / Ally** (`/chat`, `/ally/chat`) | **OpenAI** | `gpt-4o-mini` |
-| Chat fallback chain | OpenAI → Anthropic → offline `MockLLMProvider` | never fails closed |
+| Chat fallback chain | OpenAI → Anthropic → Gemini → offline `MockLLMProvider` (`app/integrations/llm/routing.py`) | never fails closed; Gemini joins only when `GEMINI_API_KEY` is set |
 | **Voice** transcription | OpenAI Whisper | `app/services/voice/openai_whisper.py` |
 
 Task→model routing for the 7 named LLM tasks lives in the **database** (`model_task_routing`
 table, seeded by Alembic), not in code.
 
-> **⚠️ Google Gemini is NOT used.** `gemini_provider.py`, `GeminiAdapter`, the Gemini embeddings
-> adapter, and the `GEMINI_*` settings all exist as a dormant third implementation of the provider
-> interface. No `GEMINI_API_KEY` is ever set, so `routing.py` never registers it and `settings.py`
-> skips it. Treat it as an unused reference implementation — ignore it when reading the LLM code,
-> and don't assume anything routes through it.
+> **Google Gemini is optional.** `gemini_provider.py`, `GeminiAdapter`, the Gemini embeddings
+> adapter and the `GEMINI_*` settings are a third implementation of the provider interface.
+> `routing.py` registers it only when `GEMINI_API_KEY` is set; then it is the last real provider in
+> the chat chain. Whether production sets that key needs confirming with the AWS team.
 
 ### Where the code lives
 
@@ -165,51 +168,55 @@ plus `ANSWER_CLASSIFIER=stored`. Enable per-test, not globally.
 | **reportlab** `5.0` | **Fallback only** — `routes.py` catches `GotenbergError` and re-renders with reportlab, tagging the response `renderer="reportlab-fallback"` |
 | **pypdf** | Reading/merging uploaded PDF attachments |
 | **python-docx** + **lxml** | Reading `.docx` chat attachments |
-| **StaticFiles** → `./uploads` | Avatar storage. **Local disk only — there is no S3 upload code and no boto3.** Files do not survive a container replacement. Swapping to a bucket is scoped to one function in `app/api/v1/profile/routes.py` |
+| **S3** via `app/services/object_storage.py` (boto3) | Chat attachments and avatars go to S3 when `ATTACHMENT_S3_BUCKET` is set; otherwise they fall back to local `./uploads`, which does not survive a container replacement |
 
 ---
 
 ## 7. AWS — how we actually use it
 
-AWS is **infrastructure, not a Python dependency**. There is no `boto3` in
-`requirements.txt` and no AWS SDK call anywhere in `app/`. Everything below is
-configured in the console / GitHub Actions, and the app only sees plain env vars.
+AWS is mostly **infrastructure**, configured in the console and GitHub Actions; the app sees
+plain env vars. The exceptions are `boto3` calls for S3 file storage
+(`app/services/object_storage.py`) and AWS Marketplace (`app/aws_marketplace/`).
+Production moved from ECS Fargate to EC2 in October 2026 (AWS team's Phase 1–5 Completion Report).
 
 | Service | Role |
 |---|---|
 | **ECR** | Container registry — `ally-backend` image, region `ap-south-1` (Mumbai) |
-| **ECS** | Where the backend actually runs today. Live task-definition revisions are referenced in the `Dockerfile` and `requirements.txt` comments (rev 55 = the psycopg2 crash, rev 56 = the `/app/uploads` permission crash). Both fixes are in the image now |
-| **App Runner** | What `DEPLOY_AWS.md` documents, and the originally chosen target. Chosen over **Lambda** specifically because this API holds a long-lived SQLAlchemy pool against Supabase's 15-connection pooler, which serverless cold starts would exhaust. 1 vCPU / 2 GB, 1–2 instances, port 8000 |
+| **EC2 + Docker** | Where the backend runs: one `t3a.medium` (`i-0ef5472904c0a3491`) with the `ally-backend-test` container on port 8000 and a Gotenberg container beside it. Env file `/root/ally-backend-test.env` |
+| **ALB + WAF** | `ally-backend-alb` routes `api.goxlally.ai` traffic to the EC2 target group `ally-backend-ec2-tg-8000` |
+| **Systems Manager (SSM)** | How deploys and one-off jobs (migrations, embeddings, checks) reach the EC2 host — no SSH |
+| **RDS PostgreSQL** | Production database `ally-postgres` |
+| **ECS / App Runner** | Historical. ECS Fargate ran production until October 2026 and is now retired (cluster deleted); App Runner was the original plan. The `Dockerfile` and `requirements.txt` comments about ECS task revisions 55/56 are history |
 | **Secrets Manager** | All production secrets (`DATABASE_URL`, `SUPABASE_*`, `SECRET_KEY`, LLM API keys) — referenced by the service, never baked into the image |
-| **CloudWatch Logs** | Container logs. First thing to check on a deploy; watch for repeated `EMAXCONNSESSION` (pool exhaustion) |
-| **S3** | Hosts the built **frontend** (`frontend/dist`), synced by `.github/workflows/deploy-frontend.yml` using the AWS CLI + `aws-actions/configure-aws-credentials@v4`. Not used by the backend |
+| **CloudWatch** | Metrics, logs and alarms. First thing to check on a deploy |
+| **EventBridge + systemd** | Scheduled jobs: EventBridge calls the task-reminder endpoint every minute; systemd timers on the EC2 host run the other sweeps |
+| **S3** | Backend file storage (above), and a build of the frontend synced by `.github/workflows/deploy-frontend.yml`. The live app at `app.goxlally.ai` is served through Vercel (`frontend/vercel.json`) |
 | **SES** | Possible SMTP provider for `EMAIL_HOST` — the email code is provider-agnostic stdlib SMTP |
 
-> Ambiguity worth knowing: the docs say App Runner, the live crash notes say ECS.
-> Confirm which one your account is actually serving from before you deploy.
+Deploy shape (`.github/workflows/backend-deploy.yml`, runs after Backend CI passes on `main`):
 
-Deploy shape:
+1. Build the image and push it to ECR, tagged with the commit SHA.
+2. Over SSM, run one-off jobs on the EC2 host in throwaway containers
+   (`scripts/run_ec2_deploy_job.sh`): migration preflight, `alembic upgrade head`,
+   embedding jobs, runtime DB check.
+3. Swap the running container to the new image, health-check `api.goxlally.ai`,
+   and roll back to the previous image if it fails.
 
-```bash
-docker build -t ally-backend .
-```
+The container's own start command is just `uvicorn` — migrations run as the separate step above,
+not at container start. It runs as a non-root `ally` user, and `/app` is `chown`ed at build time
+because `main.py` creates `./uploads` at import.
 
-then tag + push to ECR and roll the service. The container's start command is
-`alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000` — **migrations
-apply on every deploy**. It runs as a non-root `ally` user, and `/app` is `chown`ed at
-build time because `main.py` creates `./uploads` at import.
-
-Read `DEPLOY_AWS.md` and `../DEPLOY.md` before touching infra.
+Read `DEPLOY_AWS.md`, `../DEPLOY.md` and the AWS team's EC2 completion report before touching infra.
 
 ---
 
 ## 8. Other external integrations
 
-- **Supabase** — Postgres + Auth + auth webhooks
+- **Supabase** — Auth (the live login provider) + auth webhooks; also the older/development Postgres
 - **Google Calendar** — `google-api-python-client` + `google-auth`, service-account credentials,
   for discovery-call booking (`app/services/calendar.py`). Runs in **stub mode** with deterministic
   slots when unconfigured. This is the *only* Google service we use — see the Gemini note above
-- **SMTP email** — stdlib `smtplib`, no library (`app/services/email.py`), sends as
+- **SMTP email** — stdlib `smtplib`, no library (`app/services/email.py`); production uses Amazon SES over SMTP. Sends as
   `GoXL <no-reply@goxl.in>`. Stub mode (logs instead of sends) when `EMAIL_HOST` is blank
 - **Sentry** — `sentry-sdk[fastapi]`, optional (a no-op without `SENTRY_DSN`),
   `send_default_pii=False`, 10% trace sampling in production

@@ -114,6 +114,11 @@ def test_pillar_red_flag_despite_healthy_overall():
         business_health_overall=82,  # healthy
         pillars=(fr, _pillar("Market Clarity", 78)),
         red_flag_pillars=(fr,),
+        # Section H now needs an answer that was actually asking about wellbeing
+        # (migration-era rule, see payload.psychology_flagged). This test is
+        # about the red flag reaching business_dna despite a healthy overall --
+        # the evidence is here so that assertion can still be reached.
+        distress_evidence=1,
     )
     n = _gen(p)
     keys = _keys(n)
@@ -212,7 +217,10 @@ def test_psychological_note_uses_band_description_and_hides_internals():
             "right now. The report will include Section H (Psychological State Note).")
     fr = _pillar("Founder Readiness", 20, flag=True, note="flag", band="Critical Gap", desc=desc)
     p = _payload(business_health_overall=70, business_health_band="Developing",
-                 pillars=(fr, _pillar("Market Clarity", 60)), red_flag_pillars=(fr,))
+                 pillars=(fr, _pillar("Market Clarity", 60)), red_flag_pillars=(fr,),
+                 # This test is about internal routing keys not leaking to the
+                 # founder; it needs the section to render to check that.
+                 distress_evidence=1)
     n = _gen(p)
     sec = next(s for s in n.sections if s.key == "psychological_note")
     # The band description still drives the prose -- that part is unchanged.
@@ -307,7 +315,10 @@ def test_expected_impact_is_declared_unpopulated_not_silently_missing():
 def test_identity_fusion_separation_language_wired_from_payload():
     fr = _pillar("Founder Readiness", 30, flag=True, band="Critical Gap",
                  desc="Burnout and isolation are active blockers.")
-    p = _payload(pillars=(fr,), red_flag_pillars=(fr,), separate_identity=True)
+    p = _payload(pillars=(fr,), red_flag_pillars=(fr,), separate_identity=True,
+                 # This test is about separate_identity coming from the payload;
+                 # it needs the section to render to read its prose.
+                 distress_evidence=1)
     n = _gen(p)  # no explicit separate_identity kwarg -> must come from payload
     note = next(s for s in n.sections if s.key == "psychological_note").prose
     assert "You are not those challenges" in note
@@ -334,12 +345,38 @@ def test_unrelated_pillar_red_flag_does_not_trigger_section_h():
     assert "Financial Runway" in biz.prose
 
 
-def test_founder_readiness_red_flag_still_triggers_section_h():
+def test_founder_readiness_red_flag_triggers_section_h_with_wellbeing_evidence():
+    """Red flag plus Critical Gap plus an answer about her state -- renders."""
     fr = _pillar("Founder Readiness", 28, flag=True, band="Critical Gap",
                  desc="Running on empty affects every decision that follows.")
-    p = _payload(pillars=(fr, _pillar("Market Clarity", 55)), red_flag_pillars=(fr,))
-    n = _gen(p)
-    assert "psychological_note" in _keys(n)
+    p = _payload(pillars=(fr, _pillar("Market Clarity", 55)), red_flag_pillars=(fr,),
+                 distress_evidence=1)
+    assert "psychological_note" in _keys(_gen(p))
+
+
+def test_the_same_red_flag_alone_does_not_trigger_section_h():
+    """The half this test used to assert, now stated as the boundary.
+
+    It previously read "red flag STILL triggers Section H" and passed on a
+    payload with no wellbeing evidence at all -- which is the behaviour that
+    told a founder she was carrying more than she could hold after she had
+    described a weekly routine she keeps and answered "mentally clear and in
+    control: yes".
+
+    payload.psychology_flagged already refused the red-flag route without
+    `distress_evidence`, and said at length why. The generator's
+    `psychology_flagged OR critical_gap` bypassed that gate. Both paths now use
+    the same trigger.
+
+    A low readiness score is still a business reading, and it still appears as
+    one -- the pillar is scored, banded, shown, and first in the order to work
+    in. What it no longer does is narrate her inner life.
+    """
+    fr = _pillar("Founder Readiness", 28, flag=True, band="Critical Gap",
+                 desc="Running on empty affects every decision that follows.")
+    p = _payload(pillars=(fr, _pillar("Market Clarity", 55)), red_flag_pillars=(fr,),
+                 distress_evidence=0)
+    assert "psychological_note" not in _keys(_gen(p))
 
 
 # --- Fix regression: areas_to_monitor slots carry NAMES only, never the score --

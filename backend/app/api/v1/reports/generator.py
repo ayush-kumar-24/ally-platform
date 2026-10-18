@@ -25,6 +25,7 @@ from typing import Any
 from app.api.v1.reports.narrator import SectionNarrator, TemplateNarrator, ToneGuidance
 from app.core.logger import logger
 from app.api.v1.reports.payload import ReportPayload
+from app.api.v1.reports.trimming import trim_at_sentence
 from app.api.v1.reports.variants import ReportVariant, select_variant
 
 #: Section headings, in the founder's words. The KEYS are the narrative's
@@ -145,18 +146,17 @@ def _trim_each(value):
     "Steering alone Hiring for the Chakan plant in 2023." and, worse, dropped
     whichever answers fell past the cut entirely.
 
-    Cut on a word boundary: a card ending mid-word reads as a bug rather than
-    as a trim.
+    Cut on a sentence boundary where the answer offers one, and on a word
+    boundary with an ellipsis otherwise: a card ending mid-word reads as a bug,
+    and a card ending mid-clause on a full stop reads as a finished thought the
+    founder never had.
     """
     values = value if isinstance(value, (list, tuple)) else [value]
     out = []
     for item in values:
         if not isinstance(item, str) or not item.strip():
             continue
-        text = " ".join(item.split())
-        if len(text) > _ANSWER_CHARS:
-            text = text[:_ANSWER_CHARS].rsplit(" ", 1)[0] + "\u2026"
-        out.append(text)
+        out.append(trim_at_sentence(item, _ANSWER_CHARS))
     return out
 
 
@@ -379,7 +379,13 @@ class ReportNarrativeGenerator:
         # The spec'd trigger is unchanged: Critical Gap still fires it, with
         # that band's own words. What is gone is the case where the section
         # appears with nothing to say and the model fills the gap.
-        show_psych = p.psychology_flagged or self._founder_readiness_state(p)[1]
+        # Same trigger as the content path, which is the whole point of
+        # _founder_readiness_state being the single source of truth: ordering a
+        # section the content path then declines to fill is how a heading ends
+        # up over nothing.
+        show_psych = p.psychology_flagged or (
+            self._founder_readiness_state(p)[1] and p.distress_evidence > 0
+        )
 
         if variant is ReportVariant.DISTRESS:
             # Acknowledgement FIRST; a support recommendation BEFORE any business.
@@ -603,14 +609,45 @@ class ReportNarrativeGenerator:
             # Its content is that band's written description. It surfaces regardless
             # of the overall score. Identity fusion -> separation language.
             fr, critical_gap = self._founder_readiness_state(p)
-            section_h_text = fr.band_description if (fr and critical_gap) else None
+            # The Critical Gap paragraph speaks about the founder's STATE --
+            # "you are carrying more than you can hold right now. That might be
+            # exhaustion, real fear of failing, or feeling alone in it." The
+            # band alone does not establish any of that.
+            #
+            # payload.psychology_flagged already encodes the right rule, and
+            # explains at length why: a low readiness score is a business
+            # reading, not a report of how someone is doing. It refuses without
+            # `distress_evidence` -- an answer to a question that was actually
+            # asking about wellbeing, scored amber or red.
+            #
+            # Section H never consulted it. _section_order used
+            # `psychology_flagged OR critical_gap`, and the OR bypassed the gate
+            # entirely; here the band was the whole test. So the careful work in
+            # psychology_flagged was defeated by its own second condition.
+            #
+            # Live consequence: a founder who described a weekly routine she
+            # keeps, a two-day deep work block and a fortnightly mentor call,
+            # and who answered "mentally clear and in control: yes", was told
+            # she was carrying more than she could hold. Her Founder Readiness
+            # was Critical Gap on ONE scoped dimension out of five -- Time
+            # Allocation Reality -- which measures nothing about exhaustion.
+            #
+            # The band still does its job everywhere else: the pillar is still
+            # scored, still banded, still shown, and still first in the order to
+            # work in. What it no longer does is narrate the founder's inner
+            # life on evidence that was never gathered.
+            has_wellbeing_evidence = p.distress_evidence > 0
+            section_h_text = (fr.band_description
+                              if (fr and critical_gap and has_wellbeing_evidence)
+                              else None)
             note = fr.red_flag_note if fr else None
             slots = {"section_h_text": section_h_text, "red_flag_note": note,
                      "separate_identity": separate_identity,
                      "psychology_flagged": p.psychology_flagged}
             facts = {
-                "section": "H" if critical_gap else None,
-                "trigger": ("founder_readiness_critical_gap" if critical_gap
+                "section": "H" if (critical_gap and has_wellbeing_evidence) else None,
+                "trigger": ("founder_readiness_critical_gap"
+                            if (critical_gap and has_wellbeing_evidence)
                             else "psychology_category"),
                 "psychology_flagged": p.psychology_flagged,
                 "red_flag_pillars": [rp.name for rp in p.red_flag_pillars],
@@ -621,7 +658,10 @@ class ReportNarrativeGenerator:
             # any red flag, so an unrelated pillar's flag never renders this
             # section with empty slots (which is what caused the LLM to fabricate
             # a claim to fill it).
-            if not section_h_text and not note and not p.psychology_flagged and not critical_gap:
+            # `critical_gap` deliberately dropped from this list: on its own it
+            # kept the section alive with no text, and the comment above says
+            # what happened last time a section rendered with empty slots.
+            if not section_h_text and not note and not p.psychology_flagged:
                 return {}, {}
             return slots, facts
 
@@ -732,8 +772,16 @@ class ReportNarrativeGenerator:
             # per-line intervention_id is dropped: these facts are rendered to
             # the founder as label/value rows, and an intervention id is
             # reasoning bookkeeping, not a finding about their business.
+            # `from_your_answers` rather than the id itself: a line with no
+            # library row behind it was written FROM this founder's answers
+            # (recommendation_llm, the action-plan balancer), and the document
+            # leads with those -- see document._three_steps. The flag carries
+            # that one bit without putting an intervention id on a founder's
+            # page, and a bool is skipped by the fact renderer, so it cannot
+            # surface as a row of its own.
             def _capped(items):
-                return [{"next_actions": g["next_actions"], "priority": g["priority"]}
+                return [{"next_actions": g["next_actions"], "priority": g["priority"],
+                         "from_your_answers": not g["intervention_id"]}
                         for g in capped_action_lines(items)]
 
             confirm = _capped(p.confirm_actions)
