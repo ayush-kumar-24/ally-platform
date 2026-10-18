@@ -551,8 +551,13 @@ def build_reasoning_config(
             top_root_causes_report=int(
                 _require(rule_values, RuleCode.TOP_ROOT_CAUSES_REPORT)
             ),
+            # 0.30, not 0.20: at 0.20 a SINGLE Amber answer cleared the floor
+            # (intensity 0.5 x corroboration 0.5 = 0.25) and could become the
+            # headline root cause. See migration c7f2a31d8e04 for the report
+            # that did exactly that. 0.30 still admits one clear Red (0.50) and
+            # any cause probed twice (0.33); it rejects one hedged answer.
             root_cause_min_detection_confidence=_optional(
-                rule_values, RuleCode.ROOT_CAUSE_MIN_DETECTION_CONFIDENCE, Decimal("0.20")
+                rule_values, RuleCode.ROOT_CAUSE_MIN_DETECTION_CONFIDENCE, Decimal("0.30")
             ),
             root_cause_max_candidates=int(
                 _optional(rule_values, RuleCode.ROOT_CAUSE_MAX_CANDIDATES, Decimal("8"))
