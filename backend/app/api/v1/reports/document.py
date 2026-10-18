@@ -902,11 +902,19 @@ _ROAD_STAGES = (
 
 
 def _roadmap(steps: Sequence[str], stats: Sequence[tuple[str, str]]) -> str:
+    """The plan, spread across the fortnight, with the count of what is in it.
+
+    EVERY step given here is scheduled. This used to divide `min(len(steps), 6)`
+    by the stage count and then slice the FULL list by the result, so a plan of
+    ten put six on the page and dropped four without saying so -- and the stat
+    beside the cards was counted from a different list again, which is how a
+    founder got one action per week under a heading reading "6 Actions to start
+    in the next two weeks". A number next to a plan has to be the number of
+    things in that plan.
+    """
     if not steps:
         return ""
-    # ceil, capped at 2 cards x 3 lines. Six actions is already more than most
-    # people start in a fortnight; a longer list reads as a backlog, not a plan.
-    per = max(1, -(-min(len(steps), 6) // len(_ROAD_STAGES)))
+    per = max(1, -(-len(steps) // len(_ROAD_STAGES)))
     cards: list[str] = []
     for idx, (when, title) in enumerate(_ROAD_STAGES):
         chunk = list(steps)[idx * per:(idx + 1) * per]
@@ -1385,19 +1393,34 @@ def build_report_document(
     # the caveat the top of the page already made.
     hedged = "hedge" in keys
 
+    # ONE LIST BEHIND THE PLAN, THE WEEKS AND THE COUNT.
+    #
+    # The two-week cards were built from insights["next_steps"] while the count
+    # beside them was taken from the narrative's 3+3 plan -- two independent
+    # lists, printed touching each other, free to disagree. Live they did:
+    # "Week 1: one action, Week 2: one action", under "6 / Actions to start in
+    # the next two weeks".
+    #
+    # The plan is the plan. The weeks schedule it (the stage headings already
+    # say so -- "First moves", then "See what comes back", which is the same
+    # split priority_actions makes with "Once those come back"), and the count
+    # counts it. next_steps stays as the fallback for a report whose snapshot
+    # predates the plan, so an older report keeps its roadmap rather than
+    # losing the section.
     confirm_lines, solve_lines = _plan_lines(narrative)
-    planned = len(confirm_lines) + len(solve_lines) or len(actions)
+    scheduled = (confirm_lines + solve_lines) or steps
 
     stats: list[tuple[str, str]] = []
-    if planned:
-        stats.append((str(planned), "Actions to start in the next two weeks"))
+    if scheduled:
+        stats.append((str(len(scheduled)),
+                      "Actions to start in the next two weeks"))
     if flagged:
         stats.append((str(flagged), "Dimensions needing attention"))
 
     ctx = {
         "pillars": pillars, "categories": categories, "causes": causes,
         "hedged": hedged,
-        "actions": actions, "symptoms": symptoms, "steps": steps, "stats": stats,
+        "actions": actions, "symptoms": symptoms, "steps": scheduled, "stats": stats,
         "bands": _pillar_bands(narrative),
     }
 
