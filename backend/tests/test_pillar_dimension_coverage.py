@@ -245,9 +245,18 @@ def test_an_unassessed_pillar_never_renders_as_a_critical_gap():
          {"pillar_name": "Team &amp; Leadership", "score": None, "weight": 10}],
         {},
     )
-    assert "Revenue Maturity" not in html
-    assert "Critical gap" not in html
-    assert "Market Clarity" in html
+    # Checked against the BARS, not the whole document. The page now also
+    # accounts for the percentage the bars do not cover, and that note names
+    # the unscored pillars on purpose -- a founder who adds 20% and finds 80%
+    # missing needs to know why. What must never happen is the thing this test
+    # was written for: an unscored pillar rendering as a bar, where `_num`
+    # floors None to 0 and it sorts to the top as the worst thing about them.
+    bars = html.split('<p class="muted">')[0]
+    assert "Revenue Maturity" not in bars
+    assert "Critical gap" not in bars
+    assert "Market Clarity" in bars
+    # And the note, where it IS named, must not read as a verdict.
+    assert "not counted for or against you" in html
 
 
 def test_the_document_counts_the_pillars_it_actually_shows():

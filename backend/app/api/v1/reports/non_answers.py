@@ -79,3 +79,49 @@ def is_non_answer(text: object) -> bool:
 def said_something(text: object) -> bool:
     """The positive form, for filter() and comprehensions that read better."""
     return not is_non_answer(text)
+
+
+#: Openers that reject the question's OPTIONS rather than answering within them.
+#:
+#: A live healthcare report quoted this under "what you said that is already
+#: working":
+#:
+#:   Q: "Who actually hands over the money, the patient, an employer, an
+#:       insurer or the government?"
+#:   A: "None of those -- the pharmacy owner, out of his own pocket."
+#:
+#: The answer is excellent. The pairing is not: printed together they show the
+#: report presenting a rejected premise as proof the premise held, which reads
+#: as a report not following its own evidence. The founder was selling software
+#: to a shopkeeper and the question offered only care-chain payers.
+#:
+#: PREFIX MATCH ONLY, and that is the whole safety of this rule. "I tried four
+#: channels and none of those worked" is a real answer about the business that
+#: happens to contain the phrase, and filtering it would delete a genuine
+#: admission. Only an answer that OPENS by rejecting the options is caught.
+_PREMISE_REJECTIONS = (
+    "none of those",
+    "none of these",
+    "none of the above",
+    "not any of those",
+    "neither of those",
+    "neither of these",
+    "none of them",
+)
+
+
+def rejects_the_premise(text: object) -> bool:
+    """True when the answer opens by rejecting the question's own options.
+
+    Narrower than is_non_answer and for a different purpose: the founder DID
+    answer, often well. What this marks is that the QUESTION did not fit, so
+    quoting the pair back as evidence misrepresents both.
+
+    Not a scoring change, and not a reason to discard the answer anywhere the
+    report is reasoning from it -- only where it would be quoted beside the
+    question it declined.
+    """
+    if not isinstance(text, str):
+        return False
+    normalised = _normalise(text)
+    return any(normalised.startswith(opener) for opener in _PREMISE_REJECTIONS)

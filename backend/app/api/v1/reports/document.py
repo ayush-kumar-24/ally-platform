@@ -24,7 +24,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
 from app.api.v1.reports.document_style import PRINT_ONLY, STYLE, font_face_css
-from app.api.v1.reports.non_answers import is_non_answer
+from app.api.v1.reports.non_answers import is_non_answer, rejects_the_premise
 from app.api.v1.reports.plain_words import (
     band_words, confidence_words, fact_label, status_words,
 )
@@ -341,10 +341,24 @@ def _standing(pillars: Sequence[Mapping[str, Any]], bands: Mapping[str, str]) ->
     ("a bandless row ... reads as a pillar that failed rather than one that was
     never in scope"); this path reads the raw insights instead and did not.
     """
-    pillars = [p for p in pillars if p.get("score") is not None]
-    if not pillars:
+    scored = [p for p in pillars if p.get("score") is not None]
+    if not scored:
         return ""
-    ranked = sorted(pillars, key=lambda p: _num(p.get("score")))
+    # Why the shown percentages will not add up to 100.
+    #
+    # Each bar prints the pillar's share of the WHOLE readiness model -- all six
+    # pillars, summing to 100. Dropping the unscored ones (correct, per the
+    # docstring) therefore leaves a page whose percentages sum to less, and a
+    # founder who adds them up finds a gap with nothing accounting for it. One
+    # real report showed 25 + 20 + 15 + 10 = 70% and said nothing about the
+    # missing 30, which was Revenue Maturity and Team & Leadership, neither of
+    # which the stage had put in scope.
+    #
+    # Naming them is the same judgement already applied to the empty rows in the
+    # architecture tables and to the omitted impact section: a number the reader
+    # can see is short needs a reason beside it, not silence.
+    unscored = [p for p in pillars if p.get("score") is None]
+    ranked = sorted(scored, key=lambda p: _num(p.get("score")))
     bars = "".join(
         _bar(str(p.get("pillar_name") or "Pillar"), _num(p.get("score")),
              " · ".join(part for part in (
@@ -364,7 +378,47 @@ def _standing(pillars: Sequence[Mapping[str, Any]], bands: Mapping[str, str]) ->
     return (f"<p>{count} {noun} of your business, ordered by how much each one "
             "matters where you are now. Weakest first &mdash; that is also the "
             "order to work in.</p>"
-            f'<div class="bars">{bars}</div>')
+            f'<div class="bars">{bars}</div>'
+            f"{_unscored_note(ranked, unscored)}")
+
+
+_NOT_ASSESSED_WORDS = {
+    "stage": "not part of the picture at your stage",
+    "solo": "needs a team to assess, and you are solo",
+    "thin": "too few answers this time to score fairly",
+}
+
+
+def _unscored_note(ranked: Sequence[Mapping[str, Any]],
+                   unscored: Sequence[Mapping[str, Any]]) -> str:
+    """Account for the percentage the bars above do not cover.
+
+    Silent only when the bars genuinely cover the whole model, so a complete
+    report gains nothing it does not need.
+    """
+    shown = sum(_num(p.get("weight")) or 0 for p in ranked)
+    if not unscored or shown >= 100:
+        return ""
+    by_reason: dict[str, list[str]] = {}
+    for p in unscored:
+        name = str(p.get("pillar_name") or "").strip()
+        if not name:
+            continue
+        reason = _NOT_ASSESSED_WORDS.get(str(p.get("not_assessed_reason") or ""),
+                                         "not scored this time")
+        by_reason.setdefault(reason, []).append(name)
+    if not by_reason:
+        return ""
+    parts = []
+    for reason, names in by_reason.items():
+        joined = (names[0] if len(names) == 1
+                  else f"{', '.join(names[:-1])} and {names[-1]}")
+        parts.append(f"{joined} &mdash; {reason}")
+    missing = _num(100) - shown
+    return (f"<p class=\"muted\">These add up to {_num(shown)}% rather than 100%. "
+            f"The remaining {_num(missing)}% is {'; '.join(parts)}. "
+            "Nothing is missing from the reading &mdash; those areas simply were "
+            "not scored, so they are not counted for or against you.</p>")
 
 
 def _high_low(categories: Sequence[Mapping[str, Any]],
@@ -512,6 +566,13 @@ def _working(strengths: Sequence[Mapping[str, Any]]) -> str:
         # A green grade on a declined answer is a grading question, not a
         # reason to print "I'm not sure" under "what is already working".
         if not question or is_non_answer(answer):
+            continue
+        # An answer that rejected the question's options is not evidence FOR
+        # them. Quoting the pair shows the report asserting a premise its own
+        # evidence declined -- see rejects_the_premise for the live example.
+        # The answer itself is usually fine; it is the pairing that misleads,
+        # so the quote is skipped and the next green answer takes the slot.
+        if rejects_the_premise(answer):
             continue
         # Long answers are trimmed, not summarised -- a paraphrase here would
         # be the report putting words in the founder's mouth on the one page
