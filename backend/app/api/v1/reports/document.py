@@ -994,6 +994,42 @@ def _read_for(facts: Mapping[str, Any], key: str) -> str:
     return line.strip() if isinstance(line, str) else ""
 
 
+#: One card's evidence quote. Long enough to be a real line of the founder's
+#: own, short enough that a dozen cards still read as a report.
+_EVIDENCE_QUOTE_CHARS = 180
+
+
+def _evidence_quote(value: Any) -> str:
+    """The founder's own words under a read -- one quote, not the transcript.
+
+    A dimension holds up to three answers to three different questions, and
+    printing every one of them with its question above it turned Founder DNA
+    into a transcript of the session the founder had just finished: a page of
+    "we asked X, you said Y", which they already knew, instead of a page that
+    told them something.
+
+    The read above the quote is the report's reading of the dimension. This is
+    the one line they can check it against -- and checking takes a quote, not
+    the record.
+
+    The longest answer is the quote. The short ones in a dimension are the bare
+    replies -- "The bridge", "Monday", "Steering alone" -- that mean nothing
+    without the question printed over them, and the long one is where the
+    founder said why. Returns "" when there is nothing quotable, so the caller
+    can fall back to the paired rendering rather than show a read with no
+    evidence under it.
+    """
+    values = value if isinstance(value, (list, tuple)) else [value]
+    answers = [" ".join(str(v).split()) for v in values
+               if isinstance(v, (str, int, float)) and str(v).strip()]
+    if not answers:
+        return ""
+    quote = trim_at_sentence(max(answers, key=len), _EVIDENCE_QUOTE_CHARS)
+    return (f'<div class="fact-evidence">'
+            f'<span class="fact-evidence-k">In your words</span>'
+            f'<p class="fact-quote">&ldquo;{e(quote)}&rdquo;</p></div>')
+
+
 def _asked_and_answered(value: Any, questions: Sequence[str]) -> str:
     """Answers paired with the question each one actually answers.
 
@@ -1074,9 +1110,16 @@ def _facts_html(facts: Mapping[str, Any], skip: Sequence[str] = ()) -> str:
         # line down.
         read = _read_for(facts, key)
         if read:
+            # ONE QUOTE, NOT THE Q&A. The question/answer pairing below exists
+            # for cards with no read, where a bare answer needs the question to
+            # mean anything. Where there IS a read, the read carries the
+            # meaning and repeating the whole exchange under it is what made
+            # this section a transcript.
             body = (f'<p class="fact-read">{e(read)}</p>'
-                    f'<div class="fact-evidence"><span class="fact-evidence-k">'
-                    f'In your words</span>{body}</div>')
+                    + (_evidence_quote(value)
+                       or f'<div class="fact-evidence">'
+                          f'<span class="fact-evidence-k">In your words</span>'
+                          f'{body}</div>'))
         rows.append(f'<div class="fact"><span class="fact-k">{e(label)}</span>'
                     f'<div class="fact-v">{body}</div></div>')
     return f'<div class="facts">{"".join(rows)}</div>' if rows else ""
