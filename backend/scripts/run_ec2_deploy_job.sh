@@ -30,6 +30,12 @@ set -euo pipefail
 JOB="${1:-}"
 IMAGE="${2:-}"
 
+# Required for the ECR login below. ssm_run_job.sh passes it explicitly
+# (`sudo AWS_REGION='...' ...`); under `set -u` an unset value would otherwise
+# fail with a bare "unbound variable" halfway down, which is a worse error than
+# saying so here.
+: "${AWS_REGION:?AWS_REGION is required (ECR login)}"
+
 ENV_FILE="/root/ally-backend-test.env"
 DOCKER_NETWORK="ally-test-net"
 
@@ -106,6 +112,24 @@ echo "db mode    : $DB_MODE"
 echo "image      : $IMAGE"
 echo "command    : ${CMD[*]}"
 echo
+
+# Authenticate to ECR before pulling.
+#
+# This script pulls from a PRIVATE registry and, until now, never logged in --
+# it relied on a token some earlier run happened to leave on the host. ECR
+# tokens last 12 hours, so the whole deploy worked only if another deploy had
+# touched the box recently, and failed at this step otherwise:
+#
+#   pull access denied for .../ally-backend, repository does not exist or may
+#   require 'docker login': denied: Your authorization token has expired.
+#
+# That reads like a missing repository or a permissions problem, which is what
+# makes it expensive: it is neither, and it is not intermittent either -- it is
+# deterministic on the clock. deploy_ec2_runtime.sh already does exactly this
+# before its own pull; this is the same two lines, in the step that runs first.
+registry="${IMAGE%%/*}"
+aws ecr get-login-password --region "$AWS_REGION" \
+    | docker login --username AWS --password-stdin "$registry" >/dev/null
 
 docker pull --quiet "$IMAGE" >/dev/null
 
