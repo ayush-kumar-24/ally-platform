@@ -19,8 +19,10 @@ track a Clarity Score over time, review AI-detected patterns/insights, manage
 daily goals, and book discovery calls with a human coach. Plans range from
 Free to Max, gated by diagnosis volume, team seats, and coaching access.
 
-Stack: FastAPI + SQLAlchemy on Supabase Postgres (backend), Vite + React 19 +
-Tailwind (frontend).
+Stack: FastAPI + SQLAlchemy on PostgreSQL (backend), Vite + React 19 +
+Tailwind (frontend). In production the backend runs in Docker on an AWS EC2
+server (ap-south-1) behind WAF and a load balancer, with the database on AWS
+RDS; Supabase Auth handles sign-in. See `backend/DEPLOY_AWS.md`.
 
 ## Structure
 

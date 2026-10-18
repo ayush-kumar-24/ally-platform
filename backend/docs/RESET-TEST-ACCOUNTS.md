@@ -4,9 +4,12 @@
 Everything here **writes and deletes**. Read the whole page before running any of it.
 
 Context: production runs on **AWS RDS** (see `DEPLOY_AWS.md` — not Supabase, and
-RDS has no SQL console in the AWS web UI). Either connect with `psql`, or run a
-one-off ECS task against the same task definition the deploy uses for
-`alembic upgrade head`.
+RDS has no SQL console in the AWS web UI). Either connect with `psql` from
+inside the VPC, or run it as a one-off job on the production EC2 host over SSM
+— the same route the deploy uses for `alembic upgrade head`
+(`.github/scripts/ssm_run_job.sh` → `backend/scripts/run_ec2_deploy_job.sh`).
+That runner only accepts its whitelisted jobs, so an ad-hoc SQL run needs the
+AWS team (Pranjal / Savitri). ECS was retired in October 2026.
 
 ---
 

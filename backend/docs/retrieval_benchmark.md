@@ -2,6 +2,14 @@
 
 Reproduce with: `python scripts/benchmark_retrieval.py`
 
+> **Status (checked 18 October 2026): these numbers are out of date.** They were
+> measured on the old local **gte-small, `vector(384)`** embeddings against the
+> Supabase database. Embeddings are now **OpenAI `text-embedding-3-small`,
+> 1536-d** (`EMBEDDING_DIMENSION=1536` in `app/core/config.py`) and production
+> runs on **AWS RDS**. The method below still applies; re-run the script against
+> RDS to refresh the figures. Row counts have also grown since (new industry and
+> diagnostic data).
+
 Measured against the live seeded data (`root_causes`, 807 embedded vectors,
 `vector(384)`, cosine / hnsw index `idx_root_causes_embedding`).
 

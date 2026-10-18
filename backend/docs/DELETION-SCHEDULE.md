@@ -5,10 +5,25 @@ nothing is destroyed until a sweep runs and executes it. This is that sweep's
 schedule. It is the one job in this system where "it didn't run" is a
 compliance failure rather than a delay.
 
-## What to create
+**Last checked against the repo and the AWS Phase 1–5 Completion Report: 18
+October 2026.**
 
-One EventBridge Scheduler schedule, the same shape as the task-reminder and
-daily-quote ones, pointing at:
+## What runs it today
+
+Since the move from ECS to EC2 (October 2026) the primary schedule is a
+**systemd timer on the production EC2 host**, not EventBridge. Per the AWS
+team's Phase 1–5 Completion Report it runs **daily at 02:30 UTC**
+(`Persistent=false`) through the shared job runner `/usr/local/sbin/ally-run-job`.
+The old ECS Scheduler job `ally-account-deletion-daily` was deleted with the
+rest of ECS. The timer unit lives on the host, not in this repository — ask the
+AWS team (Pranjal / Savitri) to change it.
+
+`.github/workflows/internal-job-sweeps.yml` still calls the same endpoint daily
+at `20 19 * * *` UTC as a backstop (see below). Running both is safe.
+
+## What it calls
+
+Whatever schedules it, the sweep is one call:
 
 ```
 POST https://<api-host>/api/v1/internal/jobs/process-deletions
@@ -16,18 +31,12 @@ Header: X-Internal-Secret: <INTERNAL_JOB_SECRET>
 ```
 
 Once a day is enough — the sweep only ever acts on founders whose 30-day window
-has **already** closed, so a more frequent schedule buys nothing. Timezone
-`Asia/Kolkata`:
+has **already** closed, so a more frequent schedule buys nothing.
 
-```
-cron(50 0 * * ? *)
-```
+*History:* this page originally asked for an EventBridge Scheduler rule at
+00:50 IST (`cron(20 19 * * ? *)` UTC). The EC2 timer at 02:30 UTC replaced it.
 
-or, in UTC, `cron(20 19 * * ? *)`. 00:50 IST: after the quote job at 00:05, and
-at an hour when a mistake is noticed by the morning rather than during the
-working day.
-
-## Why this needs to move off GitHub Actions
+## Why GitHub Actions alone is not enough
 
 It is in `.github/workflows/internal-job-sweeps.yml` today and that is not good
 enough, for two independent reasons.
@@ -91,7 +100,7 @@ sweep, exactly one per run, the counts as top-level JSON fields, and the
 executor no longer claiming the sweep's name.
 
 The endpoint also returns the same counts plus a per-founder breakdown, for
-anyone calling it by hand — EventBridge records no response body anywhere,
+anyone calling it by hand — the schedulers record no response body anywhere,
 which is why the log line and not the response is what the alarms read.
 
 ### Alarms
