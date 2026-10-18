@@ -551,12 +551,16 @@ class TemplateNarrator:
         # retold rather than pasted -- but the template narrator cannot rewrite,
         # only select. So it says what it can stand behind: which root causes
         # these steps address. The LLM narrator does the fuller job.
+        # The pattern is NOT named again here. It has its own section, with a
+        # heading that names it and a trail that shows how it was reached, and
+        # restating it in the line above the steps made it the fifth appearance
+        # of the same phrase in one document.
         causes = s.get("root_causes") or []
         if not causes:
             return ""
         lead = {"Auditor": "These steps are for",
                 "Validator": "These steps come from"}.get(tone.persona, "These steps are for")
-        return f"{lead} what your answers pointed to: " + ", ".join(causes) + "."
+        return f"{lead} the pattern your answers pointed to."
 
     def _acknowledgement(self, s, tone):
         # Founder-facing copy that FOLLOWS the distress protocol -- it never quotes it.

@@ -646,8 +646,13 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
         steps.append(("The link to you",
                       "The same pattern showed up across answers that were not about "
                       "the same topic."))
+    # NAMED ONCE. The heading two inches above this trail already says
+    # "What looks like it is in your way: <label>", and repeating the label
+    # here was one of five appearances of the same phrase across the document
+    # -- honesty read back as padding. The status sentence stays: that is the
+    # caveat, not the repetition.
     steps.append(("What we think it is",
-                  f"One thing explains most of the rest: {label}."
+                  "The pattern named above explains most of the rest."
                   + (f" This one is {status_words(status)}." if status else "")))
 
     trail = "".join(
@@ -655,14 +660,20 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
         f'<p><b>{e(title)}</b> &mdash; {e(text)}</p></div>'
         for i, (title, text) in enumerate(steps, start=1)
     )
+    # THE OTHERS, NOT THE LEAD. This grid is headed "What else pointed the same
+    # way" and its first card was the primary finding again, labelled "the main
+    # one" -- the heading of the section it sits inside. A founder read the same
+    # phrase as the headline, in the trail, and then in a grid of alternatives.
+    # When there is no second cause the grid is dropped entirely rather than
+    # printed with one card restating the lead.
     cards = "".join(
         f'<div class="cause"><span class="cause-cat">'
         f'{e(c.get("category") or "Pattern")}</span>'
         f'<span class="cause-name">{e(c.get("label") or c.get("name"))}</span>'
         f'<span class="cause-conf">'
         f'{e(status_words(c.get("confirmation_status")) or "not tested yet")}'
-        f' &middot; {"the main one" if i == 0 else "also showed up"}</span></div>'
-        for i, c in enumerate(causes[:3])
+        f' &middot; also showed up</span></div>'
+        for c in causes[1:4]
     )
     strength = "High" if conf >= 75 else ("Moderate" if conf >= 50 else "Early")
     lead = _paras(sec.prose) if sec is not None and sec.prose else ""
