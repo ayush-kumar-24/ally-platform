@@ -7,7 +7,13 @@ directory holds what generates them.
 b1/  industries 1-5    agritech, automotive, fintech, beauty_personal_care, proptech
 b2/  industries 6-10   consumer_electronics, ecommerce_d2c, edtech, cleantech_energy, media_entertainment
 b3/  industries 11-15  fashion_apparel, foodtech, gaming, healthtech, travel_hospitality
+b4/  industries 16-20  hrtech, trade_import_export, manufacturing, saas, legaltech
+b5/  industries 21-25  logistics, adtech_marketing, ngo, pharma_biotech, services
+b6/  industries 26-30  retail, sports_fitness, telecom, textiles, transport_delivery
 ```
+
+All six batches (30 industries) are here and all are loaded in production —
+see `../../../docs/INDUSTRY-SEEDING-ORDER.md`. (Checked 18 October 2026.)
 
 Each batch directory has:
 
@@ -31,8 +37,9 @@ would have survived only as generated SQL: loadable, but not amendable and not
 reviewable as prose. Rewording a question would have meant editing 810 INSERT
 statements by hand.
 
-All three batches were regenerated from these files and diffed against the
-committed SQL before this was added. All three are byte-identical, so what is
+Batches 1–3 were regenerated from these files and diffed against the
+committed SQL before this was added; batches 4–6 were generated from here from
+the start. Batches 1–3 were byte-identical, so what is
 here is genuinely the source of what ships.
 
 ## The question language standard

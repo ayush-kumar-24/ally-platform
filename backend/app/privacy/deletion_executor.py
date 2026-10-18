@@ -134,6 +134,10 @@ _SCRUB_SQL: dict[str, str] = {
 # itself maintains.
 _RETAIN_AS_IS: tuple[str, ...] = (
     "payments", "coupon_redemptions", "data_deletion_requests",
+    # An AWS Marketplace licence the founder linked: billing identity (AWS
+    # account id + licence ARN), needed to reconcile what AWS bills. Holds no
+    # name, email or content.
+    "aws_marketplace_customers",
     "founder_data_keys",          # crypto-shredded below (tombstones, no key material)
     "pending_object_deletions",   # drained below
 )

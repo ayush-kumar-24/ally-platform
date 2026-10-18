@@ -143,6 +143,13 @@ export default defineConfig({
         target: process.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
+      // The dev twin of vercel.json's AWS Marketplace rewrite: AWS form-POSTs
+      // the buyer here, and only the API can read a form body.
+      '/aws-marketplace/register': {
+        target: process.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        rewrite: () => '/api/v1/aws-marketplace/register',
+      },
     },
   },
 })

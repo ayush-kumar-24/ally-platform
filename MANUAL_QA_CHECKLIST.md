@@ -3,16 +3,23 @@
 Release-candidate pass. Every item below was verified programmatically; this sheet is for
 confirming it by hand, and for catching what automation cannot judge (copy, feel, layout).
 
+> **Checked against the repo on 18 October 2026.** This was written for the September
+> release candidate. Setup commands are now repo-relative. Sign-in in the current
+> frontend is Supabase email + password or an emailed one-time code (no Google button),
+> and the test accounts below are local dev seeds — they do not exist in production.
+
 ---
 
 ## 0. Setup
 
+From the repository root (each in its own terminal):
+
 ```bash
-python "C:/Users/ayush/OneDrive/Desktop/Claude Code/Ally-Platform/ally-platform/backend/scripts/run_dev.py" --port 8001
+cd backend && python scripts/run_dev.py --port 8001
 ```
 
 ```bash
-cd "C:/Users/ayush/OneDrive/Desktop/Claude Code/Ally-Platform/ally-platform/frontend" && npm run dev
+cd frontend && npm run dev
 ```
 
 Backend `http://127.0.0.1:8001` · Frontend `http://localhost:5173`
@@ -34,7 +41,7 @@ Backend `http://127.0.0.1:8001` · Frontend `http://localhost:5173`
 | Check | API | Expect | DB | Failure modes |
 |---|---|---|---|---|
 | Landing renders, no console errors | — | Hero, pipeline rail, pricing | — | Font flash; rail overflow <1024px |
-| Google login | `POST /auth/session` | 200 `{access_token, refresh_token, founder, provisioned:true}` | `founders` row created on first login | `provisioned:false` ⇒ no founder row ⇒ everything downstream 404s |
+| Sign in (password or email code) | `POST /auth/session` | 200 `{access_token, refresh_token, founder, provisioned:true}` | `founders` row created on first login | `provisioned:false` ⇒ no founder row ⇒ everything downstream 404s |
 | Session survives reload | `POST /auth/resume` | 200, new token pair | old refresh jti revoked | Rotation means a refresh token works **once** |
 | Profile loads real data | `GET /profile` | Your name/email — **never** "Ayush Sharma" or "Rahul Varma" | — | *Regression #6/#7 — check carefully* |
 | Edit → Save | `PATCH /profile` | 200; toast "Profile saved ✓" | `founders.full_name`, `linkedin_url` | *Was a no-op (#8). Reload and confirm it stuck.* |

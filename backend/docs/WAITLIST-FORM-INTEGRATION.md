@@ -107,10 +107,13 @@ limit is what actually has to carry the abuse-prevention job in that case.
 
 ## Before it will work at all: CORS
 
-The browser calls this cross-origin, so `CORS_ORIGINS` on the ECS task
-definition must contain the waitlist site's exact origin
+The browser calls this cross-origin, so `CORS_ORIGINS` in the backend's
+production environment must contain the waitlist site's exact origin
 (`https://join.goxlally.ai`, plus any preview domain the form is tested from).
-It is an operator-set variable on the task definition, not a repo default --
+Since the October 2026 move to EC2 that environment is the env file on the
+EC2 host (`/root/ally-backend-test.env`, see
+`backend/scripts/run_ec2_deploy_job.sh`), not an ECS task definition. It is an
+operator-set variable, not a repo default --
 `app/core/cors.py` reads it and `allow_credentials=True`, so a wildcard is not
 an option.
 

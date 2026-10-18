@@ -48,6 +48,18 @@ class CreditService:
             return None
         return self.repository.start_plan_period(user_id, allowance, self._now())
 
+    def ensure_plan_period(self, user_id: int, allowance: int):
+        """Like `start_plan_period`, but a no-op for an account that already has
+        a period. Safe to call on every request; see the repository docstring.
+
+        For plan paths that are not a grant event -- a tier held in place rather
+        than bought -- where the question is "does this founder have a period at
+        all", asked over and over.
+        """
+        if allowance <= 0:
+            return None
+        return self.repository.ensure_plan_period(user_id, allowance, self._now())
+
     def adjust(self, user_id: int, *, admin_id: int, operation: CreditOperation,
                amount: int, reason: str) -> CreditTransaction:
         """Apply a credit operation. Returns the ledger row (which carries the
