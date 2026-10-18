@@ -407,6 +407,15 @@ body.guided #v-welcome.j-stage{display:flex;align-items:center;justify-content:c
 .wc-cta-row{display:flex;justify-content:center;margin-top:26px;opacity:0;animation:wcIn .6s var(--primary) .86s forwards}
 #v-welcome .wc-cta{padding:16px 38px;font-size:17px;border-radius:999px;gap:6px}
 #v-welcome .wc-cta svg{width:19px;height:19px}
+/* On a phone the journey runs well past one screen, so the button stays on
+   screen at the bottom, centred -- the way the old fixed bar did -- rather than
+   waiting below the fold. Fixed, not sticky: body is its own (unscrolled)
+   scroll box here (overflow-x:hidden), so sticky would never engage. */
+@media(max-width:680px){
+  .wc-cta-row{position:fixed;left:0;right:0;bottom:16px;z-index:100;margin:0;pointer-events:none}
+  #v-welcome .wc-cta{pointer-events:auto;box-shadow:0 14px 30px -10px rgba(6,35,26,.55)}
+  html body.guided #v-welcome.j-stage{padding-bottom:104px}   /* beats the short-screen tiers below */
+}
 /* ---- "open this on a laptop" — said once, quietly, before they start ---- */
 .wc-device{display:inline-flex;align-items:center;justify-content:center;gap:9px;margin:14px auto 0;font-size:12px;line-height:1.45;color:var(--on-dark-muted);opacity:0;animation:wcIn .6s var(--primary) .74s forwards}
 .wc-device-ic{display:grid;place-items:center;flex-shrink:0;color:var(--emerald-bright)}
