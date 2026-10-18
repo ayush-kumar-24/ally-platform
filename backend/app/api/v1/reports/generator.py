@@ -772,8 +772,16 @@ class ReportNarrativeGenerator:
             # per-line intervention_id is dropped: these facts are rendered to
             # the founder as label/value rows, and an intervention id is
             # reasoning bookkeeping, not a finding about their business.
+            # `from_your_answers` rather than the id itself: a line with no
+            # library row behind it was written FROM this founder's answers
+            # (recommendation_llm, the action-plan balancer), and the document
+            # leads with those -- see document._three_steps. The flag carries
+            # that one bit without putting an intervention id on a founder's
+            # page, and a bool is skipped by the fact renderer, so it cannot
+            # surface as a row of its own.
             def _capped(items):
-                return [{"next_actions": g["next_actions"], "priority": g["priority"]}
+                return [{"next_actions": g["next_actions"], "priority": g["priority"],
+                         "from_your_answers": not g["intervention_id"]}
                         for g in capped_action_lines(items)]
 
             confirm = _capped(p.confirm_actions)

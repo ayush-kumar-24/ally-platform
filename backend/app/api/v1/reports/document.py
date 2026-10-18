@@ -771,6 +771,38 @@ def _plan_lines(narrative) -> tuple[list[str], list[str]]:
     return lines("confirm_actions"), lines("solve_actions")
 
 
+def _answer_derived(narrative) -> frozenset[str]:
+    """The plan lines written from this founder's own answers.
+
+    A line with no reviewed library row behind it was authored for this session
+    -- by the recommendation gap-filler or the action-plan balancer -- and the
+    generator marks its group `from_your_answers`.
+
+    Those are the lines a founder recognises. The engine ranks every line by
+    the rank of the root cause it serves, which is right for CAUSES and wrong
+    for this page: the curated library covers the top-ranked causes, so the
+    authored lines serve the lower-ranked ones and sort underneath. Live that
+    put "Fix three daily anchors" and "Protect the first hour from messages" in
+    round one, and "stop writing new spec versions until five owners have used
+    the current one", "assign compliance to a named person by Friday" and "zero
+    hours on the financial model until ten shop visits" in round two, under
+    "Once those come back".
+
+    An older report whose snapshot predates the flag marks nothing, and keeps
+    the order it already had rather than being reshuffled on a guess.
+    """
+    facts = _facts(narrative, "priority_actions")
+    out: set[str] = set()
+    for key in ("confirm_actions", "solve_actions"):
+        for entry in (facts.get(key) or []):
+            if not isinstance(entry, Mapping) or not entry.get("from_your_answers"):
+                continue
+            for step in (entry.get("next_actions") or []):
+                if (text := str(step).strip()):
+                    out.add(text)
+    return frozenset(out)
+
+
 def _action_rows(items: Sequence[str], start: int, impact: str, tag_class: str) -> str:
     return "".join(
         f'<div class="action"><span class="action-num">{i}</span>'
@@ -793,8 +825,22 @@ STEPS_SHOWN = 3
 _CONFIRM_IN_STEPS = 2
 
 
+def _specific_first(lines: Sequence[str], specific: frozenset[str]) -> list[str]:
+    """Answer-derived lines ahead of library ones, order preserved within each.
+
+    Stable on purpose: this only lifts the lines that came from the founder's
+    own answers above the curated ones. It does not re-rank either group, so
+    the engine's priority ordering still decides everything else.
+    """
+    if not specific:
+        return list(lines)
+    return ([l for l in lines if l in specific]
+            + [l for l in lines if l not in specific])
+
+
 def _three_steps(
-    confirm: Sequence[str], solve: Sequence[str]
+    confirm: Sequence[str], solve: Sequence[str],
+    specific: frozenset[str] = frozenset(),
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Split the plan into the three numbered steps and the follow-on lines.
 
@@ -805,6 +851,8 @@ def _three_steps(
 
     Returns (headline, rest) as (line, kind) pairs where kind is Confirm/Solve.
     """
+    confirm = _specific_first(confirm, specific)
+    solve = _specific_first(solve, specific)
     tagged = [(line, "Confirm") for line in confirm] + [(line, "Solve") for line in solve]
     if not tagged:
         return [], []
@@ -857,7 +905,7 @@ def _actions(narrative, actions: Sequence[Mapping[str, Any]]) -> str:
     """
     confirm, solve = _plan_lines(narrative)
     if confirm or solve:
-        headline, rest = _three_steps(confirm, solve)
+        headline, rest = _three_steps(confirm, solve, _answer_derived(narrative))
         parts = [_step_rows(headline)]
         if rest:
             rows = "".join(f"<li>{e(line)}</li>" for line, _kind in rest)
@@ -1408,7 +1456,11 @@ def build_report_document(
     # predates the plan, so an older report keeps its roadmap rather than
     # losing the section.
     confirm_lines, solve_lines = _plan_lines(narrative)
-    scheduled = (confirm_lines + solve_lines) or steps
+    # Same order the numbered steps use, so Week 1 holds the same three lines
+    # the page just called the first moves.
+    _specific = _answer_derived(narrative)
+    scheduled = (_specific_first(confirm_lines, _specific)
+                 + _specific_first(solve_lines, _specific)) or steps
 
     stats: list[tuple[str, str]] = []
     if scheduled:
