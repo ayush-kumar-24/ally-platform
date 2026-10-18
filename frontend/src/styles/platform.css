@@ -767,6 +767,13 @@ body.sb-collapsed .sb-toggle .ic{transform:rotate(180deg)}
 .s-st.wait{color:#4d6557}
 .scan-c .s-bar{height:3px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
 .scan-c .s-bar i{display:block;height:100%;background:#10B981;width:0;transition:width .8s cubic-bezier(.22,1,.3,1)}
+/* Indeterminate: the server reports no per-dimension progress during the wait,
+   so this travels rather than filling to a percentage it cannot know. */
+.scan-c .s-bar i.s-wave{width:45%;transition:none;animation:s-wave-slide 1.9s ease-in-out infinite}
+@keyframes s-wave-slide{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+@media (prefers-reduced-motion: reduce){
+  .scan-c .s-bar i.s-wave{width:100%;animation:none;transform:none;opacity:.45}
+}
 .tl{display:flex;flex-direction:column;gap:2px}
 .tl-i{display:flex;gap:12px;padding:5px 0}
 .tl-rail{display:flex;flex-direction:column;align-items:center;flex-shrink:0}
@@ -778,19 +785,6 @@ body.sb-collapsed .sb-toggle .ic{transform:rotate(180deg)}
 .tl-t{font-size:12.5px;color:#7d9488;line-height:1.4;padding-bottom:6px}
 .tl-i.done .tl-t{color:#a7c0b4}
 .tl-i.now .tl-t{color:#fff;font-weight:500}
-.conf-evo{margin-top:4px}
-.conf-evo .ce-big{font-family:var(--display-tight);font-size:40px;font-weight:800;color:#fff;line-height:1;font-variant-numeric:tabular-nums}
-.conf-evo .ce-big .u{font-size:16px;color:#34d399}
-.conf-evo .ce-track{height:8px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin:12px 0 8px}
-.conf-evo .ce-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#10B981,#A8D94A);width:0;transition:width 1.4s cubic-bezier(.22,1,.3,1)}
-/* Indeterminate variant: the diagnosis wait has no percentage to report, so the
-   bar shows that work is happening without quoting a number. */
-.conf-evo .ce-fill.ce-indeterminate{width:40%;transition:none;animation:ce-slide 1.6s ease-in-out infinite}
-@keyframes ce-slide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
-@media (prefers-reduced-motion: reduce){
-  .conf-evo .ce-fill.ce-indeterminate{width:100%;animation:none;transform:none;opacity:.55}
-}
-.conf-evo .ce-note{font-size:11.5px;color:#7d9488}
 .think-cta{text-align:center;margin-top:26px}
 
 /* ==================== REPORT ==================== */

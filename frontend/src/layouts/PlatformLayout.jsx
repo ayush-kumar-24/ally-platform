@@ -64,6 +64,11 @@ const ROUTE_EYE = {
      The '/app/business-dna' route below reads 'Business' for the same reason
      in reverse: it is where the finished DNA is READ, not built. */
   '/app/diagnosis': 'Business DNA',
+  /* Without an entry here the eyebrow falls back to currentLabel -- which is
+     what the <h1> below already prints -- so the page rendered "ALLY IS
+     THINKING" directly above "Ally is thinking". Every route whose heading is
+     its own route label needs its own eyebrow or it says the same thing twice. */
+  '/app/thinking': 'Last step',
   '/app/founder-dna': 'Founder first',
   '/app/vision': 'Long-term',
   '/app/business-dna': 'Business',
