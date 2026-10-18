@@ -20,32 +20,34 @@ from typing import Any, Callable, Protocol
 from app.api.v1.reports.plain_words import (
     HOW_TO_WRITE, band_words, plain_slots,
 )
+from app.api.v1.reports.trimming import (
+    first_thought, normalise, sentence_ends, trim_at_sentence,
+)
 
 
 _QUOTE_MAX_CHARS = 160
 
 
 def _shorten(text: str, limit: int = _QUOTE_MAX_CHARS) -> str:
-    """One short line out of a founder's answer.
+    """One short line out of a founder's answer, for a pull-quote.
 
     Founders type paragraphs into these boxes, and this narrator quotes them
     verbatim into a lead paragraph -- which is how the hero ends up a wall of
-    text. Prefer the first sentence, because a first sentence is a whole
-    thought and cutting mid-clause reads as a bug; fall back to a word-boundary
-    cut only when that sentence is itself longer than the limit.
+    text. The first sentence is the whole of it here: a vision or purpose quote
+    is read as a quote, and the founder's opening line is the line they would
+    have chosen.
+
+    For a dimension CARD, where the quote carries the content rather than
+    opening it, use `first_thought` instead -- a first sentence there can be a
+    bare "Farhan." with the substance in the second.
     """
-    text = " ".join((text or "").split())
+    text = normalise(text)
     if not text:
         return ""
-    # Earliest terminator, not the first one in some fixed order: scanning
-    # "." before "!" would return the second sentence of "Ship it! Then rest."
-    ends = [i for stop in (". ", "! ", "? ") if (i := text.find(stop)) != -1]
-    if ends and min(ends) + 2 <= limit:
-        return text[: min(ends) + 1]
-    if len(text) <= limit:
-        return text
-    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
-    return f"{cut}\u2026"
+    ends = sentence_ends(text)
+    if ends and ends[0] <= limit:
+        return text[: ends[0]]
+    return trim_at_sentence(text, limit)
 
 
 def _is_question(text: str) -> bool:
@@ -183,7 +185,7 @@ class TemplateNarrator:
         """
         out: dict[str, str] = {}
         for key, value in dimensions.items():
-            text = _shorten(_answer_text(value), _DIMENSION_SUMMARY_CHARS)
+            text = first_thought(_answer_text(value), _DIMENSION_SUMMARY_CHARS)
             if text:
                 out[key] = text
         return out
@@ -273,7 +275,8 @@ class TemplateNarrator:
             )
         blind_spots = s.get("strengths_blind_spots")
         if blind_spots and not _is_question(blind_spots[0]):
-            parts.append("A pattern worth naming: " + _shorten(blind_spots[0]))
+            parts.append("A pattern worth naming: "
+                         + first_thought(blind_spots[0], _QUOTE_MAX_CHARS))
         # purpose_mission gets the same one-line treatment as vision (both are
         # "why this matters" statements); the other 5 phase-2 dimensions stay
         # card-only here, same as origin/stress_response/communication_
@@ -433,9 +436,10 @@ class TemplateNarrator:
         # problem is not what they said it was, on template logic alone.
         stated = (s.get("stated_symptom") or "").strip()
         if stated:
-            quoted = " ".join(stated.split())
-            if len(quoted) > 300:  # keep the quote a quote, not a paragraph
-                quoted = quoted[:297].rstrip() + "..."
+            # Keep the quote a quote, not a paragraph -- and end it where the
+            # founder ended a sentence, so a trimmed quote does not read as a
+            # founder who trailed off mid-clause.
+            quoted = trim_at_sentence(stated, 300)
             # Founders end the sentence themselves more often than not, and
             # closing the wrapper with its own full stop then renders as
             # `...know enough yet.".` -- so the outer stop is added only when
@@ -695,7 +699,7 @@ class LLMSectionNarrator:
         for key, original in material.items():
             summary = parsed.get(key)
             summary = " ".join(summary.split()) if isinstance(summary, str) else ""
-            out[key] = _shorten(summary or original, _DIMENSION_SUMMARY_CHARS)
+            out[key] = first_thought(summary or original, _DIMENSION_SUMMARY_CHARS)
         return out
 
     @staticmethod

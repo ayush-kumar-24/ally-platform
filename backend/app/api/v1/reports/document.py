@@ -28,6 +28,7 @@ from app.api.v1.reports.non_answers import is_non_answer, rejects_the_premise
 from app.api.v1.reports.plain_words import (
     band_words, confidence_words, fact_label, status_words,
 )
+from app.api.v1.reports.trimming import trim_at_sentence
 
 # --- band thresholds ---------------------------------------------------------
 # Shared by every bar and chip so a 42 is the same colour wherever it appears.
@@ -577,8 +578,7 @@ def _working(strengths: Sequence[Mapping[str, Any]]) -> str:
         # Long answers are trimmed, not summarised -- a paraphrase here would
         # be the report putting words in the founder's mouth on the one page
         # that is meant to be purely their own.
-        if len(answer) > 400:
-            answer = answer[:400].rsplit(" ", 1)[0] + "\u2026"
+        answer = trim_at_sentence(answer, 400)
         cat_html = (f'<span class="quote-cat">{e(category)}</span>' if category else "")
         quotes.append(
             f'<div class="quote quote-good">{cat_html}'
@@ -632,8 +632,7 @@ def _root_cause(narrative, causes: Sequence[Mapping[str, Any]],
     steps: list[tuple[str, str]] = []
     if stated:
         # The founder's own framing, trimmed -- their words open the trail.
-        steps.append(("What you described", stated[:240].rstrip() +
-                      ("…" if len(stated) > 240 else "")))
+        steps.append(("What you described", trim_at_sentence(stated, 240)))
     if strongest:
         names = ", ".join(str(p.get("pillar_name")) for p in strongest)
         steps.append(("What we ruled out",

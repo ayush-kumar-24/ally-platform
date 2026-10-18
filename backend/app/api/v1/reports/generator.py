@@ -25,6 +25,7 @@ from typing import Any
 from app.api.v1.reports.narrator import SectionNarrator, TemplateNarrator, ToneGuidance
 from app.core.logger import logger
 from app.api.v1.reports.payload import ReportPayload
+from app.api.v1.reports.trimming import trim_at_sentence
 from app.api.v1.reports.variants import ReportVariant, select_variant
 
 #: Section headings, in the founder's words. The KEYS are the narrative's
@@ -145,18 +146,17 @@ def _trim_each(value):
     "Steering alone Hiring for the Chakan plant in 2023." and, worse, dropped
     whichever answers fell past the cut entirely.
 
-    Cut on a word boundary: a card ending mid-word reads as a bug rather than
-    as a trim.
+    Cut on a sentence boundary where the answer offers one, and on a word
+    boundary with an ellipsis otherwise: a card ending mid-word reads as a bug,
+    and a card ending mid-clause on a full stop reads as a finished thought the
+    founder never had.
     """
     values = value if isinstance(value, (list, tuple)) else [value]
     out = []
     for item in values:
         if not isinstance(item, str) or not item.strip():
             continue
-        text = " ".join(item.split())
-        if len(text) > _ANSWER_CHARS:
-            text = text[:_ANSWER_CHARS].rsplit(" ", 1)[0] + "\u2026"
-        out.append(text)
+        out.append(trim_at_sentence(item, _ANSWER_CHARS))
     return out
 
 
