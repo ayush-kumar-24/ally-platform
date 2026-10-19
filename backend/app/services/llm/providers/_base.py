@@ -16,6 +16,8 @@ Boundary rules:
 
 from __future__ import annotations
 
+import dataclasses
+
 import abc
 import asyncio
 import time
@@ -45,6 +47,19 @@ class _HttpResult:
 
 def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 2)
+
+
+def _attach_attempts(exc: Exception, attempts: int, wasted: int) -> Exception:
+    """Carry the attempt counts out on the exception.
+
+    A failed call still has to reach the log with its counts, and the telemetry
+    wrapper only ever sees the exception. Set as attributes rather than
+    constructor arguments so every existing `raise LLMProviderError(...)` in the
+    codebase keeps working untouched.
+    """
+    exc.attempts = attempts          # type: ignore[attr-defined]
+    exc.wasted_attempts = wasted     # type: ignore[attr-defined]
+    return exc
 
 
 def parse_retry_after(value: str | None) -> float | None:
@@ -93,13 +108,22 @@ class BaseHTTPLLMProvider(LLMProvider):
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         payload = self._build_payload(request)
-        data = await self._post_with_retries(self._endpoint(), self._headers(), payload)
+        data, attempts, wasted = await self._post_with_retries(
+            self._endpoint(), self._headers(), payload)
         try:
-            return self._parse(data, request)
+            response = self._parse(data, request)
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise LLMProviderError(
-                f"{self.name}: response missing expected fields"
+            # The vendor answered and we were billed; we just cannot read it.
+            # Counted as wasted so the one reply we paid for and dropped is not
+            # invisible in spend reporting.
+            raise _attach_attempts(
+                LLMProviderError(f"{self.name}: response missing expected fields"),
+                attempts, wasted + 1,
             ) from exc
+        # Carried on the response rather than logged here: the telemetry wrapper
+        # owns the log row, and it sits outside this loop, so the count has to
+        # travel to it.
+        return dataclasses.replace(response, attempts=attempts, wasted_attempts=wasted)
 
     # --- Vendor hooks (implemented by subclasses) -------------------------
 
@@ -117,8 +141,20 @@ class BaseHTTPLLMProvider(LLMProvider):
 
     # --- Resilient request loop -------------------------------------------
 
-    async def _post_with_retries(self, url: str, headers: dict, payload: dict) -> dict:
+    async def _post_with_retries(
+        self, url: str, headers: dict, payload: dict
+    ) -> tuple[dict, int, int]:
+        """The reply, how many requests it took, and how many we paid for twice.
+
+        The third number is the point of the tuple. A retry after a timeout, a
+        429 or a 5xx costs nothing -- the vendor processed no tokens. A retry
+        after a 200 with a body we could not parse is different: that prompt was
+        read, that answer was generated, and we were billed for both before
+        throwing it away. Those are the only retries that show up on the bill,
+        and until now nothing anywhere counted them.
+        """
         last: Exception | None = None
+        wasted = 0
         for attempt in range(1, self.max_retries + 2):
             start = time.perf_counter()
             try:
@@ -143,6 +179,10 @@ class BaseHTTPLLMProvider(LLMProvider):
                 # 4xx (auth, bad request) is not retryable.
                 raise LLMProviderError(f"{self.name}: HTTP {status} {result.text[:200]}")
             if result.json is None:
+                # A 2xx with an unreadable body. The vendor did the work and
+                # billed for it, so this attempt counts against us even though
+                # we got nothing we can use.
+                wasted += 1
                 last = LLMProviderError(f"{self.name}: non-JSON response")
                 self._log_retry("malformed_json", attempt, status, start)
                 if attempt > self.max_retries:
@@ -153,12 +193,16 @@ class BaseHTTPLLMProvider(LLMProvider):
             logger.info(
                 "llm provider request ok",
                 extra={"provider": self.name, "model": self.model,
-                       "status": status, "latency_ms": _ms(start)},
+                       "status": status, "latency_ms": _ms(start),
+                       "attempts": attempt, "wasted_attempts": wasted},
             )
-            return result.json
+            return result.json, attempt, wasted
 
-        raise LLMProviderError(
-            f"{self.name}: request failed after {self.max_retries + 1} attempts: {last}"
+        raise _attach_attempts(
+            LLMProviderError(
+                f"{self.name}: request failed after {self.max_retries + 1} attempts: {last}"
+            ),
+            self.max_retries + 1, wasted,
         )
 
     async def _send(self, url: str, headers: dict, payload: dict) -> _HttpResult:

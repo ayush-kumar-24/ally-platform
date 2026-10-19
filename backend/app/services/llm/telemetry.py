@@ -107,10 +107,18 @@ class LoggingLLMProvider(LLMProvider):
         try:
             response = await self._inner.generate(request)
         except LLMProviderError as exc:
-            self._log(status="error", latency_ms=self._ms(start), error=str(exc)[:500])
+            # A failed call used to be logged with no attempt count at all, so a
+            # call that sent the same prompt four times and gave up looked
+            # exactly like one that failed to connect once. The provider carries
+            # the counts out on the exception -- see _base._attach_attempts.
+            self._log(status="error", latency_ms=self._ms(start), error=str(exc)[:500],
+                      attempts=getattr(exc, "attempts", None),
+                      wasted_attempts=getattr(exc, "wasted_attempts", None))
             raise
         except Exception as exc:  # unexpected -- still record before re-raising
-            self._log(status="error", latency_ms=self._ms(start), error=repr(exc)[:500])
+            self._log(status="error", latency_ms=self._ms(start), error=repr(exc)[:500],
+                      attempts=getattr(exc, "attempts", None),
+                      wasted_attempts=getattr(exc, "wasted_attempts", None))
             raise
         self._log(
             status="ok",
@@ -119,6 +127,11 @@ class LoggingLLMProvider(LLMProvider):
             output_tokens=response.usage.output_tokens,
             cache_write_tokens=response.usage.cache_write_tokens,
             cache_read_tokens=response.usage.cache_read_tokens,
+            # A successful call can still have paid for earlier tries. Taken
+            # from the response rather than counted here, because the retry loop
+            # this wrapper measures runs one layer below it.
+            attempts=getattr(response, "attempts", None),
+            wasted_attempts=getattr(response, "wasted_attempts", None),
         )
         return response
 
@@ -127,7 +140,8 @@ class LoggingLLMProvider(LLMProvider):
         return int(round((time.perf_counter() - start) * 1000))
 
     def _log(self, *, status, latency_ms, input_tokens=None, output_tokens=None,
-             cache_write_tokens=None, cache_read_tokens=None, error=None):
+             cache_write_tokens=None, cache_read_tokens=None, error=None,
+             attempts=None, wasted_attempts=None):
         row = LLMCallLog(
             task=self._task,
             provider=self._provider,
@@ -137,6 +151,8 @@ class LoggingLLMProvider(LLMProvider):
             output_tokens=output_tokens,
             cache_write_tokens=cache_write_tokens,
             cache_read_tokens=cache_read_tokens,
+            attempts=attempts,
+            wasted_attempts=wasted_attempts,
             latency_ms=latency_ms,
             estimated_cost_usd=(
                 estimate_cost(self._model_id, input_tokens, output_tokens,

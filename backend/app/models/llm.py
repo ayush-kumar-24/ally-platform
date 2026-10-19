@@ -52,6 +52,22 @@ class LLMCallLog(Base):
     # three, not input_tokens alone.
     cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
+    # HOW MANY TIMES WE ACTUALLY SENT THIS PROMPT.
+    #
+    # One call can send it up to four times: the retry loop lives inside the
+    # provider and the telemetry wrapper sits outside it, so this table recorded
+    # one row -- and one call's tokens -- no matter how many attempts were made
+    # and paid for. Spend reporting read that as the whole bill.
+    #
+    # `attempts` is every HTTP request. `wasted_attempts` is the subset the
+    # vendor answered with a 200 and a body we could not use: billed, generated,
+    # thrown away. A retry after a timeout, a 429 or a 5xx processed nothing and
+    # is deliberately NOT counted, because it costs nothing.
+    #
+    # NULL on rows written before this existed -- not 0, which would claim we
+    # measured one attempt rather than that we never looked.
+    attempts: Mapped[int | None] = mapped_column(Integer)
+    wasted_attempts: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6))
     founder_id: Mapped[int | None] = mapped_column(Integer, index=True)

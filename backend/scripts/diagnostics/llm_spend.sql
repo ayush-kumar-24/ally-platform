@@ -65,12 +65,38 @@ FROM per_session;
 
 \echo ''
 \echo '=== 4. Failures we are paying for =========================='
-\echo '(Retries and errors are pure waste. Worth fixing before'
-\echo ' optimising anything else.)'
+\echo '(A failed call has no cost recorded against it -- we are not'
+\echo ' told the tokens -- so read the COUNT here, not the dollars.)'
 
 SELECT status, count(*) AS calls,
        round(sum(estimated_cost_usd)::numeric, 2) AS usd
 FROM llm_call_log GROUP BY 1 ORDER BY calls DESC;
+
+\echo ''
+\echo '=== 4b. Retries: how often we sent the same prompt twice ===='
+\echo '(attempts counts every send. wasted counts the ones the'
+\echo ' vendor answered with something unreadable -- generated,'
+\echo ' billed, thrown away. A retry after a timeout, a 429 or a'
+\echo ' 500 processed nothing and is NOT counted as wasted.'
+\echo ''
+\echo ' NULL attempts = logged before we started counting, not zero.'
+\echo ' If every row is NULL, nothing has run since the deploy.)'
+
+SELECT task,
+       count(*)                                        AS calls,
+       count(*) FILTER (WHERE attempts IS NULL)        AS not_measured,
+       count(*) FILTER (WHERE attempts > 1)            AS calls_that_retried,
+       sum(greatest(coalesce(attempts, 1) - 1, 0))     AS extra_sends,
+       sum(coalesce(wasted_attempts, 0))               AS sends_we_paid_for_nothing
+FROM llm_call_log
+GROUP BY 1
+HAVING count(*) FILTER (WHERE attempts > 1) > 0
+    OR sum(coalesce(wasted_attempts, 0)) > 0
+ORDER BY sends_we_paid_for_nothing DESC, extra_sends DESC;
+
+\echo ''
+\echo '(Empty above = no call has retried since counting began.'
+\echo ' That is the good answer: there is no retry waste to chase.)'
 
 \echo ''
 \echo '=== 5. How much labelled data we have ======================'

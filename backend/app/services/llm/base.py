@@ -68,11 +68,28 @@ class LLMUsage:
 
 @dataclass(frozen=True)
 class LLMResponse:
+    """One completion, plus what it took to get it.
+
+    `attempts` and `wasted_attempts` exist because the retry loop was invisible
+    to our own spend reporting. One `generate()` can send the same prompt up to
+    four times, and the telemetry wrapper sits OUTSIDE that loop -- so it wrote
+    one row per CALL and we counted one call's tokens no matter how many times
+    the prompt was actually sent and paid for.
+
+    `attempts` is how many HTTP requests this call made (1 when nothing went
+    wrong). `wasted_attempts` is the subset the vendor answered with a 200 and a
+    body we could not use -- those we were billed for and threw away, which is
+    the only part of the retry loop that definitely costs money. A retry after a
+    timeout, a 429 or a 5xx processed nothing and is not counted here.
+    """
+
     text: str
     model: str
     provider: str
     usage: LLMUsage = field(default_factory=LLMUsage)
     raw: dict | None = None
+    attempts: int = 1
+    wasted_attempts: int = 0
 
 
 class LLMError(Exception):
