@@ -10,14 +10,29 @@ anything the engine got wrong would be the engine rather than the input.
 
 ## Status, 18 Oct 2026
 
-Fixed and shipped: **B1, H2, H3, H4, H5, M6, M7, M8, M9, M10**. Each one
-carries its own tests, and the three recommendations named below as the ones
-worth keeping are pinned by a test of their own.
+Fixed and shipped: **B1, H2, H3, H4, H5, M6, M7, M8, M9, M10** (backend, each
+with its own tests -- the three recommendations named below as the ones worth
+keeping are pinned by a test) and **T11-T16** (the thinking page; this repo has
+no frontend test runner, so those are verified by lint, a production build and
+replaying the real endpoint payload, not by tests).
 
-Still open: the "Ally is thinking" page (**T11-T16**), and a re-run of the
-Ideation diagnosis to see what the new headline root cause is now that B1's
-lone half-answer no longer clears the floor. That re-run has not happened, so
-nobody should assume what it will say.
+Two of the thinking-page items were real bugs rather than presentation:
+
+- **T11** -- the Dimension Scan had been empty for every founder since it
+  shipped. The endpoint returns a bare JSON array; the page looked for
+  `{pillars: ...}` and silently got nothing, every time.
+- **T14** -- "View Report", pressed before the report existed, landed on a
+  screen offering "Start Founder Diagnosis" and one click back to the beginning
+  of the diagnosis the founder had just finished.
+
+Still open: a re-run of the Ideation diagnosis to see what the new headline root
+cause is now that B1's lone half-answer no longer clears the floor. That re-run
+has not happened, so nobody should assume what it will say.
+
+Also waiting on infra, not code: `FOUNDER_DNA_READS_LLM` is off in production.
+M7's read-led Founder DNA cards only render when a read exists, so until that
+flag is on the section keeps its question-and-answer cards. The engine that
+writes those reads is already deployed.
 
 ---
 

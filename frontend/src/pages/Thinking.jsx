@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getBusinessPillars } from '../services/reference';
 import { getLatestReport } from '../services/reports';
@@ -22,20 +22,26 @@ export default function Thinking() {
   const [dimensions, setDimensions] = useState([]);
   const [waited, setWaited] = useState(0);
 
-  /* This mapped each pillar down to a bare string, but the markup below reads
-     `s.name` and `s.status` off each item — so every row rendered an empty name
-     and a status pill permanently reading "done". Keep the shape the markup
-     expects, and tolerate the API returning plain strings. */
+  /* THE DIMENSION SCAN WAS EMPTY FOR EVERY FOUNDER, ALWAYS.
+     GET /reference/business-pillars has `response_model=list[BusinessPillarOption]`,
+     so it answers with a bare JSON ARRAY. This read `res.pillars ?? res.items`,
+     neither of which exists on an array, so it fell through to [] on every
+     single load -- a titled box with nothing in it, under a subtitle promising
+     the dimensions it was supposed to list.
+     And the field is `pillar_name`: even once the array was read, `p.name` was
+     undefined and every row rendered a blank label. Both are handled here, and
+     an array is now the FIRST case rather than an afterthought. */
   useEffect(() => {
     let cancelled = false;
     getBusinessPillars()
       .then(res => {
         if (cancelled) return;
-        setDimensions((res.pillars ?? res.items ?? []).map(p => (
+        const rows = Array.isArray(res) ? res : (res?.pillars ?? res?.items ?? []);
+        setDimensions(rows.map(p => (
           typeof p === 'string'
             ? { name: p, status: null }
-            : { name: p.name ?? p.label ?? '', status: p.status ?? null }
-        )));
+            : { name: p.pillar_name ?? p.name ?? p.label ?? '', status: p.status ?? null }
+        )).filter(d => d.name));
       })
       .catch(() => { if (!cancelled) setDimensions([]); });
     return () => { cancelled = true; };
@@ -65,19 +71,6 @@ export default function Thinking() {
 
   const stalled = waited > 30;
 
-  const scanRefs = useRef([]);
-
-  useEffect(() => {
-    // Indeterminate progress: the real work happens server-side and does not
-    // report a percentage, so showing a specific number would be theatre.
-    // Timers are collected and cleared — this effect re-runs whenever the
-    // dimension count changes, and previously left one orphan per row behind.
-    const timers = scanRefs.current.map((el, i) => (
-      el ? setTimeout(() => { el.style.width = '100%'; }, 400 + i * 150) : null
-    ));
-    return () => timers.forEach(t => t && clearTimeout(t));
-  }, [dimensions.length]);
-
   return (
     <div className="think">
       <div className="pad" style={{ maxWidth: 1000 }}>
@@ -87,16 +80,28 @@ export default function Thinking() {
             Ally is reasoning live
           </div>
           <h2>Building your clarity picture</h2>
-          <p>I'm cross-referencing your founder DNA against 10 business dimensions to find the single root constraint.</p>
+          {/* The count comes from the list actually being weighed, not from a
+              number typed into the copy. It said 10; the engine reads 6
+              readiness pillars, and the box below them was blank -- so the one
+              hard figure on the page was the one nothing backed up. */}
+          <p>
+            {dimensions.length
+              ? `I'm cross-referencing your founder DNA against ${dimensions.length} business dimensions to find the single root constraint.`
+              : "I'm cross-referencing your founder DNA against your business dimensions to find the single root constraint."}
+          </p>
         </div>
 
         <div className="think-grid stagger d2">
           {/* Left: hypothesis stream */}
           <div>
             <div className="panel">
+              {/* "Hypothesis Stream" over one static sentence. The backend
+                  reports no per-step progress during this wait, so there is
+                  nothing to stream -- the sentence is honest and the heading
+                  was not. Renamed rather than padded with invented steps. */}
               <h3>
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#34d399" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                Hypothesis Stream
+                Status
               </h3>
               <div className="hypo">
                 <p className="kp-sub" style={{ margin: 0 }}>
@@ -123,10 +128,20 @@ export default function Thinking() {
             </div>
           </div>
 
-          {/* Right: dimension scans + confidence */}
+          {/* Right: the dimensions being weighed */}
           <div>
             <div className="panel">
               <h3>Dimension Scan</h3>
+              {/* A HEADING OVER NOTHING READS AS BROKEN, not as loading. The
+                  list can legitimately be empty -- the reference call can fail
+                  while the diagnosis itself is fine -- so the panel says which
+                  it is instead of leaving the box blank. */}
+              {!dimensions.length && (
+                <p className="kp-sub" style={{ margin: 0 }}>
+                  Loading the dimensions being weighed. Your diagnosis is not
+                  waiting on this.
+                </p>
+              )}
               <div className="scan">
                 {dimensions.map((s, i) => (
                   <div key={i} className={`scan-c${s.status === 'busy' ? ' busy' : ' ok'}`}>
@@ -139,40 +154,36 @@ export default function Thinking() {
                         <span className={`s-st ${s.status}`}>{s.status === 'busy' ? 'scanning' : 'done'}</span>
                       )}
                     </div>
-                    <div className="s-bar"><i ref={el => scanRefs.current[i] = el} /></div>
+                    {/* A shimmer, not a fill. Every one of these animated to
+                        100% on a 400ms timer regardless of what the server was
+                        doing, which made six fake progress bars out of a list
+                        the page could simply show. */}
+                    <div className="s-bar"><i className="s-wave" /></div>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* "Confidence Evolution" showed a hard 0% and a "2 still
-                processing" count that were both fixed strings — setConfidence
-                was never called and nothing tracked per-dimension progress. The
-                server does not expose a confidence figure during the wait, so
-                this now says it is working rather than quoting a number it does
-                not have. */}
-            <div className="panel" style={{ marginTop: 12 }}>
-              <h3>Reasoning depth</h3>
-              <div className="conf-evo">
-                <div className="ce-track">
-                  <div className="ce-fill ce-indeterminate" />
-                </div>
-                <div className="ce-note">
-                  {dimensions.length
-                    ? `Weighing ${dimensions.length} business dimensions against your founder profile.`
-                    : 'Weighing your business dimensions against your founder profile.'}
-                </div>
+            {/* NO LIVE REPORT BUTTON WHILE THERE IS NO REPORT.
+                "View Report" was clickable from the moment this page opened.
+                Pressed early it landed on Report's `no-report` state, which
+                reads "Your report isn't ready yet" above a button labelled
+                "Start Founder Diagnosis" pointing at /app/founder-dna-journey
+                -- telling a founder who had just answered twenty diagnosis
+                questions to start the diagnosis, with a button that sends them
+                back to the beginning of it.
+                There is nothing for a button to do here: the poll above
+                navigates to the report the moment one exists. So while we wait
+                there is no button, and if the wait goes long enough to look
+                broken there is one honest way out -- the dashboard, where
+                nothing is lost -- rather than a loop back into finished work. */}
+            {stalled && (
+              <div className="think-cta">
+                <button className="btn btn-dark-ghost" onClick={() => navigate('/app')}>
+                  Back to dashboard
+                </button>
               </div>
-            </div>
-
-            <div className="think-cta">
-              <button className="btn btn-em" onClick={() => navigate('/app/report')} style={{ marginRight: 10 }}>
-                View Report →
-              </button>
-              <button className="btn btn-dark-ghost" onClick={() => navigate('/app/diagnosis')}>
-                Continue Diagnosis
-              </button>
-            </div>
+            )}
           </div>
         </div>
       </div>
