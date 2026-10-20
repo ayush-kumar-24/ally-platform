@@ -562,6 +562,16 @@ class ReportNarrativeGenerator:
             # Gated on reads_attempted so a report generated before reads
             # shipped keeps every card rather than silently losing most of its
             # Founder DNA section.
+            #
+            # The DROP IS COUNTED, because it is not nothing to the founder who
+            # answered. They sat through fourteen dimensions and the page shows
+            # nine; silently losing five of their own answers reads as the
+            # report having broken, not as a judgement we made on purpose. The
+            # count lets the document say so. Underscore-prefixed like the rest
+            # of the machinery here: factList() on the frontend and
+            # _facts_html in the document both skip these keys, so it cannot
+            # render as a dimension of its own.
+            dropped = 0
             if p.reads_attempted:
                 for dimension_code in list(facts):
                     if dimension_code == "archetype":
@@ -569,6 +579,9 @@ class ReportNarrativeGenerator:
                     if dimension_code not in p.dimension_reads:
                         facts.pop(dimension_code, None)
                         slots.pop(dimension_code, None)
+                        dropped += 1
+            if dropped:
+                facts["_unread_dimensions"] = dropped
             # The card previews, under ONE underscore-prefixed key rather than
             # one key per dimension: factList() on the frontend turns every
             # non-underscore key into a card of its own, so "core_values" and
