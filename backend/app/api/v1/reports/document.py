@@ -1189,7 +1189,47 @@ def _facts_html(facts: Mapping[str, Any], skip: Sequence[str] = ()) -> str:
                           f'{body}</div>'))
         rows.append(f'<div class="fact"><span class="fact-k">{e(label)}</span>'
                     f'<div class="fact-v">{body}</div></div>')
-    return f'<div class="facts">{"".join(rows)}</div>' if rows else ""
+    note = _unread_note(facts)
+    if not rows:
+        # The note still belongs here when EVERY dimension was dropped: an
+        # empty Founder DNA section with no explanation is the worst version
+        # of this, not the mildest.
+        return note
+    return f'<div class="facts">{"".join(rows)}</div>{note}'
+
+
+def _unread_note(facts: Mapping[str, Any]) -> str:
+    """Say that some of the founder's answers have no card, and why.
+
+    A dimension whose answers name a moment without describing it gets no card:
+    a heading reading EMOTIONAL INTELLIGENCE over "Our Halol plant head,
+    Ramesh, 2022" promises a reading its content cannot keep, and dropping it is
+    the right call (see generator._slots_and_facts).
+
+    What was wrong is that we dropped them in silence. A founder answers
+    fourteen dimensions and sees nine cards; with nothing said, that reads as
+    the report having lost their answers rather than as a judgement we made on
+    purpose. Same rule as _unpopulated_note one section down: name the
+    omission, say it was deliberate.
+
+    Worded without blame. Their answers were true and often specific -- what
+    they lacked was enough ABOUT them for a reading we would stand behind, and
+    that distinction is the honest one to draw.
+    """
+    try:
+        count = int(facts.get("_unread_dimensions") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if count < 1:
+        return ""
+    thing = "answer" if count == 1 else "answers"
+    has = "has" if count == 1 else "have"
+    return (
+        f'<p class="footnote">{count} more of your {thing} {has} no card here. '
+        'Those named something without saying enough about it for a reading we '
+        'would stand behind, and Ally leaves a card out rather than putting a '
+        'guess under a heading.</p>'
+    )
 
 
 def _callout(narrative, key: str) -> str:

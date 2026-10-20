@@ -90,12 +90,25 @@ function FounderDNAView({ section, report }) {
      keeps every card rather than silently losing most of this page. */
   const readsAttempted = !!facts._reads && Object.keys(facts._reads).length > 0;
 
-  const operateFacts = factList(facts)
+  const shown = factList(facts)
     .filter(
       (f) => !['Archetype', 'Origin', 'Vision', ' origin text', ' vision text']
         .some((k) => f.label.toLowerCase() === k.toLowerCase().trim())
-    )
-    .filter((f) => !readsAttempted || f.read);
+    );
+  const operateFacts = shown.filter((f) => !readsAttempted || f.read);
+
+  /* HOW MANY OF THEIR ANSWERS HAVE NO CARD.
+     Dropping an unreadable dimension is right; dropping it in silence is not.
+     A founder answers fourteen dimensions and sees nine cards, and with nothing
+     said that reads as the report having lost their answers rather than as a
+     judgement we made on purpose.
+     Two sources, because the drop happens twice: the backend removes a
+     dimension with no read before this page ever sees it (and reports the count
+     as `_unread_dimensions`), and the filter above removes any that still
+     arrived without one. Adding them is the only way to get the number the
+     founder would arrive at by counting. */
+  const unreadCount = (Number(facts._unread_dimensions) || 0)
+    + (shown.length - operateFacts.length);
 
   return (
     <div className="fd-container">
@@ -187,6 +200,19 @@ function FounderDNAView({ section, report }) {
                 </div>
               ))}
             </div>
+          )}
+          {/* Worded without blame: their answers were true and often specific.
+              What those answers lacked was enough ABOUT them for a reading we
+              would stand behind, and that is the honest distinction to draw.
+              Same sentence the report document prints -- see
+              document._unread_note -- so the page and the PDF agree. */}
+          {unreadCount > 0 && (
+            <p className="fd-card-desc" style={{ marginTop: 14 }}>
+              {unreadCount} more of your {unreadCount === 1 ? 'answer has' : 'answers have'} no
+              card here. Those named something without saying enough about it for a
+              reading we would stand behind, and Ally leaves a card out rather than
+              putting a guess under a heading.
+            </p>
           )}
         </>
       )}
