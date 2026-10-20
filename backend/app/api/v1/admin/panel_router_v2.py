@@ -130,6 +130,53 @@ def metrics(admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) ->
         for m in cards]}
 
 
+@router.get("/llm-spend", response_model=dict,
+            summary="What the model costs us, per job")
+def llm_spend(days: int = Query(default=30, ge=1, le=90),
+              admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) -> dict:
+    """Read-only. No audit entry: this is aggregate spend across the whole
+    organisation, with no founder in it -- there is no one whose record was
+    read, which is what audit_read exists to log."""
+    require(admin.role, Capability.VIEW_USERS)
+    report = container.llm_spend_service(db).report(days=days)
+    return {
+        "generated_at": report.generated_at,
+        "window_days": days,
+        # Said on the payload, not only in the UI copy, so anything else that
+        # ever consumes this endpoint inherits the caveat rather than having to
+        # know it. These dollars are our arithmetic, never an invoice.
+        "cost_basis": "estimated",
+        "cost_basis_note": (
+            "Our own estimate from the price list in services/llm/telemetry.py. "
+            "The real bill is the Cost page in the Anthropic Console; where the "
+            "two disagree, the Console is right."
+        ),
+        "spend_today_usd": report.spend_today_usd,
+        "spend_month_usd": report.spend_month_usd,
+        "calls_today": report.calls_today,
+        "calls_month": report.calls_month,
+        "cache_saved_usd": report.cache_saved_month_usd,
+        "cached_share_pct": report.cached_share_pct,
+        "unmeasured_calls": report.unmeasured_calls,
+        "notes": report.notes,
+        "by_task": [
+            {"task": t.task, "model_id": t.model_id, "calls": t.calls,
+             "input_tokens": t.input_tokens, "output_tokens": t.output_tokens,
+             "cache_read_tokens": t.cache_read_tokens,
+             "cache_write_tokens": t.cache_write_tokens,
+             "estimated_usd": t.estimated_usd,
+             "cache_saved_usd": t.cache_saved_usd,
+             "avg_ms": t.avg_ms}
+            for t in report.by_task
+        ],
+        "waste": [
+            {"task": w.task, "kind": w.kind, "calls": w.calls,
+             "estimated_usd": w.estimated_usd}
+            for w in report.waste
+        ],
+    }
+
+
 @router.get("/users/{founder_id}/timeline", response_model=dict,
             summary="Chronological history for a user")
 def timeline(founder_id: int, limit: int = Query(default=200, ge=1, le=500),

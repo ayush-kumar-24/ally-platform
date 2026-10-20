@@ -471,6 +471,17 @@ class Container:
         from app.admin.insights import InsightsService, SqlAlchemyInsightsRepository
         return InsightsService(SqlAlchemyInsightsRepository(db))
 
+    def llm_spend_service(self, db: Session):
+        """What the model costs us, per job. Read-only over `llm_call_log`.
+
+        Separate from insights_service for the same reason the page is separate
+        from the Usage page: one answers "how much has this founder consumed"
+        off the daily token meter, this answers "what is the model costing us,
+        and where" off the per-call log. Same table, different question, and
+        merging them would give one card that answers neither well."""
+        from app.admin.llm_spend import LLMSpendService
+        return LLMSpendService(db)
+
     def health_checker(self, db: Session):
         """Request-scoped (needs the request's DB session for the database
         and error-rate checks); the AI provider, report engine and storage

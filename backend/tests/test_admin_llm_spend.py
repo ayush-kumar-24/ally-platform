@@ -1,0 +1,160 @@
+"""The AI spend page: what the model costs us, per job.
+
+Everything the cost work measures -- the prompt-caching saving, retries we paid
+for, replies we could not use -- landed in one table and was visible nowhere.
+Reading it meant database access and running a SQL script by hand, which put
+one person between the team and their own numbers.
+
+Two properties matter more than the arithmetic:
+
+  * the dollars are OUR ESTIMATE and the page must never imply otherwise;
+  * a blank is not a zero. Calls made before the counters shipped carry no
+    attempt count, and reporting those as clean would claim a healthy system
+    nobody measured.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from app.admin.llm_spend import LLMSpendService
+from app.models.llm import LLMCallLog
+
+
+MODEL = "claude-sonnet-5"      # $3 / $15 per million, per telemetry._PRICING
+
+
+@pytest.fixture
+def db():
+    from app.db.session import SessionLocal
+    session = SessionLocal()
+    session.query(LLMCallLog).delete()
+    session.commit()
+    yield session
+    session.query(LLMCallLog).delete()
+    session.commit()
+    session.close()
+
+
+def _call(db, **kw):
+    row = LLMCallLog(
+        task=kw.pop("task", "report_narrative"),
+        provider="anthropic",
+        model_id=kw.pop("model_id", MODEL),
+        status=kw.pop("status", "ok"),
+        created_at=kw.pop("created_at", datetime.now(timezone.utc)),
+        **kw,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+# --- the basics --------------------------------------------------------------
+
+def test_spend_is_grouped_by_job_biggest_first(db):
+    _call(db, task="next_question_selection", input_tokens=1_000_000,
+          output_tokens=0, estimated_cost_usd=Decimal("3"))
+    _call(db, task="report_narrative", input_tokens=100_000,
+          output_tokens=0, estimated_cost_usd=Decimal("0.3"))
+    report = LLMSpendService(db).report(days=30)
+    assert [t.task for t in report.by_task][0] == "next_question_selection"
+    assert report.calls_month == 2
+
+
+def test_the_cost_is_computed_from_the_same_price_list_as_telemetry(db):
+    """One million input tokens of Sonnet 5 at $3/M. If this drifts from
+    telemetry._PRICING the page and the per-call log disagree about the same
+    calls."""
+    _call(db, input_tokens=1_000_000, output_tokens=0)
+    report = LLMSpendService(db).report(days=30)
+    assert report.by_task[0].estimated_usd == pytest.approx(3.0, abs=0.001)
+
+
+# --- the cache saving, which is the whole point of the caching work ----------
+
+def test_the_cache_saving_is_what_the_cached_text_would_have_cost(db):
+    """A million tokens served from cache cost a tenth of the input rate, so
+    nine tenths of $3 was saved."""
+    _call(db, input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+    report = LLMSpendService(db).report(days=30)
+    assert report.cache_saved_month_usd == pytest.approx(2.70, abs=0.01)
+
+
+def test_the_cached_share_counts_all_prompt_text_not_just_the_uncached_part(db):
+    """input_tokens is the UNCACHED REMAINDER. Dividing by it alone would
+    report a share above 100%."""
+    _call(db, input_tokens=250_000, output_tokens=0, cache_read_tokens=750_000)
+    report = LLMSpendService(db).report(days=30)
+    assert report.cached_share_pct == pytest.approx(75.0, abs=0.1)
+
+
+def test_no_caching_reports_a_saving_of_zero_not_a_blank(db):
+    _call(db, input_tokens=1000, output_tokens=10)
+    report = LLMSpendService(db).report(days=30)
+    assert report.cache_saved_month_usd == 0.0
+
+
+# --- money that bought nothing ------------------------------------------------
+
+def test_retries_we_paid_for_are_reported(db):
+    _call(db, task="next_question_selection", input_tokens=1000, output_tokens=10,
+          wasted_attempts=2, attempts=3, estimated_cost_usd=Decimal("0.01"))
+    report = LLMSpendService(db).report(days=30)
+    retry = [w for w in report.waste if w.kind == "retry"]
+    assert retry and retry[0].calls == 2
+
+
+def test_replies_we_could_not_use_are_reported_with_their_reason(db):
+    _call(db, task="founder_dna_dimension_resolution", input_tokens=1000,
+          output_tokens=10, attempts=1, unusable_reason="not_json",
+          estimated_cost_usd=Decimal("0.02"))
+    report = LLMSpendService(db).report(days=30)
+    kinds = {w.kind: w for w in report.waste}
+    assert "not_json" in kinds
+    assert kinds["not_json"].estimated_usd == pytest.approx(0.02, abs=0.001)
+
+
+def test_a_clean_call_is_not_reported_as_waste(db):
+    _call(db, input_tokens=1000, output_tokens=10, attempts=1, wasted_attempts=0)
+    assert LLMSpendService(db).report(days=30).waste == []
+
+
+# --- a blank is not a zero ----------------------------------------------------
+
+def test_calls_from_before_the_counters_are_reported_as_unmeasured(db):
+    """THE POINT. Reporting these as clean would claim a healthy system that
+    nobody was measuring."""
+    _call(db, input_tokens=1000, output_tokens=10, attempts=None)
+    _call(db, input_tokens=1000, output_tokens=10, attempts=1)
+    report = LLMSpendService(db).report(days=30)
+    assert report.unmeasured_calls == 1
+
+
+# --- honesty about what we cannot price ---------------------------------------
+
+def test_a_model_with_no_price_is_named_rather_than_counted_as_free(db):
+    _call(db, model_id="some-new-model", input_tokens=1_000_000, output_tokens=0)
+    report = LLMSpendService(db).report(days=30)
+    assert report.by_task[0].estimated_usd == 0.0
+    assert any("some-new-model" in note for note in report.notes)
+
+
+# --- the window ---------------------------------------------------------------
+
+def test_calls_outside_the_window_are_excluded(db):
+    _call(db, input_tokens=1000, output_tokens=10,
+          created_at=datetime.now(timezone.utc) - timedelta(days=40))
+    assert LLMSpendService(db).report(days=7).calls_month == 0
+
+
+def test_a_failed_call_does_not_inflate_the_per_job_token_counts(db):
+    """status='error' rows carry no tokens. Counting them would show a job
+    making calls that produced nothing, which is what the waste table is for."""
+    _call(db, status="error", input_tokens=None, output_tokens=None)
+    report = LLMSpendService(db).report(days=30)
+    assert report.by_task == []
+    assert report.calls_today >= 1       # still counted as a call that happened

@@ -198,6 +198,13 @@ export function getUsage(days = 30) {
   return get('/admin/usage', { params: { days } });
 }
 
+/** What the model costs us, per job -- cache saving and wasted spend included.
+ *  Distinct from getUsage(): that reads the daily token meter and a blended
+ *  rate, this reads the per-call log. Same table family, different question. */
+export function getLlmSpend(days = 30) {
+  return get('/admin/llm-spend', { params: { days } });
+}
+
 /** One founder's usage and remaining credits. */
 export function getUserUsage(id, days = 30) {
   return get(`/admin/users/${id}/usage`, { params: { days } });

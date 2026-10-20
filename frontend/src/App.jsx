@@ -76,6 +76,7 @@ const AdminAuditLog = lazy(() => loadChunk(() => import('./pages/admin/AdminAudi
 const AdminSystem = lazy(() => loadChunk(() => import('./pages/admin/AdminSystem')));
 const AdminCoupons = lazy(() => loadChunk(() => import('./pages/admin/AdminCoupons')));
 const AdminUsage = lazy(() => loadChunk(() => import('./pages/admin/AdminUsage')));
+const AdminAISpend = lazy(() => loadChunk(() => import('./pages/admin/AdminAISpend')));
 const AdminCalls = lazy(() => loadChunk(() => import('./pages/admin/AdminCalls')));
 const AdminWaitlist = lazy(() => loadChunk(() => import('./pages/admin/AdminWaitlist')));
 const AdminPrivacy = lazy(() => loadChunk(() => import('./pages/admin/AdminPrivacy')));
@@ -334,6 +335,7 @@ export default function App() {
             <Route path="users" element={<AdminUsers />} />
             <Route path="users/:id" element={<AdminUserDetail />} />
             <Route path="usage" element={<AdminUsage />} />
+            <Route path="ai-spend" element={<AdminAISpend />} />
             <Route path="calls" element={<AdminCalls />} />
             <Route path="waitlist" element={<AdminWaitlist />} />
             <Route path="privacy" element={<AdminPrivacy />} />
