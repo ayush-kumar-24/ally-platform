@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from app.core.logger import logger
+from app.services.llm.telemetry import UNUSABLE_NOT_JSON, mark_unusable
 from app.services.llm import (
     LLMMessage,
     LLMProvider,
@@ -174,7 +175,14 @@ class LLMNextQuestionAdvisor(NextQuestionAdvisor):
                 exc_info=exc,
             )
             return None
-        return self._parse(response.text)
+        insight = self._parse(response.text)
+        if insight is None:
+            # We were billed for this reply and are about to ignore it. Said out
+            # loud so the spend report can tell money that bought a decision
+            # from money that bought the deterministic pick we would have made
+            # for free.
+            mark_unusable(response, UNUSABLE_NOT_JSON)
+        return insight
 
     # --- prompt -----------------------------------------------------------
 

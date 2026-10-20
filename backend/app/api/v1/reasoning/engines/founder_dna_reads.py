@@ -37,6 +37,7 @@ import json
 import re
 
 from app.core.logger import logger
+from app.services.llm.telemetry import UNUSABLE_NOT_JSON, mark_unusable
 from app.services.llm.base import LLMError, LLMMessage, LLMRequest, LLMRole
 from app.services.llm.text import run_sync
 
@@ -149,11 +150,16 @@ def _parse(text: str, wanted: set[str]) -> dict[str, str]:
     return out
 
 
-async def _generate(provider, request: LLMRequest, timeout_seconds: float) -> str:
+async def _generate(provider, request: LLMRequest, timeout_seconds: float):
+    """The whole response, not just its text.
+
+    The text alone was enough until we needed to report back that a reply we
+    paid for could not be used -- that report is keyed on the response's log
+    row id, so the response has to survive the call.
+    """
     import asyncio
 
-    result = await asyncio.wait_for(provider.generate(request), timeout=timeout_seconds)
-    return result.text
+    return await asyncio.wait_for(provider.generate(request), timeout=timeout_seconds)
 
 
 def read_dimensions(provider, items: dict[str, dict],
@@ -179,11 +185,24 @@ def read_dimensions(provider, items: dict[str, dict],
         max_tokens=900,
     )
     try:
-        text = run_sync(_generate(provider, request, timeout_seconds))
+        response = run_sync(_generate(provider, request, timeout_seconds))
     except (LLMError, TimeoutError, OSError) as exc:
         logger.warning("founder DNA reads failed: %s", exc)
         return {}
     except Exception as exc:  # noqa: BLE001 -- never worth failing a page over
         logger.warning("founder DNA reads failed unexpectedly: %s", exc)
         return {}
-    return _parse(text or "", set(items))
+    # A response object in production; a bare string from anything that hands
+    # back text directly. Both are read rather than only the first: treating a
+    # string as "no text" would turn a perfectly good reply into an empty
+    # Founder DNA section, which is the silent failure this change exists to
+    # remove, not to add. A string simply has no log row to annotate.
+    text = response if isinstance(response, str) else getattr(response, "text", "")
+    reads = _parse(text or "", set(items))
+    if not reads:
+        # Billed, and every card falls back to the founder's own answers. This
+        # is the exact path that produced "Emotional Intelligence: Farhan." on
+        # live reports -- the reply was cut off mid-JSON, parsing failed, and
+        # nothing anywhere recorded that we had paid for a summary and lost it.
+        mark_unusable(response, UNUSABLE_NOT_JSON)
+    return reads

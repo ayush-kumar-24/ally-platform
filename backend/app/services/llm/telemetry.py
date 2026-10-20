@@ -8,6 +8,7 @@ routing decision -- the task->model decision lives in the DB (see router.py).
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from decimal import Decimal
 
@@ -107,27 +108,45 @@ class LoggingLLMProvider(LLMProvider):
         try:
             response = await self._inner.generate(request)
         except LLMProviderError as exc:
-            self._log(status="error", latency_ms=self._ms(start), error=str(exc)[:500])
+            # A failed call used to be logged with no attempt count at all, so a
+            # call that sent the same prompt four times and gave up looked
+            # exactly like one that failed to connect once. The provider carries
+            # the counts out on the exception -- see _base._attach_attempts.
+            self._log(status="error", latency_ms=self._ms(start), error=str(exc)[:500],
+                      attempts=getattr(exc, "attempts", None),
+                      wasted_attempts=getattr(exc, "wasted_attempts", None))
             raise
         except Exception as exc:  # unexpected -- still record before re-raising
-            self._log(status="error", latency_ms=self._ms(start), error=repr(exc)[:500])
+            self._log(status="error", latency_ms=self._ms(start), error=repr(exc)[:500],
+                      attempts=getattr(exc, "attempts", None),
+                      wasted_attempts=getattr(exc, "wasted_attempts", None))
             raise
-        self._log(
+        call_id = self._log(
             status="ok",
             latency_ms=self._ms(start),
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             cache_write_tokens=response.usage.cache_write_tokens,
             cache_read_tokens=response.usage.cache_read_tokens,
+            # A successful call can still have paid for earlier tries. Taken
+            # from the response rather than counted here, because the retry loop
+            # this wrapper measures runs one layer below it.
+            attempts=getattr(response, "attempts", None),
+            wasted_attempts=getattr(response, "wasted_attempts", None),
         )
-        return response
+        # So a caller that cannot USE this reply can say so against this row.
+        # dataclasses.replace rather than mutation: LLMResponse is frozen, and
+        # the provider layer below has no idea this table exists.
+        return dataclasses.replace(response, call_id=call_id) if call_id else response
 
     @staticmethod
     def _ms(start: float) -> int:
         return int(round((time.perf_counter() - start) * 1000))
 
     def _log(self, *, status, latency_ms, input_tokens=None, output_tokens=None,
-             cache_write_tokens=None, cache_read_tokens=None, error=None):
+             cache_write_tokens=None, cache_read_tokens=None, error=None,
+             attempts=None, wasted_attempts=None) -> int | None:
+        """Write one row; return its id, or None if the write did not happen."""
         row = LLMCallLog(
             task=self._task,
             provider=self._provider,
@@ -137,6 +156,8 @@ class LoggingLLMProvider(LLMProvider):
             output_tokens=output_tokens,
             cache_write_tokens=cache_write_tokens,
             cache_read_tokens=cache_read_tokens,
+            attempts=attempts,
+            wasted_attempts=wasted_attempts,
             latency_ms=latency_ms,
             estimated_cost_usd=(
                 estimate_cost(self._model_id, input_tokens, output_tokens,
@@ -159,9 +180,55 @@ class LoggingLLMProvider(LLMProvider):
                     set_founder_rls_context(session, self._founder_uuid)
                 session.add(row)
                 session.commit()
+                return getattr(row, "call_id", None)
             finally:
                 closer = getattr(session, "close", None)
                 if callable(closer):
                     closer()
         except Exception as exc:  # telemetry must never break the call
             logger.warning("llm_call_log write failed (ignored)", exc_info=exc)
+        return None
+
+
+#: Why a reply we were billed for could not be used. Short, fixed vocabulary so
+#: the spend report can group by it -- free text would give one bucket per
+#: founder.
+UNUSABLE_NOT_JSON = "not_json"            # the reply was not a JSON object
+UNUSABLE_MISSING_FIELDS = "missing_fields"  # parsed, but not the shape we need
+UNUSABLE_EMPTY = "empty"                  # no usable text came back at all
+UNUSABLE_OFF_LIST = "off_list"            # answered with something not offered
+
+
+def mark_unusable(response, reason: str, *, session_factory=None) -> None:
+    """Record that this call was paid for and its reply could not be used.
+
+    `status` stays 'ok' and the cost stays recorded, because both are true: the
+    vendor answered and we were billed. What was missing is that the caller
+    then fell back and the founder got the deterministic path -- so the spend
+    report counted the money as well spent.
+
+    Never raises and never retries. This is bookkeeping about a call that has
+    already returned; failing here must not cost the caller its answer, and a
+    missing `call_id` (an unwrapped provider, a telemetry write that failed)
+    simply means there is no row to annotate.
+    """
+    call_id = getattr(response, "call_id", None)
+    if not call_id:
+        return
+    factory = session_factory
+    if factory is None:
+        from app.db.session import SessionLocal
+        factory = SessionLocal
+    try:
+        session = factory()
+        try:
+            session.query(LLMCallLog).filter(
+                LLMCallLog.call_id == call_id
+            ).update({"unusable_reason": reason[:60]})
+            session.commit()
+        finally:
+            closer = getattr(session, "close", None)
+            if callable(closer):
+                closer()
+    except Exception as exc:  # bookkeeping must never break the caller
+        logger.warning("llm_call_log unusable mark failed (ignored)", exc_info=exc)

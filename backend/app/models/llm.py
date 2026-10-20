@@ -52,11 +52,42 @@ class LLMCallLog(Base):
     # three, not input_tokens alone.
     cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
+    # HOW MANY TIMES WE ACTUALLY SENT THIS PROMPT.
+    #
+    # One call can send it up to four times: the retry loop lives inside the
+    # provider and the telemetry wrapper sits outside it, so this table recorded
+    # one row -- and one call's tokens -- no matter how many attempts were made
+    # and paid for. Spend reporting read that as the whole bill.
+    #
+    # `attempts` is every HTTP request. `wasted_attempts` is the subset the
+    # vendor answered with a 200 and a body we could not use: billed, generated,
+    # thrown away. A retry after a timeout, a 429 or a 5xx processed nothing and
+    # is deliberately NOT counted, because it costs nothing.
+    #
+    # NULL on rows written before this existed -- not 0, which would claim we
+    # measured one attempt rather than that we never looked.
+    attempts: Mapped[int | None] = mapped_column(Integer)
+    wasted_attempts: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6))
     founder_id: Mapped[int | None] = mapped_column(Integer, index=True)
     session_id: Mapped[int | None] = mapped_column(Integer, index=True)
     error: Mapped[str | None] = mapped_column(Text)
+    # WHY A SUCCESSFUL CALL CAME TO NOTHING.
+    #
+    # `status` is about the CALL: did the vendor answer. This is about the
+    # ANSWER: could we use it. A reply that arrives whole and then fails to
+    # parse leaves status 'ok' with the full cost recorded, which is correct
+    # -- we were billed -- but reads in the spend report as money well spent.
+    # It is not: the caller fell back and the founder got the deterministic
+    # path. This is how the Founder DNA cards came to read "Emotional
+    # Intelligence: Farhan." with nobody noticing we had paid for a real
+    # summary and dropped it.
+    #
+    # Set by telemetry.mark_unusable AFTER the row is written, because the
+    # verdict arrives milliseconds later than the call it describes. NULL means
+    # the reply was used, or nobody reported either way.
+    unusable_reason: Mapped[str | None] = mapped_column(String(60), index=True)
     created_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(True), server_default=text("now()"), index=True
     )
