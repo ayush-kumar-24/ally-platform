@@ -1,0 +1,238 @@
+/**
+ * AI spend — what the model costs us, and where it goes.
+ *
+ * Distinct from the Usage page next to it. That one answers "how much have
+ * founders consumed", from the daily token meter and one blended rate. This
+ * answers "what is the model costing us, per job", from the per-call log:
+ * real per-model token counts, the prompt-cache columns, and the retry
+ * counters.
+ *
+ * EVERY DOLLAR HERE IS OUR OWN ESTIMATE. It is arithmetic over a price list we
+ * keep by hand; the provider never tells us what a call cost. The real bill is
+ * the Cost page in the Anthropic Console, and this page says so at the top
+ * rather than in a footnote — a number that looks like a bill gets reconciled
+ * against one.
+ *
+ * What it is genuinely for is the thing an invoice cannot tell you: an invoice
+ * does not know what a "next question" call is, so it cannot tell you that
+ * picking the next question costs more than writing the whole report.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { getLlmSpend } from '../../services/admin';
+import { EmptyState, ErrorState, Loading } from './AdminUI';
+
+const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
+const usd = (v) => (typeof v === 'number' ? `$${v.toFixed(4)}` : '—');
+const pct = (v) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
+
+/** A job's name, in words a reader has a chance with. Falls back to the raw
+ *  key rather than hiding a task nobody has named yet. */
+const JOB_NAMES = {
+  next_question_selection: 'Picking the next question',
+  answer_interpretation: 'Reading an answer',
+  diagnosis_reasoning: 'Working out the diagnosis',
+  report_narrative: 'Writing the report',
+  archetype_assignment: 'Assigning an archetype',
+  founder_dna_dimension_resolution: 'Founder DNA cards',
+  answer_consistency: 'Checking answers agree',
+  distress_detection: 'Spotting distress',
+  first_impression: 'First impression',
+  support_routing: 'Help bot — finding answers',
+  support_answer: 'Help bot — writing a reply',
+  daily_quote_selection: 'Daily line on the dashboard',
+  action_plan_method: 'How to do a next step',
+};
+const jobName = (key) => JOB_NAMES[key] || key.replace(/_/g, ' ');
+
+const WASTE_KINDS = {
+  retry: 'Sent again after an unreadable reply',
+  not_json: 'Reply was not usable',
+  missing_fields: 'Reply was missing what we needed',
+  empty: 'Reply came back empty',
+  off_list: 'Answered with something we did not offer',
+};
+
+export default function AdminAISpend() {
+  const [data, setData] = useState(null);
+  const [days, setDays] = useState(30);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    getLlmSpend(days)
+      .then(setData)
+      .catch(setError)
+      .finally(() => setLoading(false));
+  }, [days]);
+
+  useEffect(load, [load]);
+
+  if (loading) return <Loading label="Loading AI spend…" />;
+  if (error) return <ErrorState error={error} onRetry={load} />;
+
+  const tasks = data?.by_task ?? [];
+  const waste = data?.waste ?? [];
+  const wasteTotal = waste.reduce((sum, w) => sum + (w.estimated_usd || 0), 0);
+  const biggest = tasks[0];
+
+  const CARDS = [
+    { label: 'Spend today', value: usd(data?.spend_today_usd) },
+    { label: `Spend, last ${days} days`, value: usd(data?.spend_month_usd) },
+    { label: 'Calls today', value: n(data?.calls_today) },
+    { label: `Calls, last ${days} days`, value: n(data?.calls_month) },
+    {
+      label: 'Saved by caching',
+      value: usd(data?.cache_saved_usd),
+      note: data?.cached_share_pct != null
+        ? `${pct(data.cached_share_pct)} of prompt text came from the cache`
+        : null,
+    },
+    {
+      label: 'Paid for nothing',
+      value: usd(wasteTotal),
+      note: 'Retries and replies we could not use',
+    },
+  ];
+
+  return (
+    <>
+      <h1 className="adm-h1">AI spend</h1>
+      <p className="adm-sub">
+        What the model costs us, per job, over the last {days} days.{' '}
+        <strong>These are our own estimates, not the bill.</strong> The real
+        figure is the Cost page in the Anthropic Console — where the two
+        disagree, the Console is right.
+      </p>
+
+      <div className="adm-panel" style={{ paddingBottom: 12 }}>
+        <label htmlFor="spend-days" className="adm-muted">Period</label>{' '}
+        <select id="spend-days" value={days} className="adm-input"
+                onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={7}>Last 7 days</option>
+          <option value={30}>Last 30 days</option>
+          <option value={90}>Last 90 days</option>
+        </select>
+      </div>
+
+      <div className="adm-grid">
+        {CARDS.map(c => (
+          <div className="adm-panel" key={c.label}>
+            <h2>{c.label}</h2>
+            <div className="adm-stat">{c.value}</div>
+            {c.note && <p className="adm-muted" style={{ margin: '6px 0 0' }}>{c.note}</p>}
+          </div>
+        ))}
+      </div>
+
+      {/* Anything the backend could not price, said out loud rather than
+          quietly counted as free. */}
+      {(data?.notes ?? []).map((note) => (
+        <div className="adm-panel" key={note}>
+          <p className="adm-muted" style={{ margin: 0 }}>{note}</p>
+        </div>
+      ))}
+
+      {/* NULL IS NOT ZERO. Calls made before the counting shipped have no
+          attempt count, and a page that silently treats them as clean reports
+          a healthy system it never actually measured. */}
+      {data?.unmeasured_calls > 0 && (
+        <div className="adm-panel">
+          <p className="adm-muted" style={{ margin: 0 }}>
+            {n(data.unmeasured_calls)} of these calls were made before we started
+            counting retries, so they carry no attempt count. That is &ldquo;not
+            measured&rdquo;, not &ldquo;nothing went wrong&rdquo;.
+          </p>
+        </div>
+      )}
+
+      <div className="adm-panel">
+        <h2>Where the money goes</h2>
+        {biggest && (
+          <p className="adm-muted" style={{ marginTop: 0 }}>
+            Biggest single job: <strong>{jobName(biggest.task)}</strong> at{' '}
+            {usd(biggest.estimated_usd)} across {n(biggest.calls)} calls.
+          </p>
+        )}
+        {tasks.length === 0 ? (
+          <EmptyState title="No calls recorded in this period" />
+        ) : (
+          <div className="adm-table-wrap">
+            <table className="adm-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="adm-nosort">Job</th>
+                  <th scope="col" className="adm-nosort">Model</th>
+                  <th className="adm-nosort adm-num">Calls</th>
+                  <th className="adm-nosort adm-num">Sent in</th>
+                  <th className="adm-nosort adm-num">From cache</th>
+                  <th className="adm-nosort adm-num">Written out</th>
+                  <th className="adm-nosort adm-num">Est. cost</th>
+                  <th className="adm-nosort adm-num">Cache saved</th>
+                  <th className="adm-nosort adm-num">Avg time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.map(t => (
+                  <tr key={`${t.task}:${t.model_id}`}>
+                    <td>{jobName(t.task)}</td>
+                    <td>{t.model_id}</td>
+                    <td className="adm-num">{n(t.calls)}</td>
+                    <td className="adm-num">{n(t.input_tokens)}</td>
+                    <td className="adm-num">{n(t.cache_read_tokens)}</td>
+                    <td className="adm-num">{n(t.output_tokens)}</td>
+                    <td className="adm-num">{usd(t.estimated_usd)}</td>
+                    <td className="adm-num">{usd(t.cache_saved_usd)}</td>
+                    <td className="adm-num">{t.avg_ms != null ? `${n(t.avg_ms)} ms` : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="adm-panel">
+        <h2>Money that bought nothing</h2>
+        {waste.length === 0 ? (
+          <p className="adm-muted" style={{ margin: 0 }}>
+            Nothing recorded. Either no call has been retried or come back
+            unusable in this period, or none has run since we started counting.
+          </p>
+        ) : (
+          <>
+            <p className="adm-muted" style={{ marginTop: 0 }}>
+              These calls were billed and gave us nothing we could use — the code
+              fell back to its safe path and the founder got the answer we would
+              have given for free.
+            </p>
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="adm-nosort">Job</th>
+                    <th scope="col" className="adm-nosort">What happened</th>
+                    <th className="adm-nosort adm-num">Count</th>
+                    <th className="adm-nosort adm-num">Est. cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {waste.map(w => (
+                    <tr key={`${w.task}:${w.kind}`}>
+                      <td>{jobName(w.task)}</td>
+                      <td>{WASTE_KINDS[w.kind] || w.kind}</td>
+                      <td className="adm-num">{n(w.calls)}</td>
+                      <td className="adm-num">{usd(w.estimated_usd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

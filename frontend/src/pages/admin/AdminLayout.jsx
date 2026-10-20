@@ -15,6 +15,10 @@ const LINKS = [
   { to: '/admin', label: 'Dashboard', end: true, capability: 'view_users' },
   { to: '/admin/users', label: 'Users', capability: 'view_users' },
   { to: '/admin/usage', label: 'Usage', capability: 'view_users' },
+  // Separate from Usage on purpose: that page is what FOUNDERS consumed, this
+  // is what the MODEL costs us and where it goes. Same capability -- anyone who
+  // can see usage can see the bill behind it.
+  { to: '/admin/ai-spend', label: 'AI spend', capability: 'view_users' },
   // Support sees this too -- answering a call request is a scheduling decision
   // about the team's own diary, not account administration.
   { to: '/admin/calls', label: 'Calls', capability: 'manage_discovery_calls' },

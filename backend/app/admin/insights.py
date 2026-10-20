@@ -5,8 +5,17 @@ Both are read-only aggregations over data other modules own.
 Honesty about unavailable metrics
 --------------------------------
 Some cards depend on tables that may not exist or be populated in a given
-environment. API cost and latency come from `llm_call_log`, which records the
-provider's own per-call cost -- so those figures are real, not estimated. Rather than render a
+environment. API cost and latency come from `llm_call_log`.
+
+The cost figure is OUR OWN ESTIMATE, not the provider's. This said the opposite
+-- "the provider's own per-call cost ... real, not estimated" -- and it was
+wrong: `estimated_cost_usd` is computed by services/llm/telemetry.estimate_cost
+from a price list kept by hand in that module. The provider never tells us what
+a call cost. Anyone reconciling against an invoice needs the Cost page in the
+Anthropic Console; a docstring claiming this number is the bill is how someone
+ends up trusting it for that.
+
+Rather than render a
 confident `0`, an unavailable metric is returned as `None` with a reason, and the UI
 shows "—". A dashboard that displays ₹0 revenue when it simply cannot see the
 payments table is worse than one that admits it does not know: the first gets acted
