@@ -90,6 +90,12 @@ class LLMResponse:
     raw: dict | None = None
     attempts: int = 1
     wasted_attempts: int = 0
+    #: The telemetry row this call wrote, when telemetry is wrapped around the
+    #: provider. Carried so a caller that cannot USE the reply can say so
+    #: against the same row -- see telemetry.mark_unusable. None when the
+    #: provider is unwrapped (tests, direct construction), which callers must
+    #: tolerate: a missing id means the call was not logged, not that it failed.
+    call_id: int | None = None
 
 
 class LLMError(Exception):

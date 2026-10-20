@@ -99,6 +99,31 @@ ORDER BY sends_we_paid_for_nothing DESC, extra_sends DESC;
 \echo ' That is the good answer: there is no retry waste to chase.)'
 
 \echo ''
+\echo '=== 4c. Money that bought nothing =========================='
+\echo '(These calls SUCCEEDED and we were billed. The reply then'
+\echo ' failed to parse, the code fell back to the safe path, and'
+\echo ' the founder got the answer we would have given for free.'
+\echo ''
+\echo ' This is the leak that produced "Emotional Intelligence:'
+\echo ' Farhan." on a live report -- paid for a real summary, lost'
+\echo ' it to a cut-off reply, and nobody knew.)'
+
+SELECT task,
+       unusable_reason,
+       count(*)                                   AS calls,
+       round(sum(estimated_cost_usd)::numeric, 4) AS usd_for_nothing
+FROM llm_call_log
+WHERE unusable_reason IS NOT NULL
+GROUP BY 1, 2
+ORDER BY usd_for_nothing DESC NULLS LAST;
+
+\echo ''
+\echo '(Empty = no reply has been reported unusable. Note only two'
+\echo ' places report so far: the next-question advisor and the'
+\echo ' Founder DNA reads. The report narrator cannot yet -- it is'
+\echo ' wired through a text-only callable on purpose.)'
+
+\echo ''
 \echo '=== 5. How much labelled data we have ======================'
 \echo '(Fine-tuning needs examples a HUMAN marked as good. Model'
 \echo ' output on its own only teaches a copy of what we already run.)'

@@ -73,6 +73,21 @@ class LLMCallLog(Base):
     founder_id: Mapped[int | None] = mapped_column(Integer, index=True)
     session_id: Mapped[int | None] = mapped_column(Integer, index=True)
     error: Mapped[str | None] = mapped_column(Text)
+    # WHY A SUCCESSFUL CALL CAME TO NOTHING.
+    #
+    # `status` is about the CALL: did the vendor answer. This is about the
+    # ANSWER: could we use it. A reply that arrives whole and then fails to
+    # parse leaves status 'ok' with the full cost recorded, which is correct
+    # -- we were billed -- but reads in the spend report as money well spent.
+    # It is not: the caller fell back and the founder got the deterministic
+    # path. This is how the Founder DNA cards came to read "Emotional
+    # Intelligence: Farhan." with nobody noticing we had paid for a real
+    # summary and dropped it.
+    #
+    # Set by telemetry.mark_unusable AFTER the row is written, because the
+    # verdict arrives milliseconds later than the call it describes. NULL means
+    # the reply was used, or nobody reported either way.
+    unusable_reason: Mapped[str | None] = mapped_column(String(60), index=True)
     created_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(True), server_default=text("now()"), index=True
     )
