@@ -118,7 +118,16 @@ function stampChunkImports(id) {
  * build where the CI does not pass these through -- "unknown" being the
  * honest answer there, not a guess.
  */
-const buildSha = process.env.VITE_BUILD_SHA || process.env.GITHUB_SHA || ''
+// VERCEL_GIT_COMMIT_SHA FIRST, because Vercel is what builds the live site.
+// This originally read only the two below -- VITE_BUILD_SHA, set by our S3
+// workflow, and GITHUB_SHA, set by Actions -- which meant the stamp would have
+// been blank on production and present on a copy nobody serves. Exactly the
+// wrong way round, and a stamp that is blank where you need it is worse than
+// no stamp, because it reads as "no build info" rather than "wrong plumbing".
+const buildSha = process.env.VERCEL_GIT_COMMIT_SHA
+  || process.env.VITE_BUILD_SHA
+  || process.env.GITHUB_SHA
+  || ''
 const buildTime = new Date().toISOString()
 
 export default defineConfig({
