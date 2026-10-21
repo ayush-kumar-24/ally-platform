@@ -136,3 +136,21 @@ class ShareOut(BaseModel):
     created_at: datetime | None = None
     access_count: int = 0
     last_accessed_at: datetime | None = None
+
+
+class ReportStatus(BaseModel):
+    """Whether the founder's report exists, and whether their plan opens it.
+
+    Deliberately carries no report CONTENT -- no title, summary or section
+    text. It is served to founders who have not paid, so everything here is
+    either a yes/no or a count. The counts are what the paywall uses to say
+    "your report is ready, with 3 root causes and 6 actions" without giving
+    away what they are.
+    """
+
+    ready: bool
+    unlocked: bool
+    report_id: int | None = None
+    generated_at: datetime | None = None
+    root_cause_count: int = 0
+    action_count: int = 0

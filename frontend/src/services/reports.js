@@ -74,6 +74,21 @@ export async function getLatestReport() {
   }
 }
 
+/**
+ * Whether the founder's report exists and whether their plan opens it.
+ *
+ * The one report call a founder without the Reports feature may make: Free
+ * runs the diagnosis but pays to read what it wrote, so the "building your
+ * report" screen and the paywall need an answer that is not a 403. Carries
+ * readiness and counts only -- never the report's content.
+ *
+ * @returns {Promise<{ready:boolean, unlocked:boolean, report_id:number|null,
+ *   generated_at:string|null, root_cause_count:number, action_count:number}>}
+ */
+export function getReportStatus() {
+  return get('/reports/status');
+}
+
 export function getReport(reportId) {
   return get(`/reports/${reportId}`);
 }

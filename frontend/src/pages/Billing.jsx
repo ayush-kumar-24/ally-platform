@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { MOCK_PLANS } from '../data/mockData';
 import { getProfile } from '../services/profile';
 import { getCatalog, getMyPlan } from '../services/plans';
@@ -194,8 +194,7 @@ function useCatalog() {
   return { plans, live };
 }
 
-function PlansView({ onSelectPlan, currentPlan }) {
-  const { plans: PLANS } = useCatalog();
+function PlansView({ plans: PLANS, onSelectPlan, currentPlan }) {
   return (
     <>
       {/* Hero */}
@@ -886,7 +885,7 @@ function ActivatingView({ plan, order, callback, onActivated, onViewStatus }) {
 /* ═══════════════════════════════════════════
    VIEW 3 — Payment Success / Confirmation
 ═══════════════════════════════════════════ */
-function SuccessView({ plan, order, onViewStatus }) {
+function SuccessView({ plan, order, onViewStatus, onReturn }) {
   const [founder, setFounder] = useState(null);
   useEffect(() => { getProfile().then(setFounder).catch(() => setFounder(null)); }, []);
   return (
@@ -924,7 +923,19 @@ function SuccessView({ plan, order, onViewStatus }) {
         )}
         <div className="bl-sd-row"><span>Status</span><strong className="bl-status-badge active">Active</strong></div>
       </div>
-      <button id="view-subscription-btn" className="bl-pay-btn" onClick={onViewStatus}>
+      {/* Arrived from the report's unlock screen: the report is what they
+          paid to read, so that is the first button, not their subscription. */}
+      {onReturn && (
+        <button id="view-report-btn" className="bl-pay-btn" onClick={onReturn}>
+          View my Clarity Report
+        </button>
+      )}
+      <button
+        id="view-subscription-btn"
+        className={onReturn ? 'bl-link-btn' : 'bl-pay-btn'}
+        style={onReturn ? { marginTop: 14 } : undefined}
+        onClick={onViewStatus}
+      >
         View My Subscription
       </button>
     </div>
@@ -1119,6 +1130,16 @@ export default function Billing() {
      why they had left the page they asked for. This is that explanation. */
   const { state: navState } = useLocation();
   const needsPlan = Boolean(navState?.needsPlan);
+  /* The report's unlock screen sends the founder here with the plan they
+     picked (`selectPlan`) and where to go once it is active (`returnTo`), so
+     they land straight in checkout and come back to the report afterwards.
+     Only same-app paths are honoured for `returnTo`. */
+  const preselect = navState?.selectPlan || null;
+  const returnTo = typeof navState?.returnTo === 'string' && navState.returnTo.startsWith('/app/')
+    ? navState.returnTo : null;
+  const navigate = useNavigate();
+  const { plans, live } = useCatalog();
+  const preselectDone = useRef(false);
 
   // 'plans' | 'checkout' | 'activating' | 'success' | 'status'
   const [view, setView] = useState('plans');
@@ -1159,6 +1180,17 @@ export default function Billing() {
     setPaidCallback(null);
     setView('checkout');
   };
+
+  // Waits for the live catalog so the checkout quotes the real price, and
+  // runs once: going "Back" from checkout must leave them on the plans list.
+  useEffect(() => {
+    if (!preselect || !live || preselectDone.current) return;
+    preselectDone.current = true;
+    const plan = plans.find(p => p.id === preselect);
+    if (plan && plan.price > 0 && plan.id !== currentPlan) {
+      handleSelectPlan({ ...plan, displayPrice: plan.price });
+    }
+  }, [preselect, live, plans, currentPlan]);
 
   /* Razorpay reported a captured payment. That is NOT authority to show the
      plan as active: the grant happens server-side, either from the founder's
@@ -1217,6 +1249,7 @@ export default function Billing() {
 
       {view === 'plans' && (
         <PlansView
+          plans={plans}
           onSelectPlan={handleSelectPlan}
           currentPlan={currentPlan}
         />
@@ -1245,6 +1278,7 @@ export default function Billing() {
           plan={selectedPlan}
           order={paidOrder}
           onViewStatus={() => setView('status')}
+          onReturn={returnTo ? () => navigate(returnTo) : null}
         />
       )}
 

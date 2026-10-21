@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   createShareLink, downloadReportPdf, factList,
-  getLatestReport, getReport, getReportDocument,
+  getLatestReport, getReport, getReportDocument, getReportStatus,
 } from '../services/reports';
+import ReportPaywall from '../components/ReportPaywall';
 import { DnaError, DnaLoading, DnaNoReport } from '../components/DnaState';
 import FeedbackPrompt from '../components/FeedbackPrompt';
 import { FEEDBACK } from '../services/feedback';
@@ -238,8 +239,24 @@ export default function Report() {
   const load = useCallback(() => {
     const id = ++loadIdRef.current;
     setState({ status: 'loading' });
-    getLatestReport()
-      .then(async (latest) => {
+    /* Status first: at launch the diagnosis is free and the report is paid,
+       so a finished founder without a plan that includes Reports gets the
+       unlock screen instead of a 403. A failed status call (e.g. a backend
+       that predates it) falls through to the old path rather than blocking
+       a paying founder from their report. */
+    getReportStatus()
+      .catch(() => null)
+      .then((status) => {
+        if (status && !status.ready) return { kind: 'none' };
+        if (status && !status.unlocked) return { kind: 'locked', status };
+        return getLatestReport().then(latest => ({ kind: 'latest', latest }));
+      })
+      .then(async (step) => {
+        if (step.kind === 'locked') {
+          if (id === loadIdRef.current) setState({ status: 'locked', paywall: step.status });
+          return;
+        }
+        const latest = step.kind === 'latest' ? step.latest : null;
         if (!latest) {
           if (id === loadIdRef.current) setState({ status: 'no-report' });
           return;
@@ -256,7 +273,11 @@ export default function Report() {
         }
       })
       .catch((error) => {
-        if (id === loadIdRef.current) setState({ status: 'error', error });
+        if (id !== loadIdRef.current) return;
+        // The server is the authority on the plan: a 403 here means the report
+        // exists but is not on their plan, whatever the status call said.
+        if (error?.status === 403) setState({ status: 'locked', paywall: null });
+        else setState({ status: 'error', error });
       });
   }, []);
 
@@ -322,6 +343,7 @@ export default function Report() {
 
   if (state.status === 'loading') return <DnaLoading label="Loading your report…" />;
   if (state.status === 'no-report') return <DnaNoReport kind="report" />;
+  if (state.status === 'locked') return <ReportPaywall status={state.paywall} />;
   if (state.status === 'error') return <DnaError onRetry={load} />;
 
   return (

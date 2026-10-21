@@ -55,10 +55,32 @@ def _catalog_only_service(monkeypatch):
 # --- the catalog invariant these gates rely on ------------------------------
 
 
-def test_free_at_launch_is_empty():
-    """Everything else here is pointless if this ever stops being true: the
-    gates are what turn 'Free has no features' into 'Free can do nothing'."""
-    assert _FREE_AT_LAUNCH == frozenset()
+def test_free_at_launch_runs_the_diagnosis_but_cannot_read_the_report():
+    """Pay-to-reveal: at public launch Free carries the diagnosis and nothing
+    else. If REPORTS ever slipped in, the report would be free; if DIAGNOSIS
+    fell out, founders would be asked to pay before seeing any value."""
+    assert _FREE_AT_LAUNCH == frozenset({Feature.DIAGNOSIS, Feature.VOICE_DIAGNOSIS})
+    assert Feature.REPORTS not in _FREE_AT_LAUNCH
+
+
+def _free_at_launch(monkeypatch):
+    monkeypatch.setitem(
+        PLANS, PlanTier.FREE, PLANS[PlanTier.FREE].__class__(
+            **{**PLANS[PlanTier.FREE].__dict__, "features": _FREE_AT_LAUNCH}
+        ),
+    )
+
+
+def test_launch_free_passes_the_diagnosis_gate(monkeypatch):
+    _free_at_launch(monkeypatch)
+    require_diagnosis(founder=Founder("free"), db=None)   # must not raise
+
+
+@pytest.mark.parametrize("gate", [require_reports, require_goals])
+def test_launch_free_is_refused_the_report_and_everything_paid(gate, monkeypatch):
+    _free_at_launch(monkeypatch)
+    with pytest.raises(FeatureNotInPlanError):
+        gate(founder=Founder("free"), db=None)
 
 
 # --- structural: the routers actually carry the gates -----------------------

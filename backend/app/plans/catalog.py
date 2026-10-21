@@ -308,24 +308,37 @@ _FREE_TESTING = (_BASE | _WORKSPACE | frozenset({
     Feature.EMAIL_NOTIFICATIONS,
 })) - frozenset({Feature.VOICE_CHAT})
 
-#: What Free carries AT PUBLIC LAUNCH: nothing.
+#: What Free carries AT PUBLIC LAUNCH: the diagnosis, and not the report.
 #:
-#: There is no free plan once we launch. Free stops being a tier anyone uses and
-#: becomes the state a founder is in before they have chosen one -- they can sign
-#: in, and the app sends them to the plans page. Empty rather than `_BASE`,
-#: because _BASE is the diagnosis and the report, and that is precisely what the
-#: Rs 199 plan sells.
+#: Pay-to-reveal. A founder signs in, finishes onboarding and runs the whole
+#: diagnosis without meeting a price -- the report is written the moment they
+#: finish -- and pays at the point the report is ready to read. The value is
+#: then already in front of them, which a price at the door could never show.
 #:
-#: Every gate reads this through `Plan.includes`, so emptying it here closes
-#: every feature at once rather than leaving one route ungated because somebody
-#: forgot it.
-_FREE_AT_LAUNCH: frozenset[Feature] = frozenset()
+#: REPORTS is the line, and it is the right one because it is what the Rs 199
+#: plan sells: the diagnosis costs us a model run, the report is what the
+#: founder buys. Everything above Rs 199 (_WORKSPACE, _ADVISOR) stays paid, so
+#: "pay more for more" is the same tier ladder as before, just offered at the
+#: report instead of before the diagnosis.
+#:
+#: The lifetime cap (`diagnosis_lifetime_limit=1`) still applies to Free, so
+#: this is ONE free diagnosis, not unlimited model runs for anyone who signs
+#: up. The report it writes waits behind the paywall until a plan with REPORTS
+#: is bought; nothing is regenerated on payment.
+#:
+#: Every gate reads this through `Plan.includes`, so REPORTS, chat and the rest
+#: are refused server-side for Free -- not merely hidden by the UI.
+_FREE_AT_LAUNCH: frozenset[Feature] = frozenset({
+    Feature.DIAGNOSIS,
+    Feature.VOICE_DIAGNOSIS,
+})
 
 #: Settings, not a constant, so launch day is a deploy toggle rather than a
 #: release. Read once at import: a plan catalog that changed shape mid-process
 #: would gate two requests differently for the same founder.
 _FREE_FEATURES = _FREE_AT_LAUNCH if settings.PUBLIC_LAUNCH else _FREE_TESTING
-_FREE_TAGLINE = ("Choose a plan to begin." if settings.PUBLIC_LAUNCH
+_FREE_TAGLINE = ("Your diagnosis is free. Unlock the report from Rs 199."
+                 if settings.PUBLIC_LAUNCH
                  else "One month free. See what Ally finds.")
 
 
@@ -347,8 +360,9 @@ PLANS: dict[PlanTier, Plan] = {
         # voice chat and Know My Energy (paid on purpose since before this
         # change) and of PRIORITY_CALL, the one Rs 999 perk that is scarce
         # rather than merely paid.
-        # Resize this to `_BASE` at public launch, the same moment the credit
-        # ladder in the module docstring has to be restored.
+        # At public launch this becomes _FREE_AT_LAUNCH (diagnosis only, no
+        # report), the same moment the credit ladder in the module docstring
+        # has to be restored.
         # Parenthesised deliberately: set `-` binds tighter than `|`, so without
         # these brackets the subtraction applies only to the frozenset beside it
         # and VOICE_CHAT survives from _WORKSPACE -- silently handing Free a paid
