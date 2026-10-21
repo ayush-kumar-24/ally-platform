@@ -103,6 +103,17 @@ export default function AdminLayout() {
         </nav>
         <span className="adm-whoami">
           {me.email} · {me.role.replace('_', ' ')}
+          {/* Which build is on screen. Admin-only and deliberately plain: it
+              answers "is my change live?" in a glance, which is the question
+              that cost us the first ten minutes of yesterday's 404.
+              `title` carries the build time -- on the hover rather than on the
+              bar, because the commit is what someone checks and the timestamp
+              is what they check second. */}
+          {__BUILD_SHA__ && (
+            <span className="adm-build" title={`Built ${__BUILD_TIME__}`}>
+              {' · build '}{__BUILD_SHA__}
+            </span>
+          )}
         </span>
       </header>
       <main id="main-content" tabIndex={-1} className="adm-main">

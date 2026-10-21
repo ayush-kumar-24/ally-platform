@@ -106,7 +106,26 @@ function stampChunkImports(id) {
   }
 }
 
+/* WHAT IS ACTUALLY LIVE.
+ *
+ * Yesterday a new admin page returned "page not found" on a deploy the
+ * workflow had marked SUCCESS -- the files were in the bucket and the browser
+ * was running an older build. Nobody could tell which build was live, so the
+ * first ten minutes went on "is it deployed?" rather than on the cause.
+ *
+ * Baked in at build time, so it describes the build the viewer is holding
+ * rather than whatever the server last pushed. Unknown locally and in any
+ * build where the CI does not pass these through -- "unknown" being the
+ * honest answer there, not a guess.
+ */
+const buildSha = process.env.VITE_BUILD_SHA || process.env.GITHUB_SHA || ''
+const buildTime = new Date().toISOString()
+
 export default defineConfig({
+  define: {
+    __BUILD_SHA__: JSON.stringify(buildSha.slice(0, 7)),
+    __BUILD_TIME__: JSON.stringify(buildTime),
+  },
   plugins: [
     react(),
     tailwindcss(),

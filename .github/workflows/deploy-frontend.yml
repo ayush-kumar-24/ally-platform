@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - "frontend/**"
+      # Watch itself, the way backend-ci.yml watches its own file. Without
+      # this, a mistake in these steps stays invisible until the next real
+      # frontend change -- and then breaks THAT deploy instead of its own.
+      - ".github/workflows/deploy-frontend.yml"
 
   # Allow manual trigger from GitHub Actions tab
   workflow_dispatch:
@@ -39,6 +43,11 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
+          # Baked into the bundle and shown in the admin bar, so anyone can
+          # see WHICH build is live instead of guessing. Yesterday a new page
+          # 404'd on a deploy marked SUCCESS and the first ten minutes went on
+          # "is it deployed?" rather than on the cause.
+          VITE_BUILD_SHA: ${{ github.sha }}
 
       # 5. Configure AWS credentials
       - name: Configure AWS credentials
