@@ -11,15 +11,21 @@ October 2026.**
 ## What runs it today
 
 Since the move from ECS to EC2 (October 2026) the primary schedule is a
-**systemd timer on the production EC2 host**, not EventBridge. Per the AWS
-team's Phase 1–5 Completion Report it runs **daily at 02:30 UTC**
+**systemd timer on the production EC2 host**. It runs **daily at 02:30 UTC**
 (`Persistent=false`) through the shared job runner `/usr/local/sbin/ally-run-job`.
 The old ECS Scheduler job `ally-account-deletion-daily` was deleted with the
-rest of ECS. The timer unit lives on the host, not in this repository — ask the
-AWS team (Pranjal / Savitri) to change it.
+rest of ECS.
 
-`.github/workflows/internal-job-sweeps.yml` still calls the same endpoint daily
-at `20 19 * * *` UTC as a backstop (see below). Running both is safe.
+Production also keeps two independent backstops:
+
+- **EventBridge API Destination:** daily at **19:20 UTC (00:50 IST)**.
+- **GitHub Actions:** daily at **19:27 UTC (00:57 IST)** via
+  `.github/workflows/internal-job-sweeps.yml`.
+
+The GitHub backstop is deliberately staggered seven minutes after EventBridge
+and away from the workflow's `*/10` general sweep. This makes the three
+schedulers independent rather than having two backstops share the same nominal
+minute. The endpoint is idempotent, so multiple healthy schedulers are safe.
 
 ## What it calls
 
@@ -33,8 +39,10 @@ Header: X-Internal-Secret: <INTERNAL_JOB_SECRET>
 Once a day is enough — the sweep only ever acts on founders whose 30-day window
 has **already** closed, so a more frequent schedule buys nothing.
 
-*History:* this page originally asked for an EventBridge Scheduler rule at
-00:50 IST (`cron(20 19 * * ? *)` UTC). The EC2 timer at 02:30 UTC replaced it.
+*History:* the EC2 timer became the primary after the ECS retirement. The
+EventBridge rule at 00:50 IST was retained as an independently healthy
+backstop rather than removed, and GitHub Actions is a second staggered
+backstop.
 
 ## Why GitHub Actions alone is not enough
 
@@ -53,10 +61,11 @@ reconciliation that is an inconvenience; for erasure it means a right under the
 DPDP Act stops being honoured with no alarm and no log line, because a job that
 does not run produces no output to notice.
 
-The workflow now runs it daily as a backstop. Running both is harmless: the
-sweep is idempotent and `find_due_for_deletion()` only returns founders who are
-due *and* not yet executed, so whichever fires first does the work and the
-other finds nothing to do.
+The workflow now runs it daily as a secondary backstop. Running all three
+schedulers is harmless: the sweep is idempotent and
+`find_due_for_deletion()` only returns founders who are due *and* not yet
+executed, so whichever fires first does the work and the others find nothing
+to do.
 
 ## It is safe to run again, and safe to run late
 
