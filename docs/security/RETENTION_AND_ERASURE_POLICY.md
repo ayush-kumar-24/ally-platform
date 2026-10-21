@@ -118,7 +118,7 @@ Target order, all inside `AccountDeletionExecutor`, one founder at a time:
 
 1. RDS automated backups age out at the retention window. `[DOC]` 7 days; `[UNKNOWN]` verify. Erasure is **not** applied to backups in place.
 2. **Erasure replay.** `data_deletion_requests` (now retained) is the replay list. Any restore of production data to any environment must run `process-deletions` for every founder with `deletion_executed_at` set **before** the restored DB serves traffic. Day 5 adds this to `backend/docs/RESTORE.md`.
-3. Manual snapshots, cross-region copies and S3 versioning are each `[UNKNOWN]`. If any exist, each needs an expiry no longer than the backup window, or a documented reason.
+3. Manual snapshots and cross-region copies remain `[UNKNOWN]`. Production S3 versioning is enabled. Founder erasure therefore permanently deletes current and noncurrent object versions plus delete markers under the founder-scoped attachment/report prefixes; there is no S3 lifecycle configuration to age these out automatically.
 4. **Production data copies.** Copying production data to staging or local is forbidden `[DECISION]`. Reference-data dumps (`scripts/dump_reference_data.py`) stay restricted to their allowlist (`[CODE]` already).
 
 ## 6. Day 4 implementation notes
@@ -234,11 +234,16 @@ Day 4 implemented the lifecycle and security-testing parts of this policy. Nothi
 ### 6.3 Deploy prerequisites `[UNKNOWN]` (verify before enabling the sweep)
 
 1. **Supabase admin key.** Where `AUTH_PROVIDER=supabase`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_URL` must be set. Otherwise every erasure aborts with `ExternalErasureError`: fail-closed, and visible as `failed_count` (J-13).
-2. **S3 permissions.** The ECS task role needs:
-   - `s3:ListBucket` on the `attachments/` and `reports/` prefixes
-   - `s3:DeleteObject` on both prefixes
+2. **S3 permissions.** The production bucket is versioned, so erasure must remove
+   current objects, noncurrent versions and delete markers. The runtime EC2 role needs:
+   - `s3:ListBucket` on the storage bucket
+   - `s3:ListBucketVersions` scoped by `s3:prefix` to `attachments/*` and `reports/*`
+   - `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:DeleteObjectVersion`
+     on `attachments/*` and `reports/*`
 
-   Without them, founders stay `pending_storage` and `drain-object-deletions` reports `remaining_count > 0` (J-6).
+   The durable deletion queue uses the version-aware storage methods for S3 refs. Any
+   listing or version-delete failure is fail-closed: the queue row remains and the founder
+   stays `pending_storage` until a later retry succeeds (J-6).
 3. **`ally_app` grants.** `ally_app` needs DELETE (and UPDATE for scrubs) on every DELETE and SCRUB table. Most legacy grants came from infrastructure, not migrations (J-2). The test harness grants everything, so it cannot see a missing grant. A missing grant aborts erasure; it does not skip the table.
 4. **Migration first.** Run migration `e2b7c4d9a161` before deploying the code:
    - The sweep needs `pending_object_deletions`.
