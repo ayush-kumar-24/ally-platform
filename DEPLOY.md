@@ -148,6 +148,21 @@ bandwidth counting against your Vercel plan. The alternative is pointing
 `VITE_API_BASE_URL` at the backend directly and adding the Vercel domain to
 `CORS_ORIGINS` — fewer hops, more moving parts.
 
+## Which one actually serves the domain
+
+**20 Oct 2026 — probably S3, not Vercel.** The Vercel account connected to this
+project has one project on it (`skill-lens`) and no ally-platform project at
+all, so `app.goxlally.ai` is not being served from there. Treat the S3 workflow
+as the live path until the AWS team confirms otherwise.
+
+What prompted the check: a new admin page shipped, the S3 workflow went green,
+and the page still returned the app's own 404 -- because `index.html` was served
+from cache and still named the previous JS bundle. The workflow had no cache
+invalidation step at all. It has one now (`CLOUDFRONT_DISTRIBUTION_ID`, which
+warns and carries on when unset), but the underlying question -- whether a CDN
+sits in front of the bucket, and which distribution -- is still the AWS team's
+to answer.
+
 ## The existing S3 workflow
 
 `.github/workflows/deploy-frontend.yml` pushes `frontend/dist` to S3 on every

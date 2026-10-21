@@ -53,3 +53,41 @@ jobs:
         run: |
           # Sync files (HTML, JS, CSS, assets) to S3 bucket
           aws s3 sync frontend/dist/ s3://${{ secrets.S3_BUCKET_NAME }}/ --delete
+
+      # 7. Tell the CDN the files changed.
+      #
+      # WITHOUT THIS THE DEPLOY LOOKS LIKE IT WORKED AND CHANGES NOTHING.
+      # Vite fingerprints every asset (index-CP0Hg8LA.js), so the JS and CSS
+      # are safe to cache forever -- but `index.html` is NOT fingerprinted, and
+      # it is the file that names which bundle to load. A cached index.html
+      # keeps pointing at yesterday's bundle, so a visitor runs the old app on
+      # top of a fully updated bucket.
+      #
+      # That is exactly how a new admin page at /admin/ai-spend returned the
+      # app's own 404 on the day it shipped: the files were in S3, the workflow
+      # was green, and the browser was running a build that had never heard of
+      # the route.
+      #
+      # Only index.html needs purging. Invalidating /* costs more and buys
+      # nothing, because every other path is content-addressed.
+      #
+      # SKIPPED, NOT FAILED, when the distribution id is not configured. If the
+      # domain turns out to be served some other way, a missing secret must not
+      # start failing a deploy that is otherwise fine -- it should say so and
+      # carry on.
+      # The id is read through `env`, not `secrets`, because GitHub does NOT
+      # expose the `secrets` context to a step's `if:`. Written that way first,
+      # this step would have been skipped on every run, forever, while the
+      # workflow stayed green -- the same class of silent no-op it exists to
+      # fix.
+      - name: Invalidate CDN cache for index.html
+        env:
+          CF_DIST_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          if [ -z "$CF_DIST_ID" ]; then
+            echo "::warning::CLOUDFRONT_DISTRIBUTION_ID is not set, so no cache was invalidated. If app.goxlally.ai is served through CloudFront, visitors will keep loading the previous build until the cached index.html expires."
+            exit 0
+          fi
+          aws cloudfront create-invalidation \
+            --distribution-id "$CF_DIST_ID" \
+            --paths "/index.html" "/"
