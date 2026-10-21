@@ -54,6 +54,13 @@ jobs:
       - name: Python syntax check
         run: python -m compileall -q app
 
+      - name: Shell syntax check
+        run: |
+          bash -n scripts/deploy_ec2_runtime.sh
+          bash -n scripts/run_ec2_deploy_job.sh
+          bash -n scripts/run_ec2_operational_job.sh
+
+
       - name: Run RLS regression tests
         run: pytest tests/test_rls_context.py -q
 

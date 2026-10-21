@@ -114,20 +114,54 @@ which is why the log line and not the response is what the alarms read.
 
 ### Alarms
 
-1. **Absence of `deletion sweep completed` for 48 hours.** The failure this job
-   has to be watched for is that it stops running, and a job that does not run
-   produces no output at all — so an expected line going missing is the only
-   thing that can catch it. This is the alarm that would have caught the
-   `workflow_dispatch` gate above.
-2. **`failed_count` above zero.** Those founders asked to be erased and have
-   not been. They are retried on the next sweep, but a number that does not
-   come back down is a schema problem somebody has to look at — most likely a
-   new founder-scoped table nobody added to `_HARD_DELETE_TABLES` in
-   `app/privacy/deletion_executor.py`.
+The production EC2 timer does not depend on the retired ECS log group for its
+heartbeat. The repo-managed runner `backend/scripts/run_ec2_operational_job.sh`
+is installed as `/usr/local/sbin/ally-run-job` during backend deployment and
+publishes operational metrics directly to CloudWatch namespace `GoXL/Ally`.
 
-Both alarms read JSON fields, not the formatted message, so a refactor that
-interpolated the counts into the string would break them silently. That is what
-the last test in that file exists to stop.
+1. **Primary sweep missing for 48 hours.** After a successful
+   `process-deletions` response, the EC2 runner publishes
+   `DeletionSweepCompleted=1`. Alarm
+   `ally-deletion-sweep-heartbeat-missing` treats missing data as breaching,
+   so a stopped timer, failed HTTP call, invalid response, or failed metric
+   publication eventually becomes visible instead of looking green.
+2. **`failed_count` above zero.** The endpoint deliberately keeps HTTP 200
+   when one founder fails so the rest of the sweep can continue. The EC2 runner
+   therefore parses `failed_count` from the response and, when it is above
+   zero, publishes `DeletionSweepFailed=<failed_count>`. Alarm
+   `ally-deletion-sweep-failures` must trigger at `>= 1` and treat missing
+   data as not breaching. Those founders are retried on the next sweep, but any
+   failure is a compliance signal that must be investigated.
+
+The endpoint log line remains important for diagnosis and is pinned by
+`tests/test_internal_jobs_deletion_logging.py`, but production alarms must not
+depend on the legacy `/ecs/ally-backend-task` log group left behind after ECS
+retirement.
+
+
+Provision or repair the failure alarm with an operator identity that is allowed
+to manage CloudWatch alarms:
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --region ap-south-1 \
+  --alarm-name ally-deletion-sweep-failures \
+  --alarm-description "Account erasure sweep reported one or more founder failures" \
+  --namespace 'GoXL/Ally' \
+  --metric-name DeletionSweepFailed \
+  --statistic Sum \
+  --period 60 \
+  --evaluation-periods 1 \
+  --datapoints-to-alarm 1 \
+  --threshold 1 \
+  --comparison-operator GreaterThanOrEqualToThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions arn:aws:sns:ap-south-1:010724906865:ally-production-alerts
+```
+
+Do not emit a synthetic failure metric merely to test the alarm in production.
+Verify its configuration directly, and rely on a real non-zero
+`DeletionSweepFailed` datapoint to exercise the notification path.
 
 
 To answer "is anyone stuck?" directly, without waiting for a sweep:
