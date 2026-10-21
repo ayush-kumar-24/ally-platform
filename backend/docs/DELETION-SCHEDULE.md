@@ -139,6 +139,31 @@ depend on the legacy `/ecs/ally-backend-task` log group left behind after ECS
 retirement.
 
 
+Provision or repair the failure alarm with an operator identity that is allowed
+to manage CloudWatch alarms:
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --region ap-south-1 \
+  --alarm-name ally-deletion-sweep-failures \
+  --alarm-description "Account erasure sweep reported one or more founder failures" \
+  --namespace 'GoXL/Ally' \
+  --metric-name DeletionSweepFailed \
+  --statistic Sum \
+  --period 60 \
+  --evaluation-periods 1 \
+  --datapoints-to-alarm 1 \
+  --threshold 1 \
+  --comparison-operator GreaterThanOrEqualToThreshold \
+  --treat-missing-data notBreaching \
+  --alarm-actions arn:aws:sns:ap-south-1:010724906865:ally-production-alerts
+```
+
+Do not emit a synthetic failure metric merely to test the alarm in production.
+Verify its configuration directly, and rely on a real non-zero
+`DeletionSweepFailed` datapoint to exercise the notification path.
+
+
 To answer "is anyone stuck?" directly, without waiting for a sweep:
 
 ```sql
