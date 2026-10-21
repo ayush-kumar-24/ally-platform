@@ -135,10 +135,18 @@ def _delete_one(kind: str, ref: str, storage, uploads_root: Path) -> None:
     if kind == KIND_S3_OBJECT:
         if storage is None:
             raise StorageNotConfigured()
-        storage.delete(ref)
+        permanent_delete = getattr(storage, "delete_all_versions", None)
+        if permanent_delete is not None:
+            permanent_delete(ref)
+        else:
+            storage.delete(ref)
     elif kind == KIND_S3_PREFIX:
         if storage is None:
             raise StorageNotConfigured()
+        permanent_prefix_delete = getattr(storage, "delete_prefix_all_versions", None)
+        if permanent_prefix_delete is not None:
+            permanent_prefix_delete(ref)
+            return
         lister = getattr(storage, "list_keys", None)
         if lister is None:
             raise PrefixListingUnsupported()

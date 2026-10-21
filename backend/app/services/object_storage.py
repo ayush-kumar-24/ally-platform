@@ -81,6 +81,87 @@ class S3ObjectStorage:
         except Exception as exc:  # noqa: BLE001
             raise ObjectStorageError(f"s3: delete failed for {key!r}: {exc}") from exc
 
+    def _version_refs(self, prefix: str, *, exact_key: str | None = None) -> list[tuple[str, str]]:
+        """Return every object version and delete marker under a safe scope.
+
+        Account erasure must remove historical versions as well as the current
+        object. A normal DeleteObject call on a versioned bucket only creates a
+        delete marker and leaves the older bytes recoverable.
+        """
+        try:
+            refs: list[tuple[str, str]] = []
+            for page in self._client.get_paginator("list_object_versions").paginate(
+                    Bucket=self.bucket, Prefix=prefix):
+                for collection in ("Versions", "DeleteMarkers"):
+                    for item in page.get(collection, []) or []:
+                        key = item.get("Key")
+                        version_id = item.get("VersionId")
+                        if exact_key is not None:
+                            if key != exact_key:
+                                continue
+                        elif not isinstance(key, str) or not key.startswith(prefix):
+                            raise ObjectStorageError(
+                                "s3: version listing returned key outside requested prefix")
+                        if not isinstance(key, str) or not version_id:
+                            raise ObjectStorageError(
+                                "s3: version listing returned an incomplete object reference")
+                        refs.append((key, str(version_id)))
+            return refs
+        except ObjectStorageError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- boto raises many shapes
+            raise ObjectStorageError(
+                f"s3: version listing failed ({type(exc).__name__})") from exc
+
+    def delete_all_versions(self, key: str) -> None:
+        """Permanently remove one key, including historical versions/markers.
+
+        The ordinary delete happens first so the current object disappears
+        immediately and unversioned buckets remain supported. On a versioned
+        bucket that may create a delete marker; the version pass removes it too.
+        """
+        self.delete(key)
+        try:
+            for object_key, version_id in self._version_refs(key, exact_key=key):
+                self._client.delete_object(
+                    Bucket=self.bucket,
+                    Key=object_key,
+                    VersionId=version_id,
+                )
+        except ObjectStorageError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- boto raises many shapes
+            raise ObjectStorageError(
+                f"s3: permanent object delete failed ({type(exc).__name__})") from exc
+
+    def delete_prefix_all_versions(self, prefix: str) -> None:
+        """Permanently remove every current and historical object in a prefix."""
+        if not prefix or not prefix.endswith("/"):
+            raise ObjectStorageError(
+                "s3: refusing to permanently delete a non-directory prefix")
+
+        # Hide/remove every currently visible object first. This preserves the
+        # existing behaviour on unversioned buckets and creates delete markers
+        # on versioned buckets; the version pass below removes those markers.
+        for key in self.list_keys(prefix):
+            if not key.startswith(prefix):
+                raise ObjectStorageError(
+                    "s3: listing returned key outside requested prefix")
+            self.delete(key)
+
+        try:
+            for key, version_id in self._version_refs(prefix):
+                self._client.delete_object(
+                    Bucket=self.bucket,
+                    Key=key,
+                    VersionId=version_id,
+                )
+        except ObjectStorageError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- boto raises many shapes
+            raise ObjectStorageError(
+                f"s3: permanent prefix delete failed ({type(exc).__name__})") from exc
+
     def list_keys(self, prefix: str) -> list[str]:
         """Every key under `prefix`. Used by erasure to find objects no database
         row names any more (e.g. an avatar replaced while S3 was failing).
