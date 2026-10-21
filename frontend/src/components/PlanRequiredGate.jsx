@@ -1,9 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { getMyPlan } from '../services/plans';
+import { FEATURES, getMyPlan } from '../services/plans';
+import { getReportStatus } from '../services/reports';
 
 /**
- * Sends a founder with no plan to the plans page.
+ * Keeps a founder who has not paid inside the diagnosis, and sends them to the
+ * report's unlock screen once it is written.
+ *
+ * PAY-TO-REVEAL (2026-10). The price used to be asked at the door: a founder
+ * with no plan was sent to billing before they had seen anything. Now the
+ * diagnosis is free (app/plans/catalog.py, _FREE_AT_LAUNCH) and the price is
+ * asked when the report is ready -- /app/report shows the unlock screen and the
+ * plan ladder. So this gate no longer redirects to billing. A founder without
+ * the Reports feature may walk the whole diagnosis flow (DIAGNOSIS_FLOW below);
+ * anywhere else sends them to their report if it exists, or back into the
+ * diagnosis if it does not.
+ *
+ * The condition is "no REPORTS", not "no features": Free at launch carries the
+ * diagnosis, so its feature set is no longer empty, and the report is the line
+ * every paid tier crosses. During testing Free carries REPORTS, so this stays
+ * inert until PUBLIC_LAUNCH, exactly as before.
+ *
+ * The history below is from the pay-at-the-door version and still explains
+ * why the gate exists and why it fails open.
+ *
+ * Original: sends a founder with no plan to the plans page.
  *
  * Nothing is free once we launch, so a founder who has not chosen a plan can
  * sign in and then do precisely nothing. Without this they would meet that as a
@@ -57,6 +78,20 @@ import { getMyPlan } from '../services/plans';
  * Anything added here must be genuinely free of plan-gated content, since the
  * gate is the only thing standing between it and a founder with no entitlements.
  */
+/**
+ * The free part of the product at launch: the three diagnosis phases, the
+ * wait while the report is written, and the report page itself (which shows
+ * the unlock screen when the plan does not include it). Never redirected away
+ * from -- a founder mid-diagnosis must never be bounced out of it.
+ */
+const DIAGNOSIS_FLOW = [
+  '/app/founder-dna-journey',
+  '/app/current-problem',
+  '/app/diagnosis',
+  '/app/thinking',
+  '/app/report',
+];
+
 const ALWAYS_REACHABLE = [
   '/app/billing',
   '/app/profile',
@@ -73,19 +108,22 @@ export default function PlanRequiredGate() {
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    if (ALWAYS_REACHABLE.some(p => pathname.startsWith(p))) return undefined;
+    if ([...ALWAYS_REACHABLE, ...DIAGNOSIS_FLOW].some(p => pathname.startsWith(p))) {
+      return undefined;
+    }
 
     let cancelled = false;
     getMyPlan()
-      .then((plan) => {
+      .then(async (plan) => {
         if (cancelled) return;
         const features = Array.isArray(plan?.features) ? plan.features : null;
         // `null` means we could not tell — treat that as "let them through",
-        // the same as an error. Only a genuine empty list is a founder with
-        // nothing.
-        if (features && features.length === 0) {
-          navigate('/app/billing', { replace: true, state: { needsPlan: true } });
-        }
+        // the same as an error. Only a plan we can read, and which lacks the
+        // report, is a founder who has not paid.
+        if (!features || features.includes(FEATURES.REPORTS)) return;
+        const status = await getReportStatus().catch(() => null);
+        if (cancelled) return;
+        navigate(status?.ready ? '/app/report' : '/app/founder-dna-journey', { replace: true });
       })
       .catch(() => { /* fail open — see the note above */ })
       .finally(() => { if (!cancelled) setChecked(true); });

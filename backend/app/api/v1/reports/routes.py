@@ -39,7 +39,7 @@ from app.api.v1.reports.pdf_delivery import (
 from app.api.v1.reports.repository import reports_repository
 from app.core.config import settings
 from app.api.v1.reports.schemas import (
-    ActionPlanView, InsightsView, ReportView, SectionOut, SectionSlice,
+    ActionPlanView, InsightsView, ReportStatus, ReportView, SectionOut, SectionSlice,
     ShareCreated, ShareOut, SharedReportView, SharedSection,
 )
 from app.core.logger import logger
@@ -49,6 +49,7 @@ from app.db.session import (
     set_founder_rls_context,
 )
 from app.models import Founder, FounderReport
+from app.repositories import intelligence_repository
 
 
 #: The public answer for every share failure, whatever the real cause.
@@ -117,6 +118,33 @@ router = APIRouter(prefix="/reports", tags=["reports"],
 # BEFORE the gated router in api/v1/router.py so `/reports/shared/{token}`
 # keeps the route precedence it has today.
 public_router = APIRouter(prefix="/reports", tags=["reports"])
+
+
+# FOUNDER, NOT GATED. The one report endpoint a founder without
+# Feature.REPORTS may call: it says whether a report exists and whether their
+# plan opens it, and nothing about what it says. Free runs the diagnosis at
+# launch but cannot read the report, so the "building your report" screen and
+# the paywall need an answer that is not a 403. Included BEFORE the gated
+# router in api/v1/router.py, or `/reports/{report_id}` would claim "status".
+status_router = APIRouter(prefix="/reports", tags=["reports"])
+
+
+@status_router.get("/status", response_model=ReportStatus)
+def report_status(founder: Founder = Depends(get_founder_record),
+                  db: Session = Depends(get_db)) -> ReportStatus:
+    """Readiness and lock state of the founder's current report."""
+    unlocked = container.entitlement_service(db).has_feature(founder.plan_type, Feature.REPORTS)
+    report = intelligence_repository.get_latest_active_report(db, founder.founder_id)
+    if report is None:
+        return ReportStatus(ready=False, unlocked=unlocked)
+    return ReportStatus(
+        ready=True,
+        unlocked=unlocked,
+        report_id=report.report_id,
+        generated_at=report.generated_at,
+        root_cause_count=len(report.top_root_cause_ids or []),
+        action_count=len(report.confirm_actions or []) + len(report.solve_actions or []),
+    )
 
 
 # --- helpers ----------------------------------------------------------------
