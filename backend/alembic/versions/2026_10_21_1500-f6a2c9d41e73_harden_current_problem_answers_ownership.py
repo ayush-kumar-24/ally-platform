@@ -1,7 +1,7 @@
 """Harden current_problem_answers ownership so RLS cannot be bypassed.
 
 Revision ID: f6a2c9d41e73
-Revises: d1a4f8c62b73
+Revises: b8d4e17a63c9
 Create Date: 2026-10-21 15:00:00.000000
 
 Production audit found that public.current_problem_answers was owned by the
@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 
 revision = "f6a2c9d41e73"
-down_revision = "d1a4f8c62b73"
+down_revision = "b8d4e17a63c9"
 branch_labels = None
 depends_on = None
 
