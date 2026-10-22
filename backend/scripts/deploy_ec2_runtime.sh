@@ -31,7 +31,42 @@ BASE_ENV_FILE="${ALLY_ENV_FILE:-/root/ally-backend-test.env}"
 # `${ENV_FILE:-}` keeps the trap safe on the paths that never create one at all
 # (rollback, and every early exit in deploy_runtime's preflight).
 ENV_FILE=""
-trap 'rm -f "${ENV_FILE:-}"' EXIT
+
+# The throwaway container a deploy health-checks before touching production,
+# and the port it publishes on. Script-level for the same reason ENV_FILE is:
+# an EXIT trap cannot see a function-local.
+#
+# It was only ever removed on the two paths that reach the end of
+# deploy_runtime. Anything that kills the script in between -- an SSM execution
+# timeout, a cancelled workflow run -- left it behind holding 18000, and every
+# later deploy then died on "Bind for 127.0.0.1:18000 failed: port is already
+# allocated" with no way out but a human on the box. That is what happened on
+# 2026-10-23.
+CANDIDATE_PORT=18000
+CANDIDATE_NAME=""
+
+cleanup() {
+    rm -f "${ENV_FILE:-}"
+    if [[ -n "${CANDIDATE_NAME:-}" ]]; then
+        docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
+#: Remove whatever is publishing the candidate port, whatever it is called.
+#: Removing by NAME is not enough: an orphan from before this cleanup existed,
+#: or one left by a deploy that ran under a different CONTAINER_NAME, holds the
+#: port under a name this script would never guess. Safe to do bluntly --
+#: 18000 belongs to the candidate alone, the live container publishes the
+#: configured host port and never this one.
+free_candidate_port() {
+    local holder
+    holder="$(docker ps -q --filter "publish=${CANDIDATE_PORT}" 2>/dev/null || true)"
+    if [[ -n "$holder" ]]; then
+        echo "Port ${CANDIDATE_PORT} was still held by an earlier candidate; removing it."
+        docker rm -f $holder >/dev/null 2>&1 || true
+    fi
+}
 
 DEPLOY_FLAGS=(
   "ARCHETYPE_LLM=true"
@@ -242,26 +277,26 @@ deploy_runtime() {
 
   docker pull "$IMAGE_URI" >/dev/null
 
-  local candidate_name
-  candidate_name="${CONTAINER_NAME}-candidate"
-  docker rm -f "$candidate_name" >/dev/null 2>&1 || true
+  CANDIDATE_NAME="${CONTAINER_NAME}-candidate"
+  docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
+  free_candidate_port
 
   docker run -d \
-    --name "$candidate_name" \
+    --name "$CANDIDATE_NAME" \
     --network "$network" \
     --env-file "$ENV_FILE" \
-    -p 127.0.0.1:18000:8000 \
+    -p "127.0.0.1:${CANDIDATE_PORT}:8000" \
     "$IMAGE_URI" \
     uvicorn app.main:app --host 0.0.0.0 --port 8000 >/dev/null
 
-  if ! health_wait "http://127.0.0.1:18000/api/v1/health" 24 5; then
+  if ! health_wait "http://127.0.0.1:${CANDIDATE_PORT}/api/v1/health" 24 5; then
     echo "Candidate image failed its local health check. Live container was not changed."
-    docker logs --tail 100 "$candidate_name" 2>&1 || true
-    docker rm -f "$candidate_name" >/dev/null 2>&1 || true
-    exit 1
+    docker logs --tail 100 "$CANDIDATE_NAME" 2>&1 || true
+    exit 1                      # the EXIT trap removes the candidate
   fi
 
-  docker rm -f "$candidate_name" >/dev/null 2>&1 || true
+  docker rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || true
+  CANDIDATE_NAME=""             # gone deliberately; nothing for the trap to do
   mkdir -p "$STATE_DIR"
 
   if [[ -s "$STATE_FILE" ]]; then
