@@ -37,22 +37,24 @@ pytestmark = pytest.mark.skipif(not DSN, reason="ALLY_CRYPTO_PG_DSN not set (nee
 
 MIGRATION = next((Path(__file__).resolve().parents[1] / "alembic" / "versions")
                  .glob("*c4e7a2d91f30_founder_data_keys.py"))
+REPAIR_MIGRATION = next((Path(__file__).resolve().parents[1] / "alembic" / "versions")
+                        .glob("*7a4e2d91c6b3_revoke_founder_data_keys_delete.py"))
 MASTER = bytes(range(32))
 LOC = {"table": "messages", "column": "content"}
 
 
-def _load_migration():
-    spec = importlib.util.spec_from_file_location("founder_data_keys_migration", MIGRATION)
+def _load_migration(path=MIGRATION):
+    spec = importlib.util.spec_from_file_location("founder_data_keys_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def _run(engine, fn_name: str) -> None:
+def _run(engine, fn_name: str, path=MIGRATION) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    migration = _load_migration()
+    migration = _load_migration(path)
     with engine.begin() as conn:
         ctx = MigrationContext.configure(conn)
         with Operations.context(ctx):
@@ -125,6 +127,21 @@ def test_migration_creates_the_table_with_rls_and_least_privilege_grants(engine)
     assert rls is True
     assert policies == [("ally_founder_isolation", "{ally_app}")]
     assert grants == {"SELECT", "INSERT", "UPDATE"}  # no DELETE
+
+
+def test_repair_migration_revokes_accidental_delete_grant(engine):
+    with engine.begin() as conn:
+        conn.execute(text("GRANT DELETE ON public.founder_data_keys TO ally_app"))
+        assert conn.execute(text(
+            "SELECT has_table_privilege('ally_app', 'public.founder_data_keys', 'DELETE')"
+        )).scalar_one() is True
+
+    _run(engine, "upgrade", REPAIR_MIGRATION)
+
+    with engine.connect() as conn:
+        assert conn.execute(text(
+            "SELECT has_table_privilege('ally_app', 'public.founder_data_keys', 'DELETE')"
+        )).scalar_one() is False
 
 
 # --- constraints ---------------------------------------------------------------------
