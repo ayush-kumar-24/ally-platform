@@ -67,6 +67,18 @@ class AIRouter:
             if request.max_tokens is not None
             else (p.distress_max_tokens if distress else p.default_max_tokens)
         )
+        # Only the reasoning tier gets one, and only when it is a different
+        # provider from the default. A caller who named `requested_provider`
+        # asked for that provider specifically and is not silently given
+        # another; the default tier is already a failover chain and needs none.
+        fallback_provider = (
+            p.default_provider
+            if (reasoning
+                and request.requested_provider is None
+                and p.reasoning_provider != p.default_provider)
+            else None
+        )
         return RoutingDecision(
-            provider=provider, model=model, temperature=temperature, max_tokens=max_tokens
+            provider=provider, model=model, temperature=temperature,
+            max_tokens=max_tokens, fallback_provider=fallback_provider,
         )

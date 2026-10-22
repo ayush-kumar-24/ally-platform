@@ -4,6 +4,7 @@ Fully offline: MockLLMProvider only, no SDK, no network, no API keys.
 """
 
 import json
+import logging
 from decimal import Decimal
 
 import pytest
@@ -210,3 +211,148 @@ def test_execution_is_deterministic():
     a = service(MockLLMProvider(content=VALID_BODY)).execute(req())
     b = service(MockLLMProvider(content=VALID_BODY)).execute(req())
     assert a == b
+
+
+# --- the reasoning tier has a fallback, and a dead key is said out loud ------
+#
+# On 2026-10-22 a revoked Anthropic key took down every reasoning turn in
+# production for a day. Ordinary chat was fine: its provider is "auto", a chain
+# that tries each healthy provider. The reasoning tier names ONE provider and so
+# had nothing behind it -- the deep business questions Ally exists to answer
+# were exactly the ones that died, while "hey" worked. Three failures, pinned
+# here: no fallback, three pointless retries of a credential that cannot
+# recover, and a 401 logged at the same level as ordinary noise.
+
+class _Boom:
+    """A provider that always raises. `message` decides whether the service
+    should read it as a rejected credential."""
+
+    def __init__(self, message="upstream exploded"):
+        self.message = message
+        self.calls = 0
+
+    def generate(self, request):
+        self.calls += 1
+        raise RuntimeError(self.message)
+
+
+AUTH_401 = "anthropic authentication failed (401) invalid x-api-key"
+
+
+def tiered(primary, *, default=None, max_retries=2):
+    """A service shaped like production: a named reasoning provider, and a
+    separate default tier that is itself a failover chain."""
+    return build_execution_service(
+        {"strong": primary, "auto": default or MockLLMProvider(content=VALID_BODY)},
+        router=AIRouter(RoutingPolicy(
+            default_provider="auto", default_model="auto-model",
+            reasoning_provider="strong", reasoning_model="strong-model",
+        )),
+        max_retries=max_retries,
+    )
+
+
+def test_a_reasoning_turn_is_answered_by_the_fallback_when_its_provider_is_dead():
+    """THE OUTAGE. The founder gets an answer instead of 'I couldn't put
+    together a grounded answer'."""
+    out = tiered(_Boom(AUTH_401)).execute(req(reasoning_required=True))
+
+    assert out.ok
+    assert out.content == "Hello."
+
+
+def test_the_fallback_is_recorded_as_the_provider_that_answered():
+    """A fallback nobody can see in the metadata is a fallback nobody notices
+    is quietly carrying production."""
+    out = tiered(_Boom(AUTH_401)).execute(req(reasoning_required=True))
+
+    assert out.metadata.provider == "auto"
+    assert out.metadata.succeeded is True
+
+
+def test_a_healthy_reasoning_provider_is_still_the_one_used():
+    """The fallback must not become the default by accident -- the stronger
+    model is the whole point of the reasoning tier."""
+    strong = MockLLMProvider(content=json.dumps(
+        {"content": "From the strong model.", "response_type": "answer"}))
+    out = tiered(strong).execute(req(reasoning_required=True))
+
+    assert out.ok and out.content == "From the strong model."
+    assert out.metadata.provider == "strong"
+
+
+def test_an_ordinary_turn_gets_no_fallback_because_its_tier_is_already_a_chain():
+    boom = _Boom()
+    out = build_execution_service(
+        {"auto": boom, "strong": MockLLMProvider(content=VALID_BODY)},
+        router=AIRouter(RoutingPolicy(default_provider="auto",
+                                      reasoning_provider="strong")),
+        max_retries=0,
+    ).execute(req())
+
+    assert out.is_empty                              # not quietly sent elsewhere
+    assert boom.calls == 1
+
+
+def test_a_caller_who_names_a_provider_is_never_given_a_different_one():
+    """`requested_provider` is a specific instruction, not a preference."""
+    boom = _Boom()
+    out = build_execution_service(
+        {"strong": boom, "auto": MockLLMProvider(content=VALID_BODY)},
+        router=AIRouter(RoutingPolicy(default_provider="auto",
+                                      reasoning_provider="strong")),
+        max_retries=0,
+    ).execute(req(reasoning_required=True, requested_provider="strong"))
+
+    assert out.is_empty and boom.calls == 1
+
+
+def test_a_rejected_credential_is_not_retried():
+    """Two more attempts with the same dead key cannot help. They only add
+    latency to a turn that was always going to fall back."""
+    boom = _Boom(AUTH_401)
+    tiered(boom, max_retries=2).execute(req(reasoning_required=True))
+
+    assert boom.calls == 1                           # not 3
+
+
+def test_an_ordinary_provider_error_is_still_retried():
+    """The no-retry rule must stay narrow -- a blip is not a bad key."""
+    boom = _Boom("upstream 503 try later")
+    tiered(boom, max_retries=2).execute(req(reasoning_required=True))
+
+    assert boom.calls == 3                           # 1 + 2 retries
+
+
+def test_a_rejected_credential_is_logged_at_error_with_the_provider_named(caplog):
+    """This surfaced last time as a founder saying chat felt broken. The 401s
+    were in the log the whole time, at WARNING, indistinguishable from noise."""
+    with caplog.at_level(logging.ERROR, logger="ally"):
+        tiered(_Boom(AUTH_401)).execute(req(reasoning_required=True))
+
+    (rec,) = [r for r in caplog.records if "rejected our credentials" in r.message]
+    assert rec.levelno == logging.ERROR
+    assert rec.provider == "strong"                  # which key to go and replace
+
+
+def test_both_providers_failing_still_fails_closed_and_names_both():
+    out = tiered(_Boom(AUTH_401), default=_Boom("fallback also down"),
+                 max_retries=0).execute(req(reasoning_required=True))
+
+    assert out.is_empty
+    assert out.content == ""                         # never fabricated text
+    assert "401" in out.error and "fallback also down" in out.error
+
+
+def test_distress_stays_on_the_default_tier_and_needs_no_fallback():
+    """Distress overrides reasoning routing, so such a turn is already on the
+    chain -- it must not acquire a second one."""
+    boom = _Boom()
+    out = build_execution_service(
+        {"auto": boom, "strong": MockLLMProvider(content=VALID_BODY)},
+        router=AIRouter(RoutingPolicy(default_provider="auto",
+                                      reasoning_provider="strong")),
+        max_retries=0,
+    ).execute(req(distress=True, reasoning_required=True))
+
+    assert out.is_empty and boom.calls == 1
