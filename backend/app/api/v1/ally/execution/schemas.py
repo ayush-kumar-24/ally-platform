@@ -149,6 +149,15 @@ class RoutingDecision:
     model: str
     temperature: Decimal
     max_tokens: int
+    #: Where to go if `provider` cannot answer at all. Set only for a turn sent
+    #: to the reasoning tier, which names ONE provider and so has no failover of
+    #: its own -- the default tier is "auto", a chain that tries every healthy
+    #: provider in turn. A single revoked Anthropic key therefore took down every
+    #: reasoning turn in production on 2026-10-22 while ordinary chat, routed
+    #: through that chain, carried on; the deep business questions Ally exists to
+    #: answer were exactly the ones that died. Preferring the stronger model is
+    #: right. Having no answer when it is unreachable is not.
+    fallback_provider: str | None = None
 
 
 @dataclass(frozen=True)
