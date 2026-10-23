@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.core.crypto.catalog import BY_TABLE
-from app.core.crypto.fields import open_json, open_text
+from app.core.crypto.fields import has_ciphertext, open_json, open_text
 
 
 def decrypt_row(db, table: str, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -24,7 +24,8 @@ def decrypt_row(db, table: str, row: Mapping[str, Any]) -> dict[str, Any]:
         return out
     founder_id = out.get("founder_id")
     for field, is_json in specs:
-        if founder_id is None and out.get(field.enc_column) is not None:
+        # Same "is there ciphertext" rule as open_text: '' in `_enc` is none.
+        if founder_id is None and has_ciphertext(out.get(field.enc_column)):
             raise ValueError(f"{table}: an encrypted row was read without its founder_id")
         enc_value = out.pop(field.enc_column, None)
         if field.column not in out and enc_value is None:

@@ -886,6 +886,15 @@ class Settings(BaseSettings):
     # In-process cache of unwrapped data keys (bounded, time-limited).
     ALLY_DEK_CACHE_TTL_SECONDS: int = 300
     ALLY_DEK_CACHE_MAX: int = 2048
+    # Rollback switch (Step 9, docs/security/STEP9_BACKFILL_PLAN.md section 5).
+    # True (default): with a provider configured, new writes are encrypted.
+    # False: new writes go to the plaintext column again, while existing
+    # ciphertext still DECRYPTS (the provider stays configured). This is the
+    # only safe way back: turning ALLY_KEY_PROVIDER off while ciphertext exists
+    # makes those rows unreadable. Set False, run
+    # `python -m app.jobs.crypto_backfill decrypt`, verify, and only then clear
+    # the provider.
+    ALLY_ENCRYPT_NEW_WRITES: bool = True
 
     # --- Data retention (app/lifecycle/retention.py, Day 4) ---
     # Design: docs/security/RETENTION_AND_ERASURE_POLICY.md section 2. Every

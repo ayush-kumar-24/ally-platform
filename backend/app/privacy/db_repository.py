@@ -57,6 +57,7 @@ _PORTABILITY_SECTIONS: frozenset[str] = frozenset({
     "current_problem_answers",
     "conversations",
     "messages",
+    "attachments",
     "feedback",
     "discovery_calls",
 })
@@ -106,6 +107,19 @@ _EXPORT_SECTIONS: tuple[tuple[str, str], ...] = (
     (
         "messages",
         "select * from messages where founder_id = :fid order by created_at",
+    ),
+    # Files the founder uploaded into chat. Metadata only, by explicit column
+    # list: `content` (the bytes, or their ally1 envelope) cannot travel in a
+    # JSON export, and `storage_path` / `storage_url` / `content_encryption`
+    # are our storage layout, not the founder's data. The file itself is the
+    # founder's own upload; STEP9_BACKFILL_PLAN.md section 7 records the open
+    # decision on delivering the bytes with an access request.
+    (
+        "attachments",
+        "select external_id, conversation_id, message_id, file_name, file_type, "
+        "file_size_bytes, upload_category, status, is_active, checksum, tags, extra, "
+        "created_at, updated_at, archived_at, deleted_at "
+        "from file_uploads where founder_id = :fid order by created_at",
     ),
     # --- everything else Ally holds under this founder_id -------------------
     # (discovery_calls / notifications / token_usage: found missing in the same

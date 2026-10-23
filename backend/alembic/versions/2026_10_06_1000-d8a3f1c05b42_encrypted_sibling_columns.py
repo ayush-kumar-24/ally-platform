@@ -97,11 +97,35 @@ def upgrade() -> None:
     _add("file_uploads", sa.Column("content_encryption", sa.String(32), nullable=True))
 
 
+def _refuse_if_ciphertext_exists() -> None:
+    conn = op.get_bind()
+    found = []
+    for table, column in ENCRYPTED_SIBLINGS:
+        if _has_column(table, column) and conn.execute(text(
+                f'SELECT 1 FROM public."{table}" WHERE "{column}" IS NOT NULL '
+                f"AND \"{column}\" <> '' LIMIT 1")).scalar():
+            found.append(f"{table}.{column}")
+    if _has_column("file_uploads", "content_encryption") and conn.execute(text(
+            "SELECT 1 FROM public.file_uploads WHERE content_encryption IS NOT NULL "
+            "LIMIT 1")).scalar():
+        found.append("file_uploads.content_encryption")
+    if found:
+        raise RuntimeError(
+            "d8a3f1c05b42 downgrade refused: encrypted values exist in "
+            + ", ".join(found) + ". Dropping these columns would destroy the only copy. "
+            "Run `python -m app.jobs.crypto_backfill decrypt` first.")
+
+
 def downgrade() -> None:
     """Drops the new columns -- and with them any value written ONLY in
     encrypted form. On an environment where ALLY_KEY_PROVIDER has been enabled,
     rows written since then have no plaintext copy: do not downgrade there
-    without first decrypting them back (Day 4 tooling)."""
+    without first decrypting them back (Day 4 tooling).
+
+    Step 9 makes that a hard stop rather than advice: the downgrade refuses
+    while any `_enc` value or encrypted attachment exists. Decrypt first with
+    `python -m app.jobs.crypto_backfill decrypt` (STEP9_BACKFILL_PLAN.md s5)."""
+    _refuse_if_ciphertext_exists()
     for table, column in ("file_uploads", "content_encryption"), \
             ("founder_reports", "has_red_flags"), ("founder_reports", "business_health_band"):
         if _has_column(table, column):

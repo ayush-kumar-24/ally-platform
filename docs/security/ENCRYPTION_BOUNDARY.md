@@ -60,9 +60,11 @@ Part of the Day 1 security design package. Tags are defined in [DATA_CLASSIFICAT
 | `stage_assessments.assessment_basis` | APP-ENCRYPT | `diagnosis` | Other columns stay plaintext |
 | `founder_reports.summary`, `insights`, `founder_dna`, `business_dna`, `narrative_snapshot`, `session_state_at_generation`, action columns, `title` | APP-ENCRYPT (JSONB is stored as encrypted JSON text) | `report` | Encrypted as a **single envelope per column** |
 | `founder_reports.business_dna->>'band'` | KEEP-PLAINTEXT via a new projection column `business_health_band` (D-14) | — | `[CODE]` `dashboard/repository.py:94` filters in SQL |
-| `founder_reports.business_dna->'red_flags'` | APP-ENCRYPT; decrypt in the app | `report` | `[CODE]` `quotes/service.py:182` must move from SQL to Python. Only the count or flag is needed. |
+| `founder_reports.business_dna->'red_flags'` | The list: APP-ENCRYPT inside `business_dna`. The yes/no: KEEP-PLAINTEXT via projection column `has_red_flags` (D-14; Step 9 decision S9-2) | `report` | `[CODE]` `quotes/service.py` tests `has_red_flags` in SQL. The boolean reveals no more than `business_health_band` already does. [STEP9_BACKFILL_PLAN.md](STEP9_BACKFILL_PLAN.md) §6.2 |
 | `founder_reports.is_active`, `report_version` (new), `pdf_storage_key`, `pdf_requested_at`, ids | KEEP-PLAINTEXT | — | |
-| `internal_intelligence_reports.psychological_state`, `distress_signals`, `internal_notes`, blind-spot and pattern ids | APP-ENCRYPT (ids KEEP-PLAINTEXT) | `report` | S4 |
+| `internal_intelligence_reports.distress_signals`, `internal_notes` | APP-ENCRYPT | `report` | S4 |
+| `internal_intelligence_reports.psychological_state` | KEEP-PLAINTEXT (Step 9 decision S9-1) | — | S4, but a copy of `sessions.session_state`, which is KEEP-PLAINTEXT. Encrypting only the copy protects nothing. If `session_state` moves to APP-ENCRYPT, this and `founder_reports.session_state_at_generation` move with it. [STEP9_BACKFILL_PLAN.md](STEP9_BACKFILL_PLAN.md) §6.1 |
+| `internal_intelligence_reports` blind-spot and pattern ids | KEEP-PLAINTEXT | — | Reference ids |
 | S3 `reports/{report_id}/clarity-report.pdf` | APP-ENCRYPT (body) + bucket SSE-KMS | `report` | `[CODE]` `pdf_delivery.py` stores raw bytes |
 | `report_shares.share_token` | **HASH** (`share_token_hash`) | `index` | Looked up by exact value, which a hash supports. The raw token is shown once at creation. `share_url` is no longer stored; it is rebuilt from config at creation time only (D-31). |
 | `founder_feedback.outcome_text`, `outcome_metrics` | APP-ENCRYPT | `support` | |
@@ -160,14 +162,16 @@ Each field is an `<column>_enc` sibling, with dual-read.
 | `founder_memory.content` | memory | `''` |
 | `answers.answer_text`, `founder_dna_answers.answer_text`, `current_problem_answers.answer_text` | diagnosis | `''` |
 | `sessions.category_risk_scores` | diagnosis | `{}` |
-| `founder_reports.summary`, `insights`, `founder_dna`, `business_dna`, `narrative_snapshot` | report | NULL |
-| `internal_intelligence_reports.internal_notes`, `distress_signals` | report | NULL |
+| `founder_reports.summary`, `insights`, `founder_dna`, `business_dna`, `narrative_snapshot` | report | NULL (see the JSONB note below) |
+| `internal_intelligence_reports.internal_notes`, `distress_signals` | report | NULL (see the JSONB note below) |
 | `file_uploads` bytes and S3 objects | chat (binary envelope) | marker `file_uploads.content_encryption = 'ally1.chat'` |
+
+**JSONB placeholders (verified in Step 9).** A live ORM write of the NULL placeholder to a JSONB column stores JSON `null` (`jsonb_typeof = 'null'`), not SQL `NULL`; SQLAlchemy persists `None` as JSON null by default. The Step 9 backfill writes SQL `NULL`. Both read as `None` in the app. SQL on these columns must treat `jsonb_typeof(col) = 'null'` the same as `IS NULL` ([STEP9_BACKFILL_PLAN.md](STEP9_BACKFILL_PLAN.md) §8).
 
 ### Dual-read rule
 
 - A row with ciphertext is always decrypted. Any failure raises: wrong founder or column, missing or destroyed key, bad version, corrupt envelope, failed tag, or provider unavailable.
-- A row **without** ciphertext reads its legacy plaintext. This is the only fallback, and it applies to every field above until a verified backfill (Day 4+).
+- A row **without** ciphertext reads its legacy plaintext. This is the only fallback, and it applies to every field above until a verified backfill. The backfill is Step 9 ([STEP9_BACKFILL_PLAN.md](STEP9_BACKFILL_PLAN.md)).
 
 ### SQL that changed because of encryption
 
@@ -187,14 +191,14 @@ Each field is an `<column>_enc` sibling, with dual-read.
 | Field | Reason |
 |---|---|
 | `sessions.session_state`, `routing_state`, `distress_mode_triggered`, `session_distress_score`, `overall_confidence_score` | DB CHECK constraints, an ORM filter, and diagnosis control flow depend on the values. They are enum or score values, not free text. |
-| `internal_intelligence_reports.psychological_state` | CHECK constraint |
+| `internal_intelligence_reports.psychological_state` | A copy of the plaintext `sessions.session_state` (Step 9 S9-1). A NULL placeholder would satisfy the CHECK, so the CHECK is not the reason. |
 | `founder_reports.title` | Built from reference data: the lead root-cause label plus a date |
 | `session_state_at_generation` | Enum used to select the distress variant |
 | `confirm_actions`, `solve_actions`, `top_root_cause_ids`, `recommended_intervention_ids` | Reference-derived; deferred |
 | `founders.*` profile and onboarding fields | Not done on Day 3 |
 | `founders.email` | Blocked on P-4 |
-| `file_uploads.file_name` | Deferred: the object key needs the extension |
-| `file_uploads.checksum` | Deferred: plaintext sha256 |
+| `file_uploads.file_name` | Deferred: the object key needs the extension. Step 9 proposes encrypting it and storing the extension separately (S9-4). |
+| `file_uploads.checksum` | Deferred: plaintext sha256. Step 9 proposes an HMAC blind index (S9-4). |
 | `sessions.training_notes` | Has no writer |
 
 ### Behaviour that differs from Day 1
