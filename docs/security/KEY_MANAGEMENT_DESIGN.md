@@ -118,8 +118,35 @@ Primary key: (`founder_id`, `domain`, `key_version`).
 |---|---|---|
 | local / test | `LocalKeyProvider`: a static 32-byte master key from `ALLY_LOCAL_MASTER_KEY`, or one generated per test run | Ciphertext prefix `ally1` with `env=local` in the AAD, so local ciphertext can never decrypt in staging or production. |
 | CI | `LocalKeyProvider` with an ephemeral key | |
-| staging | KMS, `alias/ally-staging-*` | A separate CMK. **[UNKNOWN]**: whether a separate AWS account exists (recommended). Staging never receives production data or keys. |
+| staging | KMS, `alias/ally-staging-*` | A separate CMK. **Seeded data only — never a production snapshot** (decided 24 Oct 2026, below). Staging never receives production data or keys. |
+| rehearsal (temporary) | KMS, the **production** aliases | Holds real founder data, so it is production and is governed as production. Destroyed when the rehearsal ends. See below. |
 | production | KMS, `alias/ally-prod-*` | `KeyProvider` is refused unless `ENVIRONMENT == "production"` **and** `ALLY_KMS_DATA_KEY_ARN` is set. Boot fails rather than falling back to local (same fail-closed rule as auth, D-61). |
+
+### Staging vs rehearsal — decided 24 Oct 2026
+
+The `[UNKNOWN]` that sat here since Day 1 is answered. There was no staging
+environment at all: the code accepts `ENVIRONMENT=staging` and this document
+planned for it, but nothing ever deployed one. The AWS team found this while
+verifying Step 9.
+
+Two environments, because one cannot do both jobs:
+
+**Staging — permanent, seeded data only.** No production snapshot, ever. This
+is the rule already stated in the table above and it stands: "staging" in
+practice means looser access, more credentials issued, and less monitoring, so
+a full copy of founders' answers there would be a larger exposure than the one
+this project exists to close.
+
+**Rehearsal — temporary, real data, production rules.** The encryption backfill
+has to be rehearsed against real data: the whole point is finding the odd
+legacy rows, and seeded data has none. So a restored snapshot is used, and it
+is treated as **production** throughout -- same access controls, same network
+rules, same logging, same KMS aliases -- and **destroyed when the rehearsal
+ends**. It is deliberately not called staging, because it is not one. Data
+decides the controls; the label does not.
+
+The short version: if an environment holds real founder data, it gets
+production controls. There is no third tier.
 
 Environment variable names (new): `ALLY_KEY_PROVIDER` (`kms` \| `local`), `ALLY_KMS_DATA_KEY_ARN`, `ALLY_KMS_INTEGRATION_KEY_ARN`, `ALLY_KMS_INDEX_KEY_ARN`, `ALLY_LOCAL_MASTER_KEY`, `ALLY_DEK_CACHE_TTL_SECONDS` (default 300), `ALLY_DEK_CACHE_MAX` (default 2048).
 

@@ -169,7 +169,28 @@ modes, its own plan. Explicitly **out of scope** for this backfill.
 
 ---
 
-## 8. Open questions for the AWS team
+## 8. Where this gets rehearsed — decided 24 Oct 2026
+
+There was no staging environment; the AWS team found this while verifying
+Step 9. Two are being provisioned, and the distinction matters to this plan:
+
+* **Rehearsal (temporary, real data).** This plan is rehearsed end to end here
+  first — backfill, validation, *and* a rollback — on a restored production
+  snapshot. Seeded data would not do: the value of a rehearsal is the odd
+  legacy rows, and seeded data has none. Because it holds real founder data it
+  is **governed as production** and **destroyed when the rehearsal ends**.
+* **Staging (permanent, seeded only).** Never a production snapshot. For
+  ordinary development.
+
+Full reasoning in `KEY_MANAGEMENT_DESIGN.md` § Environment separation.
+
+**Nothing in §3-§7 runs against production until the same sequence has been
+run on the rehearsal environment and a rollback proved there.** That is the
+gate, and it is new: before this, the plan had nowhere safe to be wrong.
+
+---
+
+## 9. Open questions for the AWS team
 
 1. **Table sizes** per phase — row counts and bytes, so we can estimate the run
    and the KMS call volume per founder.
