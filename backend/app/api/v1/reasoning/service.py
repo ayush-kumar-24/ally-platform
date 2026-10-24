@@ -76,6 +76,8 @@ from app.api.v1.reasoning.schemas import (
     SessionAssessment,
 )
 from app.core.config import settings
+# Defined beside the crypto layer so the Step 9 backfill shares it; re-exported.
+from app.core.crypto.projections import business_dna_projections  # noqa: F401
 from app.core.logger import error_fields, logger
 from app.models import (
     DetectedRootCause,
@@ -118,19 +120,6 @@ def category_risk_map(category_risks: Sequence) -> dict[str, str]:
     """
     return {c.category: str(c.normalised_risk) for c in category_risks}
 
-
-def business_dna_projections(business_dna) -> tuple[str | None, bool | None]:
-    """(business_health_band, has_red_flags) for founder_reports.
-
-    Exactly what the legacy SQL computed from the JSON: `business_dna->>'band'`
-    and `jsonb_array_length(coalesce(business_dna->'red_flags', '[]')) > 0`
-    (NULL business_dna -> no red flags)."""
-    if not isinstance(business_dna, dict):
-        return None, None
-    band = business_dna.get("band")
-    flags = business_dna.get("red_flags") or []
-    return (str(band) if band is not None else None,
-            bool(len(flags)) if isinstance(flags, (list, tuple)) else False)
 
 
 class ReasoningService:

@@ -35,6 +35,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.config import settings
 from app.core.crypto import factory
 from app.core.crypto.domains import DataDomain
 from app.core.crypto.errors import DecryptionError
@@ -52,7 +53,14 @@ class EncryptedField:
 
 
 def encryption_enabled() -> bool:
-    """New writes are encrypted iff a key provider is configured."""
+    """New writes are encrypted iff a key provider is configured AND the
+    rollback switch `ALLY_ENCRYPT_NEW_WRITES` is on (the default).
+
+    The switch only affects WRITES. Reads decrypt whenever ciphertext exists,
+    so turning it off is safe while encrypted rows remain; clearing the
+    provider is not (STEP9_BACKFILL_PLAN.md section 5)."""
+    if not getattr(settings, "ALLY_ENCRYPT_NEW_WRITES", True):
+        return False
     return factory.is_configured()
 
 

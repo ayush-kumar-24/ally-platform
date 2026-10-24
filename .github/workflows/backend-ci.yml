@@ -313,6 +313,16 @@ jobs:
           ALLY_DAY3_PG_DSN: postgresql+psycopg://ci:ci@localhost:5432/day3_ci_test
         run: pytest tests/test_day3_encryption_pg.py -q -rs
 
+      # Step 9: encryption backfill / rollback / verify (app/core/crypto/backfill.py)
+      # on its own throwaway database -- it also drops and rebuilds its schema.
+      - name: Create Step 9 backfill database
+        run: PGPASSWORD=ci psql -h localhost -U ci -d crypto_ci_test -c "CREATE DATABASE backfill_ci_test"
+
+      - name: Run Step 9 backfill tests
+        env:
+          ALLY_BACKFILL_PG_DSN: postgresql+psycopg://ci:ci@localhost:5432/backfill_ci_test
+        run: pytest tests/test_crypto_backfill_pg.py -q -rs
+
       # Day 4: erasure, account lifecycle, raw-chat hard delete, retention jobs
       # and cross-founder isolation, all as the ally_app runtime role against
       # the REAL RLS migrations (tests/day4_pg_harness.py). Own throwaway
