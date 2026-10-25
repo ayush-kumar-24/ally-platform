@@ -67,6 +67,17 @@ async function getCognito() {
   }
 }
 
+/* A founder who predates the Supabase -> Cognito cutover has a real account
+   whose password Cognito has never held, so their first sign-in fails exactly
+   as a mistyped password does. Both outcomes get this same sentence: it is the
+   true explanation for the migrated case, sound advice for the mistyped one,
+   and identical either way, so the message never reveals whether an address is
+   registered. */
+const MIGRATION_HINT =
+  'If you have not signed in since our sign-in upgrade, your previous password '
+  + 'no longer works — use "Email me a code" to set a new one. Your account and '
+  + 'data are safe.';
+
 /** Map Cognito error names / messages to user-facing AuthStepErrors. */
 function translate(error, fallback) {
   const name = error?.name || '';
@@ -77,7 +88,7 @@ function translate(error, fallback) {
   }
   if (name === 'NotAuthorizedException') {
     if (msg.includes('incorrect username or password') || msg.includes('password')) {
-      return new AuthStepError('That email and password do not match. Try again, or reset your password.');
+      return new AuthStepError(`That email and password do not match. ${MIGRATION_HINT}`);
     }
     return new AuthStepError('Sign-in was not authorised. Please try again.');
   }
@@ -85,7 +96,9 @@ function translate(error, fallback) {
     return new AuthStepError('Please verify your email first — use the "Send me a code" option.');
   }
   if (name === 'UserNotFoundException') {
-    return new AuthStepError('No account found for that email. Use "Send me a code" to sign up.');
+    // Never assert that no account exists: with a migrated founder it would be
+    // false, and it would leak registration status besides.
+    return new AuthStepError(`That email and password do not match. ${MIGRATION_HINT}`);
   }
   if (name === 'InvalidPasswordException' || (msg.includes('password') && msg.includes('policy'))) {
     return new AuthStepError('Please choose a longer or more complex password.');
