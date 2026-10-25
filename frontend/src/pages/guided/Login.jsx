@@ -28,6 +28,17 @@ const AWS_MARKETPLACE_LINK_PATH = '/aws-marketplace/link';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/* Sign-in moved from Supabase to Cognito, and password hashes cannot be carried
+   between the two. Every founder who predates the cutover therefore has an
+   account whose password Cognito has never heard of: their first attempt on
+   this step fails, and without an explanation they reasonably conclude they
+   mistyped it rather than that the rules changed underneath them.
+
+   Shown on the password step only -- the "email me a code" path already works
+   for them without comment. Flip to false once nobody is still arriving with a
+   pre-cutover password (roughly three months after deploy). */
+const SHOW_AUTH_MIGRATION_NOTICE = true;
+
 /** Keep in step with the password policy configured in the Cognito user pool.
  *  Checking here means a too-short password is caught before the round trip. */
 const MIN_PASSWORD_LENGTH = 8;
@@ -515,6 +526,15 @@ export default function Login() {
           </div>
         ) : step === 'password' ? (
           <form className="auth-form" onSubmit={handlePasswordSignIn} noValidate>
+            {SHOW_AUTH_MIGRATION_NOTICE && (
+              <p className="auth-notice" role="status">
+                <strong>We&rsquo;ve upgraded our sign-in system.</strong>{' '}
+                If this is your first time back since the upgrade, your previous
+                password won&rsquo;t work. Choose &ldquo;Email me a code&rdquo;
+                below to set a new one &mdash; your account and everything in it
+                are safe.
+              </p>
+            )}
             <label className="auth-field">
               <span className="auth-label">Email</span>
               <input className="auth-input" type="email" name="email" autoComplete="username"
