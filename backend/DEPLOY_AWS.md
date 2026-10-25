@@ -32,9 +32,14 @@ The instance and container names are pinned in the workflow's `env:` block.
 "test" in `ally-backend-test` is a leftover from the migration's test phase; it
 is the production container.
 
-Supabase still exists: **Supabase Auth is the live login provider**, and the
-Supabase database is kept seeded as a second copy of the reference data. It
-is not what production reads.
+**The live login provider is Amazon Cognito** (user pool
+`ap-south-1_QideRXCEN`), set by `deploy_ec2_runtime.sh`'s deploy flags rather
+than by hand in the env file, so it changes in the same merge as the frontend.
+It was Supabase Auth until October 2026. Founders who signed up under Supabase
+keep their account: their first Cognito sign-in is linked to the existing
+founder row by verified email (`link_cognito_founder`), and their Ally
+`user_id` stays the old Supabase UUID. The Supabase database is still kept
+seeded as a second copy of the reference data; it is not what production reads.
 
 ## Migrations do NOT run when the container starts
 
@@ -272,7 +277,7 @@ Values that must differ from `backend/.env.example`'s development defaults:
 | Variable | Value | Why |
 |---|---|---|
 | `ENVIRONMENT` | `production` | `factory.py` refuses `AUTH_PROVIDER=dev` unless this is set |
-| `AUTH_PROVIDER` | `supabase` | dev auth accepts any bearer as a founder id |
+| `AUTH_PROVIDER` | `cognito` | **Forced by the deploy script** together with `COGNITO_REGION`, `COGNITO_USER_POOL_ID` and `COGNITO_CLIENT_ID`; a value in the env file is overwritten on every deploy. Never `dev`: dev auth accepts any bearer as a founder id |
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` | **The database move did not change the identity provider.** Supabase Auth and Supabase Postgres are separate services; the app reads RDS and still verifies logins against Supabase. This is the setting that matters: user tokens are ES256 and are verified against the JWKS at `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. |
 | `SUPABASE_JWT_SECRET` | Supabase → Settings → API → JWT Secret | The LEGACY shared HS256 secret, kept as a fallback. A project on asymmetric signing never uses it for logins — verifying the anon key against it proves the secret is right and proves nothing about user tokens. |
 | `SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` | signs this app's own tokens |

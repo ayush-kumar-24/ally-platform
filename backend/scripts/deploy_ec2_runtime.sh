@@ -77,6 +77,16 @@ DEPLOY_FLAGS=(
   "FOUNDER_DNA_READS_LLM=true"
   "ACTION_PLAN_METHODS_LLM=true"
   "ACTION_PLAN_BALANCE_LLM=true"
+  # Sign-in is Amazon Cognito (PR #311). Set here, not by hand in the env file,
+  # so the backend changes provider in the same merge that ships the Cognito
+  # frontend -- the two must move together: a Supabase-token frontend against
+  # a Cognito backend (or the reverse) and nobody can sign in. The pool and
+  # client are public identifiers and must match frontend/.env.production.
+  # Rolling back is reverting this block and redeploying.
+  "AUTH_PROVIDER=cognito"
+  "COGNITO_REGION=ap-south-1"
+  "COGNITO_USER_POOL_ID=ap-south-1_QideRXCEN"
+  "COGNITO_CLIENT_ID=31ql28tvmbl66c6lun5fkdn2it"
 )
 
 health_wait() {
