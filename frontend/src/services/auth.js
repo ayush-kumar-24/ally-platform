@@ -154,8 +154,31 @@ export async function sendEmailOtp(email) {
   const { client, clientId } = await getCognito();
   const username = email.trim().toLowerCase();
 
+  // SignUp is attempted FIRST, deliberately. ForgotPassword cannot be used to
+  // probe whether an address is registered: with the pool's "Prevent user
+  // existence errors" setting enabled, it returns a fake success for an unknown
+  // address, so a brand-new founder would sit waiting for a code that was never
+  // sent. SignUp always reports UsernameExistsException for a taken address,
+  // which makes it the only reliable discriminator between the two paths.
+  const tempPw = generateTempPassword();
   try {
-    // Optimistic: treat as existing user who needs a password reset code.
+    await client.send(new SignUpCommand({
+      ClientId: clientId,
+      Username: username,
+      Password: tempPw,
+      UserAttributes: [{ Name: 'email', Value: username }],
+    }));
+    _isNewUser    = true;
+    _tempPassword = tempPw;
+    return;
+  } catch (err) {
+    if (err.name !== 'UsernameExistsException') {
+      throw translate(err, "We couldn't send that code. Please try again.");
+    }
+  }
+
+  // The address is already registered: mail a password-reset code instead.
+  try {
     await client.send(new ForgotPasswordCommand({
       ClientId: clientId,
       Username: username,
@@ -163,34 +186,18 @@ export async function sendEmailOtp(email) {
     _isNewUser    = false;
     _tempPassword = null;
   } catch (err) {
-    if (
-      err.name === 'UserNotFoundException' ||
-      // Unconfirmed users cannot use forgotPassword; fall through to signUp.
-      err.name === 'InvalidParameterException'
-    ) {
-      // New user (or previously abandoned sign-up): register them now.
-      // Cognito sends a confirmation code to the address as part of signUp.
-      const tempPw = generateTempPassword();
-      try {
-        await client.send(new SignUpCommand({
-          ClientId: clientId,
-          Username: username,
-          Password: tempPw,
-          UserAttributes: [{ Name: 'email', Value: username }],
-        }));
-      } catch (signUpErr) {
-        if (signUpErr.name === 'UsernameExistsException') {
-          // The account exists but is unconfirmed. Resend the confirmation code.
-          await client.send(new ResendConfirmationCodeCommand({
-            ClientId: clientId,
-            Username: username,
-          }));
-        } else {
-          throw translate(signUpErr, "We couldn't send that code. Please try again.");
-        }
-      }
+    if (err.name === 'InvalidParameterException' || err.name === 'UserNotConfirmedException') {
+      // Signed up at some point but never confirmed, so there is no verified
+      // address to reset against. Re-send the sign-up confirmation code.
+      await client.send(new ResendConfirmationCodeCommand({
+        ClientId: clientId,
+        Username: username,
+      }));
       _isNewUser    = true;
-      _tempPassword = tempPw;
+      // The temp password minted for the original signUp is long gone; the
+      // verify step detects this and asks for one more code, which then takes
+      // the reset path above.
+      _tempPassword = null;
     } else {
       throw translate(err, "We couldn't send that code. Please try again.");
     }
@@ -229,6 +236,16 @@ export async function verifyOtpAndSetPassword(email, code, password, fullName = 
       }));
     } catch (err) {
       throw translate(err, 'That code is wrong or has expired. Request a new one.');
+    }
+
+    if (!_tempPassword) {
+      // The code came from a resent sign-up confirmation, and the temp password
+      // minted for the original signUp did not survive the page load. The
+      // address is verified now, so the next "Send a new code" takes the
+      // password-reset path and completes normally.
+      throw new AuthStepError(
+        'Your email is verified. Please request a new code to finish setting your password.',
+      );
     }
 
     // Sign in with the temporary password to obtain tokens.
