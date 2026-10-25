@@ -4,9 +4,11 @@
  * Export names are intentionally unchanged so no other file needs updating.
  */
 
-const COGNITO_REGION   = import.meta.env.VITE_COGNITO_REGION;
-const COGNITO_USER_POOL_ID = import.meta.env.VITE_COGNITO_USER_POOL_ID;
-const COGNITO_CLIENT_ID    = import.meta.env.VITE_COGNITO_CLIENT_ID;
+// The pool ID is not needed client-side: SignUp / InitiateAuth / ForgotPassword
+// are all addressed by ClientId alone. It stays in .env.example because the
+// backend verifies the token issuer against it.
+const COGNITO_REGION    = import.meta.env.VITE_COGNITO_REGION;
+const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_CLIENT_ID;
 
 /** True when real Cognito credentials are present. */
 export const supabaseEnvPresent = Boolean(
