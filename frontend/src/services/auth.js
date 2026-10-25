@@ -112,6 +112,35 @@ function translate(error, fallback) {
   return new AuthStepError(fallback);
 }
 
+/**
+ * Mint a fresh ID token so it carries attributes written after sign-in.
+ *
+ * UpdateUserAttributes does not touch tokens that have already been issued, so
+ * the ID token from the sign-in above still carries the claims as they stood
+ * before the name was written. Exchanging that one provisions the founder
+ * under provisioning.py's email-derived fallback name and quietly discards the
+ * name they just typed.
+ *
+ * Best-effort: on failure the token already in hand is perfectly valid, and a
+ * founder provisioned under the fallback can correct it on their profile.
+ * Blocking a successful sign-in over a display name would be the worse trade.
+ *
+ * Needs ALLOW_REFRESH_TOKEN_AUTH on the app client.
+ */
+async function refreshIdToken(client, clientId, authResult) {
+  if (!authResult.RefreshToken) return authResult.IdToken;
+  try {
+    const resp = await client.send(new InitiateAuthCommand({
+      ClientId: clientId,
+      AuthFlow: 'REFRESH_TOKEN_AUTH',
+      AuthParameters: { REFRESH_TOKEN: authResult.RefreshToken },
+    }));
+    return resp.AuthenticationResult?.IdToken || authResult.IdToken;
+  } catch {
+    return authResult.IdToken;
+  }
+}
+
 /** Exchange a Cognito ID token for our own backend session tokens. */
 async function exchangeForBackendSession(cognitoIdToken, { forMarketplaceLink = false } = {}) {
   clearTokens();
@@ -299,6 +328,10 @@ export async function verifyOtpAndSetPassword(email, code, password, fullName = 
       } catch {
         // Non-fatal: the founder can update their name on the profile page.
       }
+      return exchangeForBackendSession(
+        await refreshIdToken(client, clientId, authResult),
+        options,
+      );
     }
 
     return exchangeForBackendSession(authResult.IdToken, options);
@@ -337,6 +370,10 @@ export async function verifyOtpAndSetPassword(email, code, password, fullName = 
         UserAttributes: [{ Name: 'name', Value: name }],
       }));
     } catch { /* non-fatal */ }
+    return exchangeForBackendSession(
+      await refreshIdToken(client, clientId, authResult),
+      options,
+    );
   }
 
   return exchangeForBackendSession(authResult.IdToken, options);
