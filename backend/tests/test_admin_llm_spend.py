@@ -157,4 +157,80 @@ def test_a_failed_call_does_not_inflate_the_per_job_token_counts(db):
     _call(db, status="error", input_tokens=None, output_tokens=None)
     report = LLMSpendService(db).report(days=30)
     assert report.by_task == []
-    assert report.calls_today >= 1       # still counted as a call that happened
+    # `calls_today` used to include this row while `calls_month` did not, which
+    # is how a real month came to print "135 of these calls were made before we
+    # started counting" under "Calls, last 30 days: 122". Both now mean
+    # successful calls, and the failure is reported on its own below.
+    assert report.calls_today == 0
+    assert report.failed_calls == 1
+
+
+# --- failures are money, and are counted where they can be seen ---------------
+
+def test_a_failed_call_is_reported_on_its_own_with_what_it_cost(db):
+    _call(db, status="error", input_tokens=None, output_tokens=None,
+          estimated_cost_usd=Decimal("0.004"))
+    _call(db, input_tokens=1000, output_tokens=10, estimated_cost_usd=Decimal("0.01"))
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.failed_calls == 1
+    assert report.failed_usd == pytest.approx(0.004)
+    # A failed call still costs whatever the provider generated before it broke.
+    # Folding that into spend would leave a total the per-job table cannot be
+    # reconciled against, so it stays out of the headline and gets said out loud.
+    assert any("failed" in note for note in report.notes)
+
+
+def test_the_unmeasured_count_can_never_exceed_the_calls_it_is_a_share_of(db):
+    """The 135-of-122 bug, as a property rather than an anecdote."""
+    for _ in range(3):
+        _call(db, input_tokens=1000, output_tokens=10, attempts=None)
+    for _ in range(2):
+        _call(db, status="error", input_tokens=None, output_tokens=None, attempts=None)
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.unmeasured_calls <= report.calls_month
+    assert report.unmeasured_calls == 3      # the failures are not in this share
+    assert report.failed_calls == 2
+
+
+def test_a_status_we_have_never_seen_counts_as_failed_not_successful(db):
+    """An unknown status is not a success. Defaulting it into the successful
+    column is how a new failure mode stays invisible."""
+    _call(db, status="throttled", input_tokens=None, output_tokens=None)
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.failed_calls == 1
+    assert report.calls_month == 0
+
+
+def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
+    """A rate for gpt-4o-mini was briefly taken off a comparison site and put in
+    the price map. It came back out: the panel is only worth trusting if every
+    number on it is real. So the money is reported as UNKNOWN -- which is what we
+    have -- and never as zero, which is a claim."""
+    _call(db, task="support_answer", model_id="gpt-4o-mini",
+          input_tokens=1_000_000, output_tokens=500)
+
+    report = LLMSpendService(db).report(days=30)
+    row = report.by_task[0]
+
+    assert row.priced is False
+    # The calls and the tokens are still real and still reported. Only the
+    # dollars are withheld, because only the dollars are unknown.
+    assert row.calls == 1
+    assert row.input_tokens == 1_000_000
+    assert row.output_tokens == 500
+    assert any("gpt-4o-mini" in note for note in report.notes)
+
+
+def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
+    _call(db, input_tokens=1_000_000, output_tokens=0)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    assert row.priced is True
+    assert row.estimated_usd == pytest.approx(3.0)   # sonnet-5 list: $3/1M in

@@ -24,6 +24,19 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5": (Decimal("1.00"), Decimal("5.00")),
     "claude-haiku-4-5-20251001": (Decimal("1.00"), Decimal("5.00")),
+    # The OpenAI models this app routes to -- gpt-4o-mini and gpt-5.4-nano --
+    # are deliberately ABSENT.
+    #
+    # A rate for gpt-4o-mini was briefly added here from third-party pricing
+    # trackers and then removed: this map is read as a record of published list
+    # prices, and a figure taken off a comparison site is indistinguishable in it
+    # from one taken off the provider. The admin panel is only worth trusting if
+    # everything on it is real, so a price we cannot source does not go in --
+    # instead the model reports as UNPRICED, which is what we actually know.
+    #
+    # Unpriced is not free: `admin/llm_spend.py` carries a `priced` flag so the
+    # page can render "—" rather than "$0.00", and names the model in a note.
+    # To add them, take the rates from OpenAI's own pricing page.
 }
 _MILLION = Decimal("1000000")
 

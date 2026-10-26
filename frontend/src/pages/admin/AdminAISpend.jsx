@@ -23,8 +23,28 @@ import { getLlmSpend } from '../../services/admin';
 import { EmptyState, ErrorState, Loading } from './AdminUI';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
-const usd = (v) => (typeof v === 'number' ? `$${v.toFixed(4)}` : '—');
 const pct = (v) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
+
+/** Four decimals, for the per-job table: one day of one cheap model really does
+ *  cost $0.0062, and rounding that to cents prints it as free. */
+const usd = (v) => (typeof v === 'number' ? `$${v.toFixed(4)}` : '—');
+
+/** Two decimals, for the big cards at the top. `$1.0009` reads like a reading
+ *  off an instrument; nobody deciding anything needs the last two digits of a
+ *  monthly total, and the precision made the headline harder to take in than
+ *  the detail it summarises. Sub-cent totals keep four, because `$0.00` as a
+ *  headline would say "nothing is happening" when something is. */
+const usdBig = (v) => {
+  if (typeof v !== 'number') return '—';
+  return Math.abs(v) < 0.01 && v !== 0 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
+};
+
+/** Milliseconds are how the database stores it, not how a person reads it:
+ *  `2,789 ms` takes a beat to turn into "under three seconds". */
+const ms = (v) => {
+  if (typeof v !== 'number') return '—';
+  return v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${n(v)} ms`;
+};
 
 /** A job's name, in words a reader has a chance with. Falls back to the raw
  *  key rather than hiding a task nobody has named yet. */
@@ -79,21 +99,35 @@ export default function AdminAISpend() {
   const biggest = tasks[0];
 
   const CARDS = [
-    { label: 'Spend today', value: usd(data?.spend_today_usd) },
-    { label: `Spend, last ${days} days`, value: usd(data?.spend_month_usd) },
+    { label: 'Spend today', value: usdBig(data?.spend_today_usd) },
+    { label: `Spend, last ${days} days`, value: usdBig(data?.spend_month_usd) },
     { label: 'Calls today', value: n(data?.calls_today) },
-    { label: `Calls, last ${days} days`, value: n(data?.calls_month) },
+    {
+      label: `Calls, last ${days} days`,
+      value: n(data?.calls_month),
+      note: 'Calls the model answered. Failed ones are counted separately.',
+    },
     {
       label: 'Saved by caching',
-      value: usd(data?.cache_saved_usd),
+      value: usdBig(data?.cache_saved_usd),
       note: data?.cached_share_pct != null
         ? `${pct(data.cached_share_pct)} of prompt text came from the cache`
         : null,
     },
     {
       label: 'Paid for nothing',
-      value: usd(wasteTotal),
+      value: usdBig(wasteTotal),
       note: 'Retries and replies we could not use',
+    },
+    // Its own card rather than a line inside the totals: a failed call costs
+    // whatever the provider generated before it broke, and folding that into
+    // "spend" leaves a total the table underneath cannot be reconciled with.
+    {
+      label: `Failed calls, last ${days} days`,
+      value: n(data?.failed_calls),
+      note: data?.failed_calls
+        ? `Cost ${usdBig(data?.failed_usd)} and produced nothing usable`
+        : 'Every call the model was asked came back',
     },
   ];
 
@@ -166,9 +200,14 @@ export default function AdminAISpend() {
                   <th scope="col" className="adm-nosort">Job</th>
                   <th scope="col" className="adm-nosort">Model</th>
                   <th className="adm-nosort adm-num">Calls</th>
-                  <th className="adm-nosort adm-num">Sent in</th>
-                  <th className="adm-nosort adm-num">From cache</th>
-                  <th className="adm-nosort adm-num">Written out</th>
+                  {/* "Written out" used to sit here meaning the model's reply,
+                      next to "From cache" meaning cache reads — two columns
+                      whose names both sounded like cache writes while neither
+                      was one. Named for what they are instead. */}
+                  <th className="adm-nosort adm-num">Prompt</th>
+                  <th className="adm-nosort adm-num">Read from cache</th>
+                  <th className="adm-nosort adm-num">Put into cache</th>
+                  <th className="adm-nosort adm-num">Reply</th>
                   <th className="adm-nosort adm-num">Est. cost</th>
                   <th className="adm-nosort adm-num">Cache saved</th>
                   <th className="adm-nosort adm-num">Avg time</th>
@@ -182,10 +221,21 @@ export default function AdminAISpend() {
                     <td className="adm-num">{n(t.calls)}</td>
                     <td className="adm-num">{n(t.input_tokens)}</td>
                     <td className="adm-num">{n(t.cache_read_tokens)}</td>
+                    <td className="adm-num">{n(t.cache_write_tokens)}</td>
                     <td className="adm-num">{n(t.output_tokens)}</td>
-                    <td className="adm-num">{usd(t.estimated_usd)}</td>
-                    <td className="adm-num">{usd(t.cache_saved_usd)}</td>
-                    <td className="adm-num">{t.avg_ms != null ? `${n(t.avg_ms)} ms` : '—'}</td>
+                    {/* "—", never "$0.00", when the model has no published rate
+                        on file. The calls and tokens beside it are real; the
+                        money is genuinely unknown, and a zero here would read
+                        as a job that costs nothing. */}
+                    <td className="adm-num" title={t.priced === false
+                      ? 'No published price on file for this model'
+                      : undefined}>
+                      {t.priced === false ? '—' : usd(t.estimated_usd)}
+                    </td>
+                    <td className="adm-num">
+                      {t.priced === false ? '—' : usd(t.cache_saved_usd)}
+                    </td>
+                    <td className="adm-num">{ms(t.avg_ms)}</td>
                   </tr>
                 ))}
               </tbody>
