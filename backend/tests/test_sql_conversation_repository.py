@@ -284,3 +284,81 @@ def test_founder_isolation(founder_id):
         db.execute(text("delete from auth.users where id=:u"), {"u": str(uid2)})
         db.commit()
         db.close()
+
+
+# --- diagnosis rows are not chat rows ---------------------------------------
+#
+# `conversations` is shared: its conversation_type CHECK constraint allows
+# 'chat' and 'diagnosis', and this repository is the 'chat' half. The
+# chat-first work (PR #319) rests on that separation -- Talk to Ally must not
+# be able to surface a founder's assessment transcript -- and nothing asserted
+# it, so these two tests pin it.
+#
+# Today no code writes a 'diagnosis' row: the diagnosis owns its own `sessions`
+# model and the only INSERT into `conversations` is add_conversation, which
+# hardcodes _CONVERSATION_TYPE. That is what makes the gap below unreachable
+# rather than a live bug -- and also what makes it easy to reintroduce, since
+# the constraint invites exactly that row to be written one day.
+
+def _insert_diagnosis_row(db, founder_id: int, external_id: str) -> None:
+    """A conversation_type='diagnosis' row, written in raw SQL on purpose.
+
+    It cannot be made through the repository -- add_conversation forces
+    _CONVERSATION_TYPE -- so the only way to test what the read paths do with
+    one is to put it there the way a future diagnosis writer would.
+    """
+    db.execute(text(
+        "insert into conversations (founder_id, conversation_type, status, external_id, "
+        "title, message_count, unread_count) "
+        "values (:f, 'diagnosis', 'active', :x, 'Assessment transcript', 0, 0)"
+    ), {"f": founder_id, "x": external_id})
+    db.commit()
+
+
+def test_list_conversations_never_returns_a_diagnosis_row(founder_id):
+    db = SessionLocal()
+    try:
+        s = svc(db)
+        chat = s.create_conversation(founder_id, title="Talk to Ally")
+        db.commit()
+        diagnosis_external_id = f"diag-{uuid4().hex[:8]}"
+        _insert_diagnosis_row(db, founder_id, diagnosis_external_id)
+
+        visible = {c.conversation_id for c in s.list_conversations(founder_id)}
+        assert chat.conversation_id in visible, "the founder's own chat went missing"
+        assert diagnosis_external_id not in visible, (
+            "a diagnosis transcript surfaced in the chat conversation list"
+        )
+        # The paging count has to agree with the list, or the UI shows "2
+        # conversations" above one row and a founder reasonably concludes
+        # something is being hidden from them.
+        assert s.count_conversations(founder_id) == 1
+    finally:
+        db.close()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "KNOWN GAP, not a flake. SqlConversationRepository._get_row filters on "
+        "external_id alone -- no conversation_type -- so get_conversation() "
+        "returns a 'diagnosis' row, unlike list_conversations/count_conversations "
+        "which both go through _conversation_scope. Unreachable today because "
+        "nothing writes such a row (see the note above). The fix is one "
+        "predicate in _get_row; it changes application behaviour, so it is not "
+        "bundled with this test. When it lands, this test will start passing "
+        "and strict=True will fail the suite until the marker is deleted -- "
+        "which is the point."
+    ),
+)
+def test_get_conversation_never_returns_a_diagnosis_row(founder_id):
+    db = SessionLocal()
+    try:
+        diagnosis_external_id = f"diag-{uuid4().hex[:8]}"
+        _insert_diagnosis_row(db, founder_id, diagnosis_external_id)
+        repo = SqlConversationRepository(db)
+        assert repo.get_conversation(diagnosis_external_id) is None, (
+            "a diagnosis transcript was readable through the chat repository"
+        )
+    finally:
+        db.close()
