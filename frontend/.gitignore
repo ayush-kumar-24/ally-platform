@@ -16,8 +16,6 @@ dist-ssr
 .env
 .env.*
 !.env.example
-# Production build settings. Public values only -- it ships to every browser.
-!.env.production
 
 # Editor directories and files
 .vscode/*
