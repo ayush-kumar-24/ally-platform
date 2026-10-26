@@ -172,10 +172,35 @@ export default function AllyStart() {
           <div className="as-intro">
             <h1>{firstName ? `Good to meet you, ${firstName}.` : 'Good to meet you.'}</h1>
             <p>
-              I&rsquo;m Ally. I diagnose the founder first, then the business, then the
-              root cause sitting where the two meet &mdash; and I do it by talking, not by
-              handing you a form. Everything you tell me is saved as we go, so you can
-              stop whenever you like and pick it back up here.
+              I&rsquo;m Ally. Most tools diagnose a business. I diagnose the founder first,
+              then the business, then the root cause sitting where the two meet &mdash;
+              because the thing holding a company back is usually not the thing its
+              numbers are pointing at.
+            </p>
+            {/* What it involves, what is asked, what comes out. Three short
+                lines rather than a page of terms: a founder about to be asked
+                personal questions is owed the shape of it before the first
+                one, and the milestone rail above already names the phases. */}
+            <ul className="as-steps">
+              <li>
+                <b>You talk, I listen.</b> First about your business &mdash; stage, what
+                you are building, who you serve, where the pressure sits. Then about the
+                challenges you are actually living with. Questions, in your own words,
+                not a form.
+              </li>
+              <li>
+                <b>I choose what to ask next from what you say.</b> There is no fixed
+                list and no score to chase, so it takes as long as your answers make it.
+              </li>
+              <li>
+                <b>You get a Clarity Report.</b> Your root constraint, the evidence
+                behind it, and the specific next steps that follow &mdash; plus a
+                dashboard that keeps reading your business afterwards.
+              </li>
+            </ul>
+            <p>
+              Everything is saved as you go, so you can stop whenever you like, go and
+              look round the product, and pick up exactly where you left off.
             </p>
             <p className="as-ask">
               Before we start: may I analyse your answers to produce your diagnosis and

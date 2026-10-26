@@ -5,7 +5,7 @@ import { clearTokens, getAccessToken, onAuthFailure, resumeSession } from './ser
 import { startDevSession } from './services/auth';
 import { setPresenceHint } from './services/presenceHint';
 import { supabaseConfigured, WAITLIST_URL } from './services/supabaseConfig';
-import { CHAT_FIRST_HOME } from './services/journey';
+import { resolveLandingPath } from './services/journey';
 import { loadChunk } from './utils/loadChunk';
 import ErrorBoundary from './components/ErrorBoundary';
 import LaunchGate from './components/LaunchGate';
@@ -153,6 +153,10 @@ function RouteFallback() {
    reached from the invite email and the waitlist site's "Log in". */
 function HomeGate() {
   const [status, setStatus] = useState(() => (getAccessToken() ? 'in' : 'checking'));
+  /* Null until the journey state has been read. The same rule sign-in uses --
+     see services/journey.js::landingPath -- so typing the domain and signing
+     in land a founder in the same place. */
+  const [to, setTo] = useState(null);
 
   useEffect(() => {
     if (status !== 'checking') return undefined;
@@ -165,7 +169,14 @@ function HomeGate() {
     return () => { cancelled = true; };
   }, [status]);
 
-  if (status === 'in') return <Navigate to={CHAT_FIRST_HOME} replace />;
+  useEffect(() => {
+    if (status !== 'in') return undefined;
+    let cancelled = false;
+    resolveLandingPath().then((path) => { if (!cancelled) setTo(path); });
+    return () => { cancelled = true; };
+  }, [status]);
+
+  if (status === 'in' && to) return <Navigate to={to} replace />;
   // One round-trip, then either the dashboard or another site: a blank frame,
   // not a spinner, for the same reason RequireAuth gives.
   return <RouteFallback />;

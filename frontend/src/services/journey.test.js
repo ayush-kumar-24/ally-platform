@@ -15,7 +15,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { businessContextPercent, milestones, nextStep, STATE } from './journey';
+import {
+  businessContextPercent, CHAT_FIRST_HOME, DASHBOARD_HOME,
+  landingPath, milestones, nextStep, STATE,
+} from './journey';
 
 const byKey = (items, key) => items.find((m) => m.key === key);
 
@@ -141,5 +144,40 @@ describe('nextStep', () => {
   it('sends a founder with a report to the report', () => {
     expect(nextStep(STATE.REPORT_READY).to).toBe('/app/report');
     expect(nextStep(STATE.RETURNING).to).toBe('/app/report');
+  });
+});
+
+describe('landingPath', () => {
+  it('sends a founder with nothing started to the journey home', () => {
+    // Nothing to resume and nothing to read: a dashboard would be empty, and
+    // an empty dashboard explains nothing to someone who has not met Ally.
+    expect(landingPath(STATE.NEW)).toBe(CHAT_FIRST_HOME);
+  });
+
+  it('treats a finished profile with no diagnosis as not started', () => {
+    // PROFILE_DONE is the trap: the profile is complete, so it LOOKS like a
+    // returning founder, but no session exists to resume.
+    expect(landingPath(STATE.PROFILE_DONE)).toBe(CHAT_FIRST_HOME);
+  });
+
+  it('sends a founder mid-diagnosis to the dashboard, not back into the questions', () => {
+    // The dashboard is where Resume Diagnosis lives. Dropping them straight
+    // into the question they walked away from is the behaviour this replaced.
+    expect(landingPath(STATE.DIAGNOSIS_IN_PROGRESS)).toBe(DASHBOARD_HOME);
+  });
+
+  it('sends a founder with a report to the dashboard', () => {
+    for (const state of [STATE.REPORT_READY, STATE.RETURNING]) {
+      expect(landingPath(state)).toBe(DASHBOARD_HOME);
+    }
+  });
+
+  it('falls back to the journey home when the state is unknown', () => {
+    // The journey home is the one destination that renders sensibly for every
+    // state -- it reads the journey itself. A failed lookup costs a click,
+    // never an empty screen.
+    expect(landingPath(null)).toBe(CHAT_FIRST_HOME);
+    expect(landingPath(undefined)).toBe(CHAT_FIRST_HOME);
+    expect(landingPath('something_the_server_added_later')).toBe(CHAT_FIRST_HOME);
   });
 });

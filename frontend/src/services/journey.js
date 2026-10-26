@@ -33,8 +33,11 @@ export const STATE = {
   RETURNING: 'returning',                     // a report plus prior history
 };
 
-/** Where an authenticated founder lands: Ally's conversation, not a form. */
+/** Ally's journey home: onboarding, and the entry to the diagnosis. */
 export const CHAT_FIRST_HOME = '/app/start';
+
+/** The existing Founder's Compass dashboard. */
+export const DASHBOARD_HOME = '/app';
 
 /** The states in which a report exists. */
 const HAS_REPORT = new Set([STATE.REPORT_READY, STATE.RETURNING]);
@@ -120,6 +123,49 @@ export function milestones({ state, progress, answered } = {}) {
       detail: reportReady ? 'Ready to read' : 'Once the diagnosis is complete',
     },
   ];
+}
+
+/**
+ * Where a founder lands after signing in.
+ *
+ * THE RULE, AND WHY IT IS NOT SIMPLY "ALWAYS THE CONVERSATION":
+ *
+ *   nothing started yet  -> Ally's journey home. A founder who has not begun
+ *                           needs Ally to explain itself and start them off;
+ *                           a dashboard with nothing on it explains nothing.
+ *   diagnosis underway   -> the dashboard, which carries the Resume
+ *                           Diagnosis action. They have already met Ally. What
+ *                           they need on the way back in is the rest of the
+ *                           product plus an obvious way to pick the
+ *                           assessment back up -- not to be dropped straight
+ *                           into the questions they walked away from.
+ *   report exists        -> the dashboard, which is what the report is for.
+ *
+ * PROFILE_DONE COUNTS AS NOT STARTED. The profile is finished but no
+ * diagnosis session exists yet, so there is nothing to resume and nothing to
+ * read: the journey home is still the useful destination.
+ *
+ * An unknown state falls back to the journey home rather than the dashboard.
+ * It is the one destination that renders sensibly for every state -- it reads
+ * the journey itself and offers whatever is actually next -- so a failed
+ * lookup costs a founder one extra click, never an empty screen.
+ */
+export function landingPath(state) {
+  if (state === STATE.DIAGNOSIS_IN_PROGRESS || HAS_REPORT.has(state)) return DASHBOARD_HOME;
+  return CHAT_FIRST_HOME;
+}
+
+/**
+ * The same answer, read from the server.
+ *
+ * `/dashboard/overview` is the authority on where a founder is -- it derives
+ * the state from the database (profile completeness, live sessions, reports),
+ * which is exactly what must NOT be inferred from a frontend flag. A failed
+ * read returns the journey home for the reason given above.
+ */
+export async function resolveLandingPath() {
+  const overview = await get('/dashboard/overview').catch(() => null);
+  return landingPath(overview?.state ?? null);
 }
 
 /**

@@ -249,3 +249,37 @@
   /* The eyebrow above the page title repeats what the switch now says. */
   .topbar .tb-title .ey { display: none; }
 }
+
+/* The three lines of "here is what this involves" on the consent ask. A list,
+   because they are a sequence a founder reads once and then stops reading --
+   not prose to wade through before the first question. */
+.as-steps {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  max-width: 640px;
+}
+
+.as-steps li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--on-dark-muted);
+}
+
+.as-steps li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--emerald);
+}
+
+.as-steps b { color: #fff; font-weight: 600; }
