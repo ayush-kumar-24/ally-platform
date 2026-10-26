@@ -24,7 +24,7 @@ from app.admin.llm_spend import LLMSpendService
 from app.models.llm import LLMCallLog
 
 
-MODEL = "claude-sonnet-5"      # $3 / $15 per million, per telemetry._PRICING
+MODEL = "claude-sonnet-5"      # $2 / $10 per million, per telemetry._PRICING
 
 
 @pytest.fixture
@@ -66,22 +66,22 @@ def test_spend_is_grouped_by_job_biggest_first(db):
 
 
 def test_the_cost_is_computed_from_the_same_price_list_as_telemetry(db):
-    """One million input tokens of Sonnet 5 at $3/M. If this drifts from
+    """One million input tokens of Sonnet 5 at $2/M. If this drifts from
     telemetry._PRICING the page and the per-call log disagree about the same
     calls."""
     _call(db, input_tokens=1_000_000, output_tokens=0)
     report = LLMSpendService(db).report(days=30)
-    assert report.by_task[0].estimated_usd == pytest.approx(3.0, abs=0.001)
+    assert report.by_task[0].estimated_usd == pytest.approx(2.0, abs=0.001)
 
 
 # --- the cache saving, which is the whole point of the caching work ----------
 
 def test_the_cache_saving_is_what_the_cached_text_would_have_cost(db):
     """A million tokens served from cache cost a tenth of the input rate, so
-    nine tenths of $3 was saved."""
+    nine tenths of $2 was saved."""
     _call(db, input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
     report = LLMSpendService(db).report(days=30)
-    assert report.cache_saved_month_usd == pytest.approx(2.70, abs=0.01)
+    assert report.cache_saved_month_usd == pytest.approx(1.80, abs=0.01)
 
 
 def test_the_cached_share_counts_all_prompt_text_not_just_the_uncached_part(db):
@@ -233,7 +233,7 @@ def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
     row = LLMSpendService(db).report(days=30).by_task[0]
 
     assert row.priced is True
-    assert row.estimated_usd == pytest.approx(3.0)   # sonnet-5 list: $3/1M in
+    assert row.estimated_usd == pytest.approx(2.0)   # sonnet-5: $2/1M in
 
 
 # --- one tab, one provider ----------------------------------------------------
@@ -318,3 +318,29 @@ def test_failures_are_scoped_to_the_tab_as_well(db):
 
     assert anthropic.failed_calls == 0
     assert openai.failed_calls == 1
+
+
+# --- the price list is the weak link, so it is dated -------------------------
+
+def test_sonnet_5_is_priced_at_the_rate_anthropic_publishes(db):
+    """Recorded as $3/$15 on the assumption that the $2/$10 launch pricing was
+    introductory and would lapse on 2026-08-31. Anthropic cancelled that
+    increase: their pricing page states $2/$10 "is now the standard price".
+    Sonnet 5 serves nearly every call Ally makes, so the panel had been
+    overstating spend by roughly half."""
+    _call(db, input_tokens=1_000_000, output_tokens=1_000_000)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    assert row.estimated_usd == pytest.approx(12.0)   # $2 in + $10 out
+
+
+def test_the_prices_carry_the_date_they_were_last_checked():
+    """A hand-kept price list is the one part of this page's arithmetic that can
+    be wrong while every number still looks right. The date is what lets a
+    reader judge that, so it must exist and must be a real date."""
+    from datetime import date
+
+    from app.services.llm.telemetry import PRICES_CHECKED_ON
+
+    assert date.fromisoformat(PRICES_CHECKED_ON) <= date.today()

@@ -199,6 +199,44 @@ export default function AdminAISpend() {
         </select>
       </div>
 
+      {/* Where the numbers come from, on the page itself.
+          Asked for directly: "how will a person seeing them rely on it?" A
+          figure with no stated source is just a number on a screen, and the
+          honest answer has two halves that must not be blurred — the token
+          counts are MEASURED, the dollars are those counts times a list we
+          maintain by hand. Naming the table, the code that writes it and the
+          date the prices were last checked lets a reader audit the claim
+          instead of taking it on faith. */}
+      <div className="adm-panel">
+        <h2>Where these numbers come from</h2>
+        <ul className="adm-muted" style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+          <li>
+            <strong>Measured:</strong> every call Ally makes is recorded in our
+            production database (<code>llm_call_log</code>) the moment it
+            returns — model, tokens, cache, timing. Calls, tokens and times on
+            this page are counted from those rows. Nothing is typed in by hand
+            or copied from a provider&apos;s website.
+          </li>
+          <li>
+            <strong>Calculated:</strong> dollars are those token counts
+            multiplied by each model&apos;s published price. Prices last checked
+            against the providers&apos; own pricing pages on{' '}
+            <strong>{data?.prices_checked_on ?? '—'}</strong>. If a provider
+            changes a rate after that date, these figures drift and nothing here
+            would show it.
+          </li>
+          <li>
+            <strong>Ally only.</strong> A provider console also counts its
+            playground and anything else on the same account, so its total will
+            be higher. That is not a disagreement.
+          </li>
+          <li>
+            <strong>Not here:</strong> the provider&apos;s invoice and credits
+            remaining. Anthropic does not make either available to us.
+          </li>
+        </ul>
+      </div>
+
       {tabs.some((t) => t.fully_priced === false) && (
         <div className="adm-panel">
           <p className="adm-muted" style={{ margin: 0 }}>
