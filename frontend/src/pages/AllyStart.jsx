@@ -300,6 +300,23 @@ export default function AllyStart() {
                 Your Action Plan
               </button>
             )}
+            {/* The ongoing conversation, offered the moment there is a report
+                -- which is the moment the guided one has nothing left to ask.
+                It is a SEPARATE conversation at /app/ally-chat, not this
+                screen renamed and not the assessment transcript reopened:
+                the diagnosis writes no `conversations` row at all, and the
+                chat repository only ever reads rows of type 'chat'. The
+                sidebar carries the same row at every stage; this is the door
+                at the moment it becomes most useful. */}
+            {hasReport && (
+              <button
+                type="button"
+                className="btn btn-dark-ghost"
+                onClick={() => navigate('/app/ally-chat')}
+              >
+                Talk to Ally
+              </button>
+            )}
           </div>
         </div>
 
