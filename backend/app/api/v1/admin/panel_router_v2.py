@@ -133,15 +133,28 @@ def metrics(admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) ->
 @router.get("/llm-spend", response_model=dict,
             summary="What the model costs us, per job")
 def llm_spend(days: int = Query(default=30, ge=1, le=90),
+              provider: str | None = Query(
+                  default=None, max_length=30,
+                  description="Scope every figure to one provider; omit for all."),
               admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) -> dict:
     """Read-only. No audit entry: this is aggregate spend across the whole
     organisation, with no founder in it -- there is no one whose record was
     read, which is what audit_read exists to log."""
     require(admin.role, Capability.VIEW_USERS)
-    report = container.llm_spend_service(db).report(days=days)
+    report = container.llm_spend_service(db).report(days=days, provider=provider)
     return {
         "generated_at": report.generated_at,
         "window_days": days,
+        # Which tab this payload answers for, echoed back so a reader can never
+        # render figures for one provider under another one's heading.
+        "provider": report.provider,
+        # The whole tab strip, independent of the selected tab -- a provider only
+        # appears here if it actually served calls in the window.
+        "providers": [
+            {"provider": p.provider, "calls": p.calls,
+             "estimated_usd": p.estimated_usd, "fully_priced": p.fully_priced}
+            for p in report.providers
+        ],
         # Said on the payload, not only in the UI copy, so anything else that
         # ever consumes this endpoint inherits the caveat rather than having to
         # know it. These dollars are our arithmetic, never an invoice.
@@ -165,7 +178,8 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
         "failed_usd": report.failed_usd,
         "notes": report.notes,
         "by_task": [
-            {"task": t.task, "model_id": t.model_id, "calls": t.calls,
+            {"provider": t.provider,
+             "task": t.task, "model_id": t.model_id, "calls": t.calls,
              "input_tokens": t.input_tokens, "output_tokens": t.output_tokens,
              "cache_read_tokens": t.cache_read_tokens,
              "cache_write_tokens": t.cache_write_tokens,

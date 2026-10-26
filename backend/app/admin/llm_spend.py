@@ -55,9 +55,28 @@ def _utc_day_start() -> datetime:
 
 
 @dataclass(frozen=True)
+class ProviderTab:
+    """One provider that actually served calls in the window.
+
+    The page's tabs are built from this rather than from a fixed list, so a tab
+    only exists where there are real calls behind it. A hardcoded "AWS" or
+    "Gemini" tab sitting permanently empty teaches a reader that empty might
+    just mean broken, which is exactly the doubt the panel cannot afford.
+    """
+
+    provider: str
+    calls: int
+    estimated_usd: float
+    #: False when any model this provider served has no published rate on file,
+    #: so the tab's total is incomplete and must not be shown as if it were not.
+    fully_priced: bool
+
+
+@dataclass(frozen=True)
 class TaskSpend:
     """One job's share of the bill."""
 
+    provider: str
     task: str
     model_id: str
     calls: int
@@ -96,6 +115,12 @@ class SpendReport:
     calls_month: int
     cache_saved_month_usd: float
     cached_share_pct: float | None
+    #: Which provider this report covers. None = the "All" tab.
+    provider: str | None = None
+    #: Every provider with calls in the window -- the tab strip. Always the full
+    #: set regardless of which tab is selected, or selecting a tab would hide the
+    #: others and there would be no way back.
+    providers: list[ProviderTab] = field(default_factory=list)
     by_task: list[TaskSpend] = field(default_factory=list)
     waste: list[WasteRow] = field(default_factory=list)
     #: Calls with no attempt count at all -- made before counting shipped.
@@ -124,12 +149,22 @@ class LLMSpendService:
     def __init__(self, db):
         self.db = db
 
-    def report(self, *, days: int = 30) -> SpendReport:
+    def report(self, *, days: int = 30, provider: str | None = None) -> SpendReport:
+        """One window, for one provider or for all of them.
+
+        `provider` scopes EVERY figure in the report, not just the table: a tab
+        whose headline counted all providers while its rows counted one would be
+        worse than no tab at all.
+        """
         since = _utc_day_start() - timedelta(days=days - 1)
         today = _utc_day_start()
         notes: list[str] = []
 
-        rows = self._task_rows(since)
+        # The tab strip is built before scoping, so it always lists every
+        # provider with calls -- otherwise picking a tab would remove the others.
+        providers = self._provider_tabs(since)
+
+        rows = self._task_rows(since, provider)
         by_task = [self._to_task_spend(r) for r in rows]
         by_task.sort(key=lambda t: t.estimated_usd, reverse=True)
 
@@ -153,7 +188,7 @@ class LLMSpendService:
             if prompt_tokens else None
         )
 
-        failed_calls, failed_usd = self._failed(since)
+        failed_calls, failed_usd = self._failed(since, provider)
         if failed_calls:
             notes.append(
                 f"{failed_calls} call(s) failed in this period and are not in the "
@@ -163,15 +198,17 @@ class LLMSpendService:
 
         return SpendReport(
             generated_at=datetime.now(timezone.utc),
-            spend_today_usd=self._spend_since(today),
+            spend_today_usd=self._spend_since(today, provider),
             spend_month_usd=round(month_usd, 4),
-            calls_today=self._count_since(today),
+            calls_today=self._count_since(today, provider),
             calls_month=sum(t.calls for t in by_task),
             cache_saved_month_usd=round(saved, 4),
             cached_share_pct=cached_share,
+            provider=provider,
+            providers=providers,
             by_task=by_task,
-            waste=self._waste(since),
-            unmeasured_calls=self._unmeasured(since),
+            waste=self._waste(since, provider),
+            unmeasured_calls=self._unmeasured(since, provider),
             failed_calls=failed_calls,
             failed_usd=failed_usd,
             notes=notes,
@@ -179,19 +216,75 @@ class LLMSpendService:
 
     # --- queries ----------------------------------------------------------
 
-    def _task_rows(self, since: datetime) -> list[dict]:
+    def _only(self, provider: str | None) -> tuple[str, dict]:
+        """The provider filter, as SQL and params. Empty for the "All" tab.
+
+        One helper rather than the clause written out per query, because the
+        failure this guards against is a tab where ONE figure forgot to filter.
+        """
+        if provider is None:
+            return "", {}
+        return " and provider = :provider", {"provider": provider}
+
+    def _provider_tabs(self, since: datetime) -> list[ProviderTab]:
+        """The tab strip: every provider with calls in the window.
+
+        Cost is recomputed per provider here rather than summing `by_task`,
+        because `by_task` is already scoped to the selected tab and the strip has
+        to show all of them.
+        """
+        rows = self._rows(text(
+            "select provider, model_id, count(*) as calls,"
+            " coalesce(sum(input_tokens), 0) as input_tokens,"
+            " coalesce(sum(output_tokens), 0) as output_tokens,"
+            " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens"
+            " from llm_call_log"
+            " where created_at >= :since and status = 'ok'"
+            " group by provider, model_id"
+        ), {"since": since})
+
+        tabs: dict[str, dict] = {}
+        for raw in rows:
+            r = dict(raw)
+            name = str(r["provider"])
+            tab = tabs.setdefault(name, {"calls": 0, "usd": Decimal("0"),
+                                         "fully_priced": True})
+            tab["calls"] += int(r["calls"])
+            price = _rate(str(r["model_id"]))
+            if price is None:
+                # The tab's total is now short by this model's cost, and the tab
+                # has to say so rather than presenting a partial sum as a total.
+                tab["fully_priced"] = False
+                continue
+            in_rate, out_rate = price
+            tab["usd"] += (
+                Decimal(r["input_tokens"]) * in_rate
+                + Decimal(r["output_tokens"]) * out_rate
+                + Decimal(r["cache_read_tokens"]) * in_rate * _CACHE_READ_MULTIPLIER
+            ) / _MILLION
+
+        return sorted(
+            (ProviderTab(provider=name, calls=t["calls"],
+                         estimated_usd=_usd(t["usd"]),
+                         fully_priced=bool(t["fully_priced"]))
+             for name, t in tabs.items()),
+            key=lambda t: t.estimated_usd, reverse=True,
+        )
+
+    def _task_rows(self, since: datetime, provider: str | None = None) -> list[dict]:
+        only, params = self._only(provider)
         sql = text(
-            "select task, model_id, count(*) as calls,"
+            "select provider, task, model_id, count(*) as calls,"
             " coalesce(sum(input_tokens), 0) as input_tokens,"
             " coalesce(sum(output_tokens), 0) as output_tokens,"
             " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,"
             " coalesce(sum(cache_write_tokens), 0) as cache_write_tokens,"
             " round(avg(latency_ms)) as avg_ms"
             " from llm_call_log"
-            " where created_at >= :since and status = 'ok'"
-            " group by task, model_id"
+            " where created_at >= :since and status = 'ok'" + only +
+            " group by provider, task, model_id"
         )
-        return [dict(r) for r in self._rows(sql, {"since": since})]
+        return [dict(r) for r in self._rows(sql, {"since": since, **params})]
 
     def _to_task_spend(self, r: dict) -> TaskSpend:
         model_id = str(r["model_id"])
@@ -216,6 +309,7 @@ class LLMSpendService:
                 * (Decimal("1") - _CACHE_READ_MULTIPLIER)
             ) / _MILLION
         return TaskSpend(
+            provider=str(r["provider"]),
             task=str(r["task"]),
             model_id=model_id,
             calls=int(r["calls"]),
@@ -229,20 +323,21 @@ class LLMSpendService:
             priced=price is not None,
         )
 
-    def _waste(self, since: datetime) -> list[WasteRow]:
+    def _waste(self, since: datetime, provider: str | None = None) -> list[WasteRow]:
         """Retries we were billed for, and replies we could not use.
 
         Two different leaks reported side by side because a reader wants one
         number for "money that bought nothing", not a hunt across two screens.
         """
+        only, params = self._only(provider)
         out: list[WasteRow] = []
         retries = self._rows(text(
             "select task, sum(coalesce(wasted_attempts, 0)) as sends,"
             " coalesce(sum(estimated_cost_usd), 0) as usd"
             " from llm_call_log"
-            " where created_at >= :since and coalesce(wasted_attempts, 0) > 0"
+            " where created_at >= :since and coalesce(wasted_attempts, 0) > 0" + only +
             " group by task"
-        ), {"since": since})
+        ), {"since": since, **params})
         for r in retries:
             row = dict(r)
             out.append(WasteRow(task=str(row["task"]), kind="retry",
@@ -252,9 +347,9 @@ class LLMSpendService:
             "select task, unusable_reason, count(*) as calls,"
             " coalesce(sum(estimated_cost_usd), 0) as usd"
             " from llm_call_log"
-            " where created_at >= :since and unusable_reason is not null"
+            " where created_at >= :since and unusable_reason is not null" + only +
             " group by task, unusable_reason"
-        ), {"since": since})
+        ), {"since": since, **params})
         for r in unusable:
             row = dict(r)
             out.append(WasteRow(task=str(row["task"]),
@@ -268,39 +363,44 @@ class LLMSpendService:
     # matching `calls_month`. The whole point is that one word on the page means
     # one set of rows underneath it; failures are `_failed` and nothing else.
 
-    def _spend_since(self, since: datetime) -> float:
+    def _spend_since(self, since: datetime, provider: str | None = None) -> float:
+        only, params = self._only(provider)
         rows = self._rows(text(
             "select coalesce(sum(estimated_cost_usd), 0) as usd from llm_call_log"
-            " where created_at >= :since and status = 'ok'"
-        ), {"since": since})
+            " where created_at >= :since and status = 'ok'" + only
+        ), {"since": since, **params})
         return float(dict(rows[0])["usd"] or 0) if rows else 0.0
 
-    def _count_since(self, since: datetime) -> int:
+    def _count_since(self, since: datetime, provider: str | None = None) -> int:
+        only, params = self._only(provider)
         rows = self._rows(text(
             "select count(*) as n from llm_call_log"
-            " where created_at >= :since and status = 'ok'"
-        ), {"since": since})
+            " where created_at >= :since and status = 'ok'" + only
+        ), {"since": since, **params})
         return int(dict(rows[0])["n"]) if rows else 0
 
-    def _unmeasured(self, since: datetime) -> int:
+    def _unmeasured(self, since: datetime, provider: str | None = None) -> int:
+        only, params = self._only(provider)
         rows = self._rows(text(
             "select count(*) as n from llm_call_log"
-            " where created_at >= :since and status = 'ok' and attempts is null"
-        ), {"since": since})
+            " where created_at >= :since and status = 'ok' and attempts is null" + only
+        ), {"since": since, **params})
         return int(dict(rows[0])["n"]) if rows else 0
 
-    def _failed(self, since: datetime) -> tuple[int, float]:
+    def _failed(self, since: datetime,
+                provider: str | None = None) -> tuple[int, float]:
         """Calls that did not come back usable, and what they cost anyway.
 
         `status <> 'ok'` rather than a list of error statuses: a status we have
         not thought of yet is not a success, and defaulting an unknown value into
         the successful column is how a failure mode stays invisible.
         """
+        only, params = self._only(provider)
         rows = self._rows(text(
             "select count(*) as n, coalesce(sum(estimated_cost_usd), 0) as usd"
             " from llm_call_log"
-            " where created_at >= :since and (status is null or status <> 'ok')"
-        ), {"since": since})
+            " where created_at >= :since and (status is null or status <> 'ok')" + only
+        ), {"since": since, **params})
         if not rows:
             return 0, 0.0
         row = dict(rows[0])

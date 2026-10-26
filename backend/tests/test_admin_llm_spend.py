@@ -42,7 +42,7 @@ def db():
 def _call(db, **kw):
     row = LLMCallLog(
         task=kw.pop("task", "report_narrative"),
-        provider="anthropic",
+        provider=kw.pop("provider", "anthropic"),
         model_id=kw.pop("model_id", MODEL),
         status=kw.pop("status", "ok"),
         created_at=kw.pop("created_at", datetime.now(timezone.utc)),
@@ -234,3 +234,87 @@ def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
 
     assert row.priced is True
     assert row.estimated_usd == pytest.approx(3.0)   # sonnet-5 list: $3/1M in
+
+
+# --- one tab, one provider ----------------------------------------------------
+#
+# Asked for repeatedly: click Anthropic and see Anthropic, click OpenAI and see
+# OpenAI, click All and see everything. The failure worth guarding is not a
+# missing tab but a LEAKY one -- a headline that still counts every provider
+# while the table under it counts one. That reads as correct and is not.
+
+def _two_providers(db):
+    _call(db, provider="anthropic", task="report_narrative",
+          model_id=MODEL, input_tokens=1_000_000, output_tokens=0,
+          estimated_cost_usd=Decimal("3"))
+    _call(db, provider="openai", task="support_answer",
+          model_id="gpt-4o-mini", input_tokens=500_000, output_tokens=0,
+          estimated_cost_usd=Decimal("0.075"))
+
+
+def test_a_provider_tab_scopes_every_figure_not_just_the_table(db):
+    _two_providers(db)
+
+    report = LLMSpendService(db).report(days=30, provider="anthropic")
+
+    assert [t.provider for t in report.by_task] == ["anthropic"]
+    # The headline counts too. A tab whose total silently included OpenAI would
+    # be worse than having no tabs at all.
+    assert report.calls_month == 1
+    assert report.calls_today == 1
+    assert report.spend_today_usd == pytest.approx(3.0)
+    assert report.provider == "anthropic"
+
+
+def test_the_all_tab_covers_every_provider(db):
+    _two_providers(db)
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.provider is None
+    assert report.calls_month == 2
+    assert sorted(t.provider for t in report.by_task) == ["anthropic", "openai"]
+
+
+def test_the_tab_strip_lists_every_provider_whichever_tab_is_open(db):
+    _two_providers(db)
+
+    report = LLMSpendService(db).report(days=30, provider="anthropic")
+
+    # Otherwise picking a tab would remove the others and there is no way back.
+    assert sorted(p.provider for p in report.providers) == ["anthropic", "openai"]
+
+
+def test_a_provider_with_no_calls_gets_no_tab(db):
+    _call(db, provider="anthropic", input_tokens=1000, output_tokens=10)
+
+    report = LLMSpendService(db).report(days=30)
+
+    # A permanently empty tab teaches a reader that empty might just mean
+    # broken, which is the one doubt this page cannot afford.
+    assert [p.provider for p in report.providers] == ["anthropic"]
+
+
+def test_a_tab_with_an_unpriced_model_does_not_present_a_partial_total(db):
+    _call(db, provider="openai", model_id="gpt-4o-mini",
+          input_tokens=500_000, output_tokens=0)
+
+    report = LLMSpendService(db).report(days=30)
+    openai_tab = next(p for p in report.providers if p.provider == "openai")
+
+    # The tab's sum is short by this model's cost, so it says so rather than
+    # showing an incomplete figure as though it were the total.
+    assert openai_tab.fully_priced is False
+    assert openai_tab.calls == 1
+
+
+def test_failures_are_scoped_to_the_tab_as_well(db):
+    _call(db, provider="openai", status="error",
+          input_tokens=None, output_tokens=None)
+    _call(db, provider="anthropic", input_tokens=1000, output_tokens=10)
+
+    anthropic = LLMSpendService(db).report(days=30, provider="anthropic")
+    openai = LLMSpendService(db).report(days=30, provider="openai")
+
+    assert anthropic.failed_calls == 0
+    assert openai.failed_calls == 1

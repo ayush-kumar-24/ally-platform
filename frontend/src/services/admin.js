@@ -201,8 +201,12 @@ export function getUsage(days = 30) {
 /** What the model costs us, per job -- cache saving and wasted spend included.
  *  Distinct from getUsage(): that reads the daily token meter and a blended
  *  rate, this reads the per-call log. Same table family, different question. */
-export function getLlmSpend(days = 30) {
-  return get('/admin/llm-spend', { params: { days } });
+export function getLlmSpend(days = 30, provider = null) {
+  // `provider` omitted entirely rather than sent as null: the endpoint reads a
+  // missing parameter as "all providers", and some servers would coerce the
+  // string "null" into a provider name that matches nothing.
+  const params = provider ? { days, provider } : { days };
+  return get('/admin/llm-spend', { params });
 }
 
 /** One founder's usage and remaining credits. */
