@@ -292,13 +292,20 @@ def test_founder_isolation(founder_id):
 # 'chat' and 'diagnosis', and this repository is the 'chat' half. The
 # chat-first work (PR #319) rests on that separation -- Talk to Ally must not
 # be able to surface a founder's assessment transcript -- and nothing asserted
-# it, so these two tests pin it.
+# it, so these tests pin it on every read path the repository has.
 #
-# Today no code writes a 'diagnosis' row: the diagnosis owns its own `sessions`
+# Writing one of these tests is what found that the separation was only half
+# there: list_conversations and count_conversations filtered the type through
+# _conversation_scope, but _get_row matched on external_id alone, so
+# get_conversation() (and purge_conversation()/add_message(), which resolve a
+# conversation the same way) would have handed back a 'diagnosis' row. That is
+# now filtered too, and these tests are what keep it that way.
+#
+# No code writes a 'diagnosis' row today: the diagnosis owns its own `sessions`
 # model and the only INSERT into `conversations` is add_conversation, which
-# hardcodes _CONVERSATION_TYPE. That is what makes the gap below unreachable
-# rather than a live bug -- and also what makes it easy to reintroduce, since
-# the constraint invites exactly that row to be written one day.
+# hardcodes _CONVERSATION_TYPE. So the gap was unreachable rather than a live
+# leak -- but the type column exists precisely so that one day something might
+# write one, and these assertions are cheap next to finding out the hard way.
 
 def _insert_diagnosis_row(db, founder_id: int, external_id: str) -> None:
     """A conversation_type='diagnosis' row, written in raw SQL on purpose.
@@ -337,28 +344,51 @@ def test_list_conversations_never_returns_a_diagnosis_row(founder_id):
         db.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "KNOWN GAP, not a flake. SqlConversationRepository._get_row filters on "
-        "external_id alone -- no conversation_type -- so get_conversation() "
-        "returns a 'diagnosis' row, unlike list_conversations/count_conversations "
-        "which both go through _conversation_scope. Unreachable today because "
-        "nothing writes such a row (see the note above). The fix is one "
-        "predicate in _get_row; it changes application behaviour, so it is not "
-        "bundled with this test. When it lands, this test will start passing "
-        "and strict=True will fail the suite until the marker is deleted -- "
-        "which is the point."
-    ),
-)
 def test_get_conversation_never_returns_a_diagnosis_row(founder_id):
+    """The by-id path, which is the one that was missing the filter.
+
+    Asserted against the repository rather than the service because the
+    service's own get_conversation() raises ConversationNotFoundError on a
+    miss; what is under test is that the lookup finds nothing, and the
+    repository is where that predicate lives.
+    """
     db = SessionLocal()
     try:
+        repo = SqlConversationRepository(db)
+        # A real chat conversation, so a bug that makes the lookup match
+        # nothing at all cannot pass this test by returning None for both.
+        chat = svc(db).create_conversation(founder_id, title="Talk to Ally")
+        db.commit()
         diagnosis_external_id = f"diag-{uuid4().hex[:8]}"
         _insert_diagnosis_row(db, founder_id, diagnosis_external_id)
-        repo = SqlConversationRepository(db)
+
+        assert repo.get_conversation(chat.conversation_id) is not None, (
+            "the founder's own chat is no longer readable by id"
+        )
         assert repo.get_conversation(diagnosis_external_id) is None, (
             "a diagnosis transcript was readable through the chat repository"
         )
+    finally:
+        db.close()
+
+
+def test_purge_conversation_will_not_touch_a_diagnosis_row(founder_id):
+    """purge_conversation resolves through the same _get_row, so the filter has
+    to protect the destructive path too -- a chat-side purge must not be able
+    to hard-delete an assessment transcript.
+    """
+    db = SessionLocal()
+    try:
+        repo = SqlConversationRepository(db)
+        diagnosis_external_id = f"diag-{uuid4().hex[:8]}"
+        _insert_diagnosis_row(db, founder_id, diagnosis_external_id)
+
+        assert repo.purge_conversation(diagnosis_external_id) is False, (
+            "the chat repository claimed to purge a diagnosis conversation"
+        )
+        still_there = db.execute(text(
+            "select count(*) from conversations where external_id = :x"
+        ), {"x": diagnosis_external_id}).scalar()
+        assert still_there == 1, "a diagnosis conversation was deleted by the chat repository"
     finally:
         db.close()
