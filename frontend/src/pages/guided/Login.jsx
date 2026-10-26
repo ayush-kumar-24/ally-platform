@@ -28,31 +28,35 @@ const AWS_MARKETPLACE_LINK_PATH = '/aws-marketplace/link';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/* Sign-in moved from Supabase to Cognito, and password hashes cannot be carried
-   between the two. Every founder who predates the cutover therefore has an
-   account whose password Cognito has never heard of: their first attempt on
-   this step fails, and without an explanation they reasonably conclude they
-   mistyped it rather than that the rules changed underneath them.
-
-   Shown on the password step only -- the "email me a code" path already works
-   for them without comment. Flip to false once nobody is still arriving with a
-   pre-cutover password (roughly three months after deploy). */
-const SHOW_AUTH_MIGRATION_NOTICE = true;
-
-/** Keep in step with the password policy configured in the Cognito user pool.
- *  Checking here means a too-short password is caught before the round trip. */
+/** Keep in step with the minimum length configured in the Supabase dashboard.
+ *  Checking here too means a too-short password is caught before the round trip,
+ *  with a message that names the actual requirement. */
 const MIN_PASSWORD_LENGTH = 8;
 
-/** Must be >= Cognito's minimum resend interval. Cognito throttles resend requests,
- *  so this prevents the Resend button from unlocking before Cognito is ready. */
+/** Must be >= the "Minimum interval between emails" configured in Supabase's SMTP
+ *  settings (60s), or the Resend button unlocks while Supabase is still refusing
+ *  to send -- the founder presses a button we just told them was ready and gets
+ *  an error. This timer starts when the send RESPONDS, i.e. slightly after
+ *  Supabase's own window opened, so equal values are safe with room to spare. */
 const RESEND_COOLDOWN_SECONDS = 60;
 
-/** Cognito sends 6-digit codes by default. Accept 6-10 to be safe across
- *  any pool configuration changes without locking founders out. */
+/** Supabase's OTP length is a project setting, not a constant -- this project
+ *  issues 8 digits, the Supabase default is 6, and it can be raised to 10.
+ *  Hard-coding 6 here (as this did) capped the input via maxLength and silently
+ *  truncated an 8-digit code to its first 6, so verification failed for every
+ *  founder with no visible reason. Accept the whole configurable range instead,
+ *  so changing that setting in the dashboard can never lock anyone out. */
 const OTP_MIN_LENGTH = 6;
 const OTP_MAX_LENGTH = 10;
-/** Cognito issues 6-digit codes by default. Used for copy and placeholder only. */
-const OTP_DISPLAY_LENGTH = 6;
+/** Display only -- this project's actual configured length (see the note
+ *  above), used for the confirmation copy and the input's placeholder. Kept
+ *  separate from OTP_MIN_LENGTH/MAX_LENGTH on purpose: those stay a wide,
+ *  permissive validation range so a dashboard change never locks anyone out,
+ *  while this is just what a founder is told to expect right now. Live-
+ *  reproduced: the copy still said "6-digit" and showed a 6-zero placeholder
+ *  ("000000") despite the project actually issuing 8-digit codes -- correct
+ *  codes looked one digit short of matching what was shown on screen. */
+const OTP_DISPLAY_LENGTH = 8;
 
 export default function Login() {
   const navigate = useNavigate();
@@ -254,7 +258,7 @@ export default function Login() {
 
     try {
       const founder = await signInWithPassword(email, password, sessionOptions);
-      // Their password already works -- Cognito has no notion of Ally's own
+      // Their password already works -- Supabase has no notion of Ally's own
       // capacity -- but there is still no founders row behind it. Same check
       // handleVerify makes below, for the same reason: a returning visit
       // while still pending must land on the waitlist screen, not a /profile
@@ -526,15 +530,6 @@ export default function Login() {
           </div>
         ) : step === 'password' ? (
           <form className="auth-form" onSubmit={handlePasswordSignIn} noValidate>
-            {SHOW_AUTH_MIGRATION_NOTICE && (
-              <p className="auth-notice" role="status">
-                <strong>We&rsquo;ve upgraded our sign-in system.</strong>{' '}
-                If this is your first time back since the upgrade, your previous
-                password won&rsquo;t work. Choose &ldquo;Email me a code&rdquo;
-                below to set a new one &mdash; your account and everything in it
-                are safe.
-              </p>
-            )}
             <label className="auth-field">
               <span className="auth-label">Email</span>
               <input className="auth-input" type="email" name="email" autoComplete="username"
@@ -672,7 +667,7 @@ export default function Login() {
         <p className="j-fine">
           Encrypted{' '}
           {!supabaseConfigured && (
-            <span style={{ opacity: 0.7 }}>(Demo — Cognito not configured)</span>
+            <span style={{ opacity: 0.7 }}>(Demo — Supabase not configured)</span>
           )}
           {devMockAuth && (
             <span style={{ opacity: 0.7 }}>(Dev mock — the code is {DEV_MOCK_CODE})</span>

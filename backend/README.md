@@ -117,8 +117,8 @@ Production uses `supabase`:
   the secret is right and proves nothing about user tokens, which are signed by a
   different key entirely.
 - **`cognito`** — verifies AWS Cognito tokens (`COGNITO_REGION`,
-  `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`). **The live provider** since
-  October 2026, forced by `scripts/deploy_ec2_runtime.sh`.
+  `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`). Built and tested; not the live
+  provider.
 
 Row Level Security is enforced in the database, not in the query. Every session
 sets `app.current_founder_uuid` transaction-locally (`set_founder_rls_context`),

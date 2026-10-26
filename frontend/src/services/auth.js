@@ -1,22 +1,29 @@
 /**
- * services/auth.js — email + OTP + password sign-in via Amazon Cognito.
+ * services/auth.js — email + OTP + password sign-in via Supabase, then handoff
+ * to our own backend.
  *
- * Two paths in, both ending at the same place:
+ * Two ways in, both ending at the same place:
  *
- *   New founder / forgot password  (OTP path)
- *     1. sendEmailOtp(email)
- *          new user    → signUp (Cognito sends verification code to email)
- *          existing    → forgotPassword (Cognito sends reset code to email)
- *     2. verifyOtpAndSetPassword(email, code, password, fullName)
- *          new user    → confirmSignUp → signIn (tempPw) → changePassword + updateAttributes
- *          existing    → confirmForgotPassword → signIn (newPw) → [updateAttributes]
- *          Both paths end at POST /auth/session → OUR tokens
+ *   New founder / forgot password
+ *     1. sendEmailOtp(email)                 -- Supabase mails a 6-digit code
+ *     2. verifyOtpAndSetPassword(email, code, password)
+ *          verifyOtp   -> a real Supabase session
+ *          updateUser  -> stores the password they just chose
+ *          POST /auth/session -> OUR tokens (and, first time, the founder row)
  *
  *   Returning founder
- *     signInWithPassword(email, password) → initiateAuth → POST /auth/session
+ *     signInWithPassword(email, password) -> POST /auth/session
  *
- * The backend's CognitoAuthProvider (AUTH_PROVIDER=cognito) verifies the
- * Cognito ID token. Nothing about Cognito matters beyond that exchange.
+ * Their email IS their login id -- there is no separate identifier to remember.
+ *
+ * From the exchange onward nothing about Supabase matters: services/api.js's
+ * normal Bearer-token flow takes over, and the backend verifies the token by
+ * signature without caring which of these flows produced it (see
+ * backend/app/core/auth/supabase_provider.py).
+ *
+ * No redirects anywhere in here -- unlike the OAuth flow this replaces, the
+ * whole thing happens on one page, so there is no "consume the redirect on
+ * mount" step and no session parsed out of the URL.
  */
 
 import { clearTokens, post, setTokens } from './api';
@@ -25,39 +32,36 @@ import { refreshPlanName } from '../hooks/usePlanName';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from './supabaseConfig';
 import { isChunkLoadError, loadChunk } from '../utils/loadChunk';
 
-import {
-  ChangePasswordCommand,
-  ConfirmForgotPasswordCommand,
-  ConfirmSignUpCommand,
-  ForgotPasswordCommand,
-  InitiateAuthCommand,
-  ResendConfirmationCodeCommand,
-  SignUpCommand,
-  UpdateUserAttributesCommand,
-} from '@aws-sdk/client-cognito-identity-provider';
-
-// ── Module-level state ───────────────────────────────────────────────────────
-// Kept between the "send code" and "verify code" calls within a single
-// sign-in attempt. Never persisted to localStorage (no security value there).
-
-let _isNewUser = false;
-let _tempPassword = null; // generated for new-user signUp; cleared after use
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-/** Cryptographically random password satisfying Cognito's default policy. */
-function generateTempPassword() {
-  const hex = crypto.randomUUID().replace(/-/g, '');
-  return `Tmp${hex.slice(0, 8)}!${hex.slice(8, 12).toUpperCase()}`;
+/**
+ * Local development only: a placeholder session so the login flow can be
+ * walked with no Supabase and no backend. Compiled out of production builds
+ * with `devMockAuth` (see supabaseConfig.js). The token satisfies the route
+ * guards; every API call still fails, which is the point -- this is for
+ * checking the flow, not for using the product.
+ */
+function mockSession(email) {
+  clearTokens();
+  setTokens({ access_token: 'dev-mock-access-token' });
+  setPresenceHint('in');
+  return { id: 'dev-mock-founder', email: email.trim().toLowerCase(), provider: 'mock' };
 }
 
-async function getCognito() {
+/**
+ * The Supabase SDK is ~40 kB gzipped and is needed only while signing in, so it
+ * is fetched at the moment a founder submits the login form rather than shipped
+ * to every visitor who loads the landing page. Vite caches the module, so
+ * repeat calls do not re-download it.
+ */
+async function getSupabase() {
   try {
-    const { cognitoClient, COGNITO_CLIENT_ID } = await loadChunk(
-      () => import('./cognitoClient'),
-    );
-    return { client: cognitoClient, clientId: COGNITO_CLIENT_ID };
+    const { supabase } = await loadChunk(() => import('./supabaseClient'));
+    return supabase;
   } catch (error) {
+    // The chunk could not be fetched even after loadChunk's retry-and-reload
+    // (offline, a blocked request, a half-published deploy). Vite's raw
+    // "Failed to fetch dynamically imported module: .../supabaseClient-XXXX.js"
+    // means nothing to a founder staring at the login form, so say what they
+    // can actually do about it.
     if (isChunkLoadError(error)) {
       throw new AuthStepError(
         'We could not finish loading sign-in. Check your connection and reload the page.',
@@ -67,101 +71,21 @@ async function getCognito() {
   }
 }
 
-/* A founder who predates the Supabase -> Cognito cutover has a real account
-   whose password Cognito has never held, so their first sign-in fails exactly
-   as a mistyped password does. Both outcomes get this same sentence: it is the
-   true explanation for the migrated case, sound advice for the mistyped one,
-   and identical either way, so the message never reveals whether an address is
-   registered. */
-const MIGRATION_HINT =
-  'If you have not signed in since our sign-in upgrade, your previous password '
-  + 'no longer works — use "Email me a code" to set a new one. Your account and '
-  + 'data are safe.';
-
-/** Map Cognito error names / messages to user-facing AuthStepErrors. */
-function translate(error, fallback) {
-  const name = error?.name || '';
-  const msg  = (error?.message || '').toLowerCase();
-
-  if (name === 'CodeMismatchException' || name === 'ExpiredCodeException') {
-    return new AuthStepError('That code is wrong or has expired. Request a new one.');
-  }
-  if (name === 'NotAuthorizedException') {
-    if (msg.includes('incorrect username or password') || msg.includes('password')) {
-      return new AuthStepError(`That email and password do not match. ${MIGRATION_HINT}`);
-    }
-    return new AuthStepError('Sign-in was not authorised. Please try again.');
-  }
-  if (name === 'UserNotConfirmedException') {
-    return new AuthStepError('Please verify your email first — use the "Send me a code" option.');
-  }
-  if (name === 'UserNotFoundException') {
-    // Never assert that no account exists: with a migrated founder it would be
-    // false, and it would leak registration status besides.
-    return new AuthStepError(`That email and password do not match. ${MIGRATION_HINT}`);
-  }
-  if (name === 'InvalidPasswordException' || (msg.includes('password') && msg.includes('policy'))) {
-    return new AuthStepError('Please choose a longer or more complex password.');
-  }
-  if (name === 'LimitExceededException' || name === 'TooManyRequestsException') {
-    return new AuthStepError('Too many attempts. Please wait a minute and try again.');
-  }
-  if (name === 'InvalidParameterException') {
-    return new AuthStepError('Something went wrong with that request. Please try again.');
-  }
-  return new AuthStepError(fallback);
-}
-
-/**
- * Mint a fresh ID token so it carries attributes written after sign-in.
- *
- * UpdateUserAttributes does not touch tokens that have already been issued, so
- * the ID token from the sign-in above still carries the claims as they stood
- * before the name was written. Exchanging that one provisions the founder
- * under provisioning.py's email-derived fallback name and quietly discards the
- * name they just typed.
- *
- * Best-effort: on failure the token already in hand is perfectly valid, and a
- * founder provisioned under the fallback can correct it on their profile.
- * Blocking a successful sign-in over a display name would be the worse trade.
- *
- * Needs ALLOW_REFRESH_TOKEN_AUTH on the app client.
- */
-async function refreshIdToken(client, clientId, authResult) {
-  if (!authResult.RefreshToken) return authResult.IdToken;
-  try {
-    const resp = await client.send(new InitiateAuthCommand({
-      ClientId: clientId,
-      AuthFlow: 'REFRESH_TOKEN_AUTH',
-      AuthParameters: { REFRESH_TOKEN: authResult.RefreshToken },
-    }));
-    return resp.AuthenticationResult?.IdToken || authResult.IdToken;
-  } catch {
-    return authResult.IdToken;
-  }
-}
-
-/** Exchange a Cognito ID token for our own backend session tokens. */
-async function exchangeForBackendSession(cognitoIdToken, { forMarketplaceLink = false } = {}) {
-  clearTokens();
-  const sessionPath = forMarketplaceLink ? '/aws-marketplace/session' : '/auth/session';
-  const result = await post(sessionPath, {}, {
-    headers: { Authorization: `Bearer ${cognitoIdToken}` },
-  });
-  setTokens(result);
-  setPresenceHint('in');
-  return { ...result.founder, waitlisted: Boolean(result.waitlisted) };
-}
-
-// ── Exported error classes ────────────────────────────────────────────────────
-
 export class AuthNotConfiguredError extends Error {
   constructor() {
-    super('Sign-in is not configured (missing Cognito env vars).');
+    super('Sign-in is not configured (missing Supabase env vars).');
     this.name = 'AuthNotConfiguredError';
   }
 }
 
+/**
+ * A sign-in step that failed for a reason the founder can act on -- wrong code,
+ * expired code, wrong password, weak password.
+ *
+ * Supabase's own messages are written for developers ("Token has expired or is
+ * invalid"), so they are translated once, here, rather than leaking into the UI
+ * or being re-guessed at each call site.
+ */
 export class AuthStepError extends Error {
   constructor(message) {
     super(message);
@@ -169,92 +93,132 @@ export class AuthStepError extends Error {
   }
 }
 
-// ── Dev mock ─────────────────────────────────────────────────────────────────
-
-function mockSession(email) {
-  clearTokens();
-  setTokens({ access_token: 'dev-mock-access-token' });
-  setPresenceHint('in');
-  return { id: 'dev-mock-founder', email: email.trim().toLowerCase(), provider: 'mock' };
+function translate(error, fallback) {
+  const raw = (error?.message || '').toLowerCase();
+  if (raw.includes('expired') || (raw.includes('invalid') && raw.includes('token'))) {
+    return new AuthStepError('That code is wrong or has expired. Request a new one.');
+  }
+  if (raw.includes('invalid login credentials')) {
+    return new AuthStepError('That email and password do not match. Try again, or reset your password.');
+  }
+  if (raw.includes('password') && (raw.includes('short') || raw.includes('least') || raw.includes('weak'))) {
+    return new AuthStepError('Please choose a longer password.');
+  }
+  if (raw.includes('rate limit') || raw.includes('too many') || error?.status === 429) {
+    return new AuthStepError('Too many attempts. Please wait a minute and try again.');
+  }
+  // Registration is open, so this no longer means "your address was not
+  // approved" -- it means the project's "Allow new users to sign up" switch is
+  // off and nobody can open an account. That is ours to fix, not something the
+  // founder can act on, so the message says what is true without sending them
+  // somewhere that cannot help them either.
+  if (raw.includes('not authorized') || raw.includes('signups not allowed')) {
+    return new AuthStepError('New sign-ups are not open at the moment. Please try again shortly.');
+  }
+  return new AuthStepError(fallback);
 }
 
-// ── Public API ────────────────────────────────────────────────────────────────
+/**
+ * Trade a verified Supabase access token for OUR backend session.
+ *
+ * api.js's request interceptor overwrites the Authorization header with
+ * whatever's in localStorage on every call -- clear any leftover backend token
+ * first, or the explicit Supabase bearer below would be silently replaced (or,
+ * worse, an unrelated stale session reused).
+ *
+ * The Supabase session is signed out afterwards: our own tokens take over, and
+ * `persistSession` is already off, but this also clears the in-memory session
+ * so a stale one can't be read again on re-render.
+ */
+async function exchangeForBackendSession(supabaseToken, { forMarketplaceLink = false } = {}) {
+  clearTokens();
+  // The one alternative: a buyer finishing an AWS Marketplace link exchanges
+  // at /aws-marketplace/session, under the path their registration cookie is
+  // scoped to. The server decides from that cookie -- verified there, never
+  // read here -- whether a first-time buyer may skip signup capacity; with no
+  // valid registration it is /auth/session exactly. A fixed choice of two
+  // paths, never a caller-supplied URL.
+  const sessionPath = forMarketplaceLink ? '/aws-marketplace/session' : '/auth/session';
+  const result = await post(sessionPath, {}, {
+    headers: { Authorization: `Bearer ${supabaseToken}` },
+  });
+  setTokens(result);
+  setPresenceHint('in');
+  try {
+    await (await getSupabase()).auth.signOut();
+  } catch {
+    // Nothing left to do -- our tokens are already stored.
+  }
+  // waitlisted rides alongside { id, email, provider } rather than being a
+  // second return value: every existing caller destructures this as
+  // "founder", and a second value would mean updating each one just to
+  // thread a flag through untouched. Registration is open at the client
+  // (see sendEmailOtp above), so this identity may already exist in Supabase
+  // with no founders row behind it yet -- see provisioning.py's
+  // ensure_founder_or_waitlist. True means: tokens exist, but there is no
+  // profile to sign into; the caller must show the waitlist state instead of
+  // calling finishSignIn, which would otherwise fetch a /profile that is not
+  // there.
+  return { ...result.founder, waitlisted: Boolean(result.waitlisted) };
+}
 
 /**
- * Mail a sign-in / verification code to `email`.
+ * Mail a sign-in code to `email`.
  *
- * New user  → SignUp (Cognito sends a confirmation code).
- * Existing  → ForgotPassword (Cognito sends a reset code).
+ * `shouldCreateUser: true`: anybody who can receive mail at an address can now
+ * open an account. Access used to be granted by the waitlist -- an approval on
+ * join.goxlally.ai created the auth user server-side, and only then would
+ * Supabase mail that address a code. Registration is open instead, so the code
+ * is the only thing standing between a stranger and an account, and the plan
+ * gate (PlanRequiredGate) is what decides where they land afterwards.
  *
- * Both cases deliver a numeric code to the same email address; the UX never
- * differentiates them — the founder just types the code they received.
+ * This flag alone does not open anything: the project's "Allow new users to
+ * sign up" switch has to be ON as well, and no client code can override it.
+ * With that switch OFF this call still fails with "Signups not allowed".
+ *
+ * Both journeys still share this one call: a first-time founder sets their
+ * password after verifying, and an existing founder who has forgotten theirs
+ * simply gets a code.
+ *
+ * `emailRedirectTo` is not set: we want a code, not a magic link. The Supabase
+ * email template must use {{ .Token }} for this to arrive as digits.
  */
 export async function sendEmailOtp(email) {
   if (!supabaseConfigured) throw new AuthNotConfiguredError();
   if (devMockAuth) return;
-
-  const { client, clientId } = await getCognito();
-  const username = email.trim().toLowerCase();
-
-  // SignUp is attempted FIRST, deliberately. ForgotPassword cannot be used to
-  // probe whether an address is registered: with the pool's "Prevent user
-  // existence errors" setting enabled, it returns a fake success for an unknown
-  // address, so a brand-new founder would sit waiting for a code that was never
-  // sent. SignUp always reports UsernameExistsException for a taken address,
-  // which makes it the only reliable discriminator between the two paths.
-  const tempPw = generateTempPassword();
-  try {
-    await client.send(new SignUpCommand({
-      ClientId: clientId,
-      Username: username,
-      Password: tempPw,
-      UserAttributes: [{ Name: 'email', Value: username }],
-    }));
-    _isNewUser    = true;
-    _tempPassword = tempPw;
-    return;
-  } catch (err) {
-    if (err.name !== 'UsernameExistsException') {
-      throw translate(err, "We couldn't send that code. Please try again.");
-    }
-  }
-
-  // The address is already registered: mail a password-reset code instead.
-  try {
-    await client.send(new ForgotPasswordCommand({
-      ClientId: clientId,
-      Username: username,
-    }));
-    _isNewUser    = false;
-    _tempPassword = null;
-  } catch (err) {
-    if (err.name === 'InvalidParameterException' || err.name === 'UserNotConfirmedException') {
-      // Signed up at some point but never confirmed, so there is no verified
-      // address to reset against. Re-send the sign-up confirmation code.
-      await client.send(new ResendConfirmationCodeCommand({
-        ClientId: clientId,
-        Username: username,
-      }));
-      _isNewUser    = true;
-      // The temp password minted for the original signUp is long gone; the
-      // verify step detects this and asks for one more code, which then takes
-      // the reset path above.
-      _tempPassword = null;
-    } else {
-      throw translate(err, "We couldn't send that code. Please try again.");
-    }
-  }
+  const supabase = await getSupabase();
+  const { error } = await supabase.auth.signInWithOtp({
+    email: email.trim().toLowerCase(),
+    options: { shouldCreateUser: true },
+  });
+  if (error) throw translate(error, "We couldn't send that code. Please try again.");
 }
 
 /**
- * Verify the emailed code, save the password (and name for new founders),
- * and start a backend session.
+ * Verify the emailed code, save the password and name the founder chose, and
+ * start a backend session. Returns their identity, or throws AuthStepError.
  *
- * New user path:
- *   confirmSignUp → signIn (with temp password) → changePassword → updateAttributes
+ * `fullName` goes into Supabase's `user_metadata.full_name` because that is
+ * exactly where the backend already looks: provisioning.py's _display_name()
+ * reads it off the token's claims to name the founder row. Google used to fill
+ * that field in for us; with email sign-in nobody does, and without this every
+ * new founder would be provisioned -- and greeted -- as the local part of their
+ * email address.
  *
- * Existing / forgot-password path:
- *   confirmForgotPassword → signIn (with new password) → [updateAttributes if name given]
+ * Order matters twice over:
+ *
+ *   updateUser needs the Supabase session verifyOtp just created, so it must
+ *   run BEFORE exchangeForBackendSession signs that session out.
+ *
+ *   The access token verifyOtp returned was minted before that metadata
+ *   existed, so it still carries the old (empty) claims. refreshSession mints a
+ *   new one that includes the name -- exchanging the stale token would provision
+ *   the founder under the fallback name and quietly waste the field.
+ *
+ * A password Supabase rejects stops the whole step rather than being waved
+ * through: telling a founder their password was saved when it wasn't would lock
+ * them out of the password path permanently, and the code they hold is still
+ * good for a retry.
  */
 export async function verifyOtpAndSetPassword(email, code, password, fullName = '', options = {}) {
   if (!supabaseConfigured) throw new AuthNotConfiguredError();
@@ -264,172 +228,104 @@ export async function verifyOtpAndSetPassword(email, code, password, fullName = 
     }
     return mockSession(email);
   }
+  const supabase = await getSupabase();
 
-  const { client, clientId } = await getCognito();
-  const username = email.trim().toLowerCase();
-
-  if (_isNewUser) {
-    // ── New user: confirm sign-up, then sign in and set real password ─────────
-    try {
-      await client.send(new ConfirmSignUpCommand({
-        ClientId: clientId,
-        Username: username,
-        ConfirmationCode: code.trim(),
-      }));
-    } catch (err) {
-      throw translate(err, 'That code is wrong or has expired. Request a new one.');
-    }
-
-    if (!_tempPassword) {
-      // The code came from a resent sign-up confirmation, and the temp password
-      // minted for the original signUp did not survive the page load. The
-      // address is verified now, so the next "Send a new code" takes the
-      // password-reset path and completes normally.
-      throw new AuthStepError(
-        'Your email is verified. Please request a new code to finish setting your password.',
-      );
-    }
-
-    // Sign in with the temporary password to obtain tokens.
-    let authResult;
-    try {
-      const resp = await client.send(new InitiateAuthCommand({
-        ClientId: clientId,
-        AuthFlow: 'USER_PASSWORD_AUTH',
-        AuthParameters: { USERNAME: username, PASSWORD: _tempPassword },
-      }));
-      authResult = resp.AuthenticationResult;
-    } catch (err) {
-      throw translate(err, 'Account confirmed but sign-in failed. Please try signing in with your password.');
-    }
-
-    // Change to the password the founder actually chose.
-    try {
-      await client.send(new ChangePasswordCommand({
-        AccessToken: authResult.AccessToken,
-        PreviousPassword: _tempPassword,
-        ProposedPassword: password,
-      }));
-    } catch (err) {
-      throw translate(err, "We couldn't save that password. Please choose another.");
-    }
-
-    _tempPassword = null;
-
-    // Store the founder's name in Cognito attributes so the backend picks it
-    // up from the ID token's `name` claim during provisioning.
-    const name = fullName.trim();
-    if (name) {
-      try {
-        await client.send(new UpdateUserAttributesCommand({
-          AccessToken: authResult.AccessToken,
-          UserAttributes: [{ Name: 'name', Value: name }],
-        }));
-      } catch {
-        // Non-fatal: the founder can update their name on the profile page.
-      }
-      return exchangeForBackendSession(
-        await refreshIdToken(client, clientId, authResult),
-        options,
-      );
-    }
-
-    return exchangeForBackendSession(authResult.IdToken, options);
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: email.trim().toLowerCase(),
+    token: code.trim(),
+    type: 'email',
+  });
+  if (error || !data?.session?.access_token) {
+    throw translate(error, 'That code is wrong or has expired. Request a new one.');
   }
 
-  // ── Existing user: confirm password reset and sign in with new password ─────
-  try {
-    await client.send(new ConfirmForgotPasswordCommand({
-      ClientId: clientId,
-      Username: username,
-      ConfirmationCode: code.trim(),
-      Password: password,
-    }));
-  } catch (err) {
-    throw translate(err, 'That code is wrong or has expired. Request a new one.');
-  }
-
-  let authResult;
-  try {
-    const resp = await client.send(new InitiateAuthCommand({
-      ClientId: clientId,
-      AuthFlow: 'USER_PASSWORD_AUTH',
-      AuthParameters: { USERNAME: username, PASSWORD: password },
-    }));
-    authResult = resp.AuthenticationResult;
-  } catch (err) {
-    throw translate(err, 'Password reset but sign-in failed. Please sign in with your new password.');
-  }
-
-  // Best-effort name update for returning founders who change their name.
   const name = fullName.trim();
-  if (name) {
-    try {
-      await client.send(new UpdateUserAttributesCommand({
-        AccessToken: authResult.AccessToken,
-        UserAttributes: [{ Name: 'name', Value: name }],
-      }));
-    } catch { /* non-fatal */ }
-    return exchangeForBackendSession(
-      await refreshIdToken(client, clientId, authResult),
-      options,
-    );
+  const { error: updateError } = await supabase.auth.updateUser({
+    password,
+    ...(name ? { data: { full_name: name } } : {}),
+  });
+  if (updateError) {
+    throw translate(updateError, "We couldn't save that password. Please choose another.");
   }
 
-  return exchangeForBackendSession(authResult.IdToken, options);
+  let accessToken = data.session.access_token;
+  if (name) {
+    // Best-effort: if the refresh fails we still have a perfectly valid token,
+    // and a founder provisioned under the email-derived fallback name can edit
+    // it on their profile. Blocking a successful sign-in over a display name
+    // would be the worse trade.
+    try {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed?.session?.access_token) accessToken = refreshed.session.access_token;
+    } catch { /* keep the token we already hold */ }
+  }
+
+  return exchangeForBackendSession(accessToken, options);
 }
 
-/** Returning founder: email + the password they set previously. */
+/** Returning founder: email + the password they set. Returns their identity. */
 export async function signInWithPassword(email, password, options = {}) {
   if (!supabaseConfigured) throw new AuthNotConfiguredError();
   if (devMockAuth) return mockSession(email);
+  const supabase = await getSupabase();
 
-  const { client, clientId } = await getCognito();
-
-  let authResult;
-  try {
-    const resp = await client.send(new InitiateAuthCommand({
-      ClientId: clientId,
-      AuthFlow: 'USER_PASSWORD_AUTH',
-      AuthParameters: {
-        USERNAME: email.trim().toLowerCase(),
-        PASSWORD: password,
-      },
-    }));
-    authResult = resp.AuthenticationResult;
-  } catch (err) {
-    throw translate(err, 'That email and password do not match. Try again, or reset your password.');
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
+  });
+  if (error || !data?.session?.access_token) {
+    throw translate(error, 'That email and password do not match. Try again, or reset your password.');
   }
 
-  if (!authResult?.IdToken) {
-    throw new AuthStepError('Sign-in incomplete. Please try again.');
-  }
-
-  return exchangeForBackendSession(authResult.IdToken, options);
+  return exchangeForBackendSession(data.session.access_token, options);
 }
 
 /**
  * End the session, properly.
  *
- * The refresh token is revoked server-side (POST /auth/logout), then every
- * local trace of the founder is cleared. Never throws.
+ * The refresh token is revoked server-side (it lives 30 days, so simply
+ * dropping it client-side would leave a working credential in the wild), then
+ * every local trace of the founder is cleared.
+ *
+ * The refresh token itself is never read here -- it rides as the HttpOnly
+ * cookie (api.js's withCredentials), and the backend clears that cookie as
+ * part of this same call. Always attempted (no more "if there's a token"
+ * guard): there is no client-side way to know whether the cookie is present,
+ * and POSTing with none just means the backend has nothing to revoke.
+ *
+ * Never throws: a founder pressing sign out must end up signed out even if the
+ * revoke call fails, so the local clear happens either way.
  */
 export async function logout() {
   try {
     await post('/auth/logout');
   } catch {
-    // Offline, or the token was already revoked. Clear locally regardless.
+    // Offline, or the token was already revoked. Clearing locally still matters.
   } finally {
     clearTokens();
     setPresenceHint('out');
     localStorage.removeItem('ally_founder');
+    // Module state, not storage, so clearTokens above does not touch it: without
+    // this the next founder to sign in in the same tab wears the previous one's
+    // plan badge until a full page reload.
     refreshPlanName();
+    if (supabaseConfigured && !devMockAuth) {
+      try { await (await getSupabase()).auth.signOut(); } catch { /* nothing left to do */ }
+    }
   }
 }
 
 /**
- * Local-development sign-in, used only when Cognito is not configured.
- * AUTH_PROVIDER=dev on the backend accepts the VITE_DEV_FOUNDER_TOKEN as-is.
+ * Local-development sign-in, used only when Supabase is not configured.
+ *
+ * There is no provider token to exchange, so the backend's dev auth provider
+ * takes a founder's `user_id` as the bearer instead (AUTH_PROVIDER=dev, which
+ * factory.py refuses outright when ENVIRONMENT=production). Set the founder in
+ * VITE_DEV_FOUNDER_TOKEN.
+ *
+ * Without this the local app runs with no token at all, so every write 401s --
+ * onboarding appears to work and then silently fails to save a single answer.
+ * Returns null when no dev token is configured.
  */
 export async function startDevSession() {
   const token = import.meta.env.VITE_DEV_FOUNDER_TOKEN;
