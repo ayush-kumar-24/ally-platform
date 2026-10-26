@@ -23,6 +23,16 @@ NULL IS NOT ZERO. attempts, wasted_attempts and unusable_reason only exist for
 calls made after each shipped. A blank reads as "never measured", and the
 counts below report it that way rather than claiming a clean bill of health for
 traffic nobody was counting.
+
+ONE WORD, ONE POPULATION. Every headline here counts SUCCESSFUL calls, and
+failures are reported on their own. They used to be mixed: "calls today" and
+"spend today" counted every status while "calls this month" counted only the
+successful ones, and `unmeasured_calls` counted every status against a month
+that did not. On a real month that printed "135 of these calls were made before
+we started counting" directly under "Calls, last 30 days: 122" -- 135 of 122,
+which is not a rounding problem but two different populations wearing the same
+word. Failed calls are real money and must be visible, so they get `failed_calls`
+and `failed_usd` rather than being folded into a total nobody can decompose.
 """
 
 from __future__ import annotations
@@ -84,7 +94,14 @@ class SpendReport:
     by_task: list[TaskSpend] = field(default_factory=list)
     waste: list[WasteRow] = field(default_factory=list)
     #: Calls with no attempt count at all -- made before counting shipped.
+    #: Counted over the SAME population as `calls_month` (successful calls), so
+    #: it can never read as more than the total it is a share of.
     unmeasured_calls: int = 0
+    #: Calls the provider did not answer usefully. Reported separately rather
+    #: than inside `spend_month_usd`: they cost real money, but a total that
+    #: silently blends them cannot be reconciled against the per-job table.
+    failed_calls: int = 0
+    failed_usd: float = 0.0
     notes: list[str] = field(default_factory=list)
 
 
@@ -131,6 +148,14 @@ class LLMSpendService:
             if prompt_tokens else None
         )
 
+        failed_calls, failed_usd = self._failed(since)
+        if failed_calls:
+            notes.append(
+                f"{failed_calls} call(s) failed in this period and are not in the "
+                "table below. They are counted on their own because a failed call "
+                "still costs whatever the provider generated before it broke."
+            )
+
         return SpendReport(
             generated_at=datetime.now(timezone.utc),
             spend_today_usd=self._spend_since(today),
@@ -142,6 +167,8 @@ class LLMSpendService:
             by_task=by_task,
             waste=self._waste(since),
             unmeasured_calls=self._unmeasured(since),
+            failed_calls=failed_calls,
+            failed_usd=failed_usd,
             notes=notes,
         )
 
@@ -231,25 +258,47 @@ class LLMSpendService:
         out.sort(key=lambda w: w.estimated_usd, reverse=True)
         return out
 
+    # Every count below is scoped to status = 'ok', matching `_task_rows` and so
+    # matching `calls_month`. The whole point is that one word on the page means
+    # one set of rows underneath it; failures are `_failed` and nothing else.
+
     def _spend_since(self, since: datetime) -> float:
         rows = self._rows(text(
             "select coalesce(sum(estimated_cost_usd), 0) as usd from llm_call_log"
-            " where created_at >= :since"
+            " where created_at >= :since and status = 'ok'"
         ), {"since": since})
         return float(dict(rows[0])["usd"] or 0) if rows else 0.0
 
     def _count_since(self, since: datetime) -> int:
         rows = self._rows(text(
-            "select count(*) as n from llm_call_log where created_at >= :since"
+            "select count(*) as n from llm_call_log"
+            " where created_at >= :since and status = 'ok'"
         ), {"since": since})
         return int(dict(rows[0])["n"]) if rows else 0
 
     def _unmeasured(self, since: datetime) -> int:
         rows = self._rows(text(
             "select count(*) as n from llm_call_log"
-            " where created_at >= :since and attempts is null"
+            " where created_at >= :since and status = 'ok' and attempts is null"
         ), {"since": since})
         return int(dict(rows[0])["n"]) if rows else 0
+
+    def _failed(self, since: datetime) -> tuple[int, float]:
+        """Calls that did not come back usable, and what they cost anyway.
+
+        `status <> 'ok'` rather than a list of error statuses: a status we have
+        not thought of yet is not a success, and defaulting an unknown value into
+        the successful column is how a failure mode stays invisible.
+        """
+        rows = self._rows(text(
+            "select count(*) as n, coalesce(sum(estimated_cost_usd), 0) as usd"
+            " from llm_call_log"
+            " where created_at >= :since and (status is null or status <> 'ok')"
+        ), {"since": since})
+        if not rows:
+            return 0, 0.0
+        row = dict(rows[0])
+        return int(row["n"] or 0), float(row["usd"] or 0)
 
     def _rows(self, sql, params):
         """Query, or an empty result with a log line.

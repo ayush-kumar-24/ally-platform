@@ -24,6 +24,17 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5": (Decimal("1.00"), Decimal("5.00")),
     "claude-haiku-4-5-20251001": (Decimal("1.00"), Decimal("5.00")),
+    # Taken from third-party pricing trackers (several agree on $0.15/$0.60),
+    # NOT from OpenAI's own pricing page, which the search did not surface.
+    # Recorded anyway because the alternative is worse: with no entry the spend
+    # page reports these calls at $0.00, and a job that looks free never gets
+    # looked at. Worth confirming against OpenAI's page when someone has the
+    # account open.
+    "gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")),
+    # gpt-5.4-nano (daily_quote_selection's routing row) is deliberately absent:
+    # no reliable price was found for it and a guess here would be indistinguish-
+    # able from a known rate. It has made no calls in any window seen so far, and
+    # if it ever does the report names it as unpriced rather than counting it free.
 }
 _MILLION = Decimal("1000000")
 

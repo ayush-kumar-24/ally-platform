@@ -158,6 +158,11 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
         "cache_saved_usd": report.cache_saved_month_usd,
         "cached_share_pct": report.cached_share_pct,
         "unmeasured_calls": report.unmeasured_calls,
+        # Every count above is successful calls only. These two are the rest,
+        # kept apart rather than folded in so the per-job table below always
+        # adds up to the totals above it.
+        "failed_calls": report.failed_calls,
+        "failed_usd": report.failed_usd,
         "notes": report.notes,
         "by_task": [
             {"task": t.task, "model_id": t.model_id, "calls": t.calls,
