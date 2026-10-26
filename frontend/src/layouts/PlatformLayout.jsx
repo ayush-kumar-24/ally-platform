@@ -107,21 +107,22 @@ const NAV_GROUPS = [
       /* First, because it is where signing in lands and where a founder
          mid-diagnosis comes back to. No `needsProfile`: this row IS the
          onboarding conversation for a founder who has not finished one, so
-         gating it would hide the only door they can use.
-
-         `afterReport` renames it rather than adding a second row. Before and
-         during the diagnosis this is "Ally" -- the guided conversation that
-         runs onboarding and then the assessment. Once a report exists there
-         is nothing left to guide, so the same row reads "Talk to Ally" and
-         points at the open-ended chat instead. Two permanent rows both named
-         after Ally ("Ally" and "Talk to Ally", which this replaces) was a
-         duplicate a founder had to learn the difference between; whichever
-         one their journey is actually at is the only one they need. */
-      {
-        path: '/app/start', tip: 'Ally', icon: IconMessageSquare, label: 'Ally', badge: null,
-        afterReport: { path: '/app/ally-chat', label: 'Talk to Ally', tip: 'Talk to Ally' },
-      },
+         gating it would hide the only door they can use. */
+      { path: '/app/start', tip: 'Your journey with Ally', icon: IconMessageSquare, label: 'Ally', badge: null },
       { path: '/app', tip: 'Compass', icon: IconDashboard, label: 'Compass', badge: null },
+      /* THE OPEN CONVERSATION, AND IT IS ALWAYS HERE.
+         The Ally row above briefly carried an `afterReport` rename, so that
+         it became "Talk to Ally" once a report existed and this row did not
+         exist separately. That was built against the prototype, where
+         /app/start BECOMES the open chat after completion. In the app it does
+         not: AllyStart hosts the onboarding conversation while the profile is
+         incomplete, and is a launcher afterwards. So the rename did not
+         reveal this page -- it HID it until a report existed, taking away a
+         row every founder has had on main, where the route carries no guard
+         and this entry carries no gate.
+         The two rows are two different pages, not one page named twice: the
+         journey above, the open conversation here. */
+      { path: '/app/ally-chat', tip: 'Talk to Ally', icon: IconMessageSquare, label: 'Talk to Ally', badge: null },
     ],
   },
   {
@@ -427,16 +428,7 @@ export default function PlatformLayout() {
               {group.hideLabel
                 ? <div className="sb-gap" aria-hidden="true" />
                 : <div className="sb-group">{group.label}</div>}
-              {group.items.map((rawItem) => {
-                /* A row may rename itself once a report exists -- see
-                   `afterReport` on the Ally row. Applied here, where
-                   `hasReport` is known; NAV_GROUPS is a module constant and
-                   cannot read it. */
-                const item = (rawItem.afterReport && hasReport)
-                  ? { ...rawItem, ...rawItem.afterReport }
-                  : rawItem;
-                const { path, action, tip, icon: Icon, label, badge, planBadge,
-                        needsReport, needsProfile, needsEngagement, comingSoon, lockTip } = item;
+              {group.items.map(({ path, action, tip, icon: Icon, label, badge, planBadge, needsReport, needsProfile, needsEngagement, comingSoon, lockTip }) => {
                 /* Only a founder who can actually upgrade is told to. */
                 const itemBadge = planBadge ? (onTopTier ? null : 'Upgrade') : badge;
                 const reportLocked = needsReport && !hasReport;
@@ -446,14 +438,7 @@ export default function PlatformLayout() {
                 return (
                   <button
                     key={path ?? action}
-                    className={`nav-item${
-                      /* Both paths: a founder with a report still LANDS on
-                         /app/start after sign-in, even though the row now
-                         points at the open chat. Testing only the renamed
-                         path left the sidebar with nothing highlighted on
-                         the very screen they arrived at. */
-                      (path && isActive(path)) || (rawItem.afterReport && isActive(rawItem.path))
-                        ? ' active' : ''}${locked ? ' locked' : ''}`}
+                    className={`nav-item${path && isActive(path) ? ' active' : ''}${locked ? ' locked' : ''}`}
                     data-tip={comingSoon ? (lockTip || 'Coming soon') : profileLocked ? 'Finish your profile to unlock' : reportLocked ? 'Finish your diagnosis to unlock' : engagementLocked ? 'Talk to Ally to unlock' : path === '/app/vision' ? visionLabel(hasVision) : tip}
                     data-nav={path ?? action}
                     aria-disabled={reportLocked || profileLocked}
@@ -667,12 +652,12 @@ export default function PlatformLayout() {
             with nothing and overlaps nothing.
 
             The sidebar drawer still reaches every other row; this is only
-            for the two a founder moves between constantly. Same renaming
-            rule as the sidebar: once a report exists, "Ally" is "Talk to
-            Ally" and points at the open chat. */}
+            for the two a founder moves between constantly. "Ally" is the
+            journey home at /app/start, the same row the sidebar leads with;
+            the open conversation keeps its own sidebar row, one tap away
+            through the drawer. */}
         <div className="wk-switch" role="tablist" aria-label="Workspace">
           {(() => {
-            const allyPath = hasReport ? '/app/ally-chat' : '/app/start';
             const onCompass = isActive('/app');
             return (
               <>
@@ -681,10 +666,10 @@ export default function PlatformLayout() {
                   role="tab"
                   className="wk-seg"
                   aria-selected={!onCompass}
-                  onClick={() => handleNav(allyPath)}
+                  onClick={() => handleNav('/app/start')}
                 >
                   <IconMessageSquare className="ic" />
-                  {hasReport ? 'Talk to Ally' : 'Ally'}
+                  Ally
                 </button>
                 <button
                   type="button"
