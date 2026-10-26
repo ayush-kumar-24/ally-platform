@@ -53,6 +53,7 @@ from app.credits.models import CreditOperation
 from app.core.logger import logger
 from app.db.session import get_db
 from app.middleware.error_handler import AppError
+from app.services.llm.telemetry import PRICES_CHECKED_ON
 
 router = APIRouter(prefix="/admin", tags=["admin-panel"])
 
@@ -160,10 +161,25 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
         # know it. These dollars are our arithmetic, never an invoice.
         "cost_basis": "estimated",
         "cost_basis_note": (
-            "Our own estimate from the price list in services/llm/telemetry.py. "
-            "The real bill is the Cost page in the Anthropic Console; where the "
-            "two disagree, the Console is right."
+            "Token counts are measured -- recorded in production by the app "
+            "itself as each call finishes. Dollars are those counts multiplied "
+            "by a price list kept by hand, so they are an estimate. Covers "
+            "Ally's own calls only, which is why a provider console total, "
+            "including its playground and anything else on the account, will "
+            "be higher."
         ),
+        # Where the figures come from, on the payload rather than only in UI
+        # copy, so anything else that consumes this endpoint inherits the
+        # provenance instead of having to know it.
+        "source_table": "llm_call_log",
+        "source_note": (
+            "One row per AI call, written by app/services/llm/telemetry.py at "
+            "the moment the call returns. Nothing here is typed in by hand or "
+            "fetched from a provider's website."
+        ),
+        # The weakest link in the arithmetic, said out loud: measured tokens
+        # times a hand-kept list. A stale list is wrong without looking wrong.
+        "prices_checked_on": PRICES_CHECKED_ON,
         "spend_today_usd": report.spend_today_usd,
         "spend_month_usd": report.spend_month_usd,
         "calls_today": report.calls_today,

@@ -17,10 +17,22 @@ from app.models.llm import LLMCallLog
 from app.services.llm.base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse
 
 # USD per 1M tokens (input, output). Reference data -- edit when pricing changes.
-# Sonnet 5 list price is $3/$15; intro $2/$10 through 2026-08-31. We record the
-# LIST price so cost estimates don't silently jump when the intro window ends.
+#
+# EVERY RATE HERE IS COPIED FROM THE PROVIDER'S OWN PRICING PAGE, never from a
+# comparison site, and `PRICES_CHECKED_ON` below says when that was last done.
+# The admin panel shows that date, because a hand-kept price list is the one
+# part of its arithmetic that can go wrong while every number still looks fine.
+#
+# Sonnet 5 was recorded here as $3/$15 on the reasoning that $2/$10 was
+# introductory pricing through 2026-08-31 and the list price would resume.
+# Anthropic cancelled that increase -- their pricing page now states the $2/$10
+# rate "is now the standard price" and "the previously scheduled increase to
+# $3/$15 per million input/output tokens on September 1, 2026 will not occur".
+# Since Sonnet 5 serves nearly every call Ally makes, the panel had been
+# overstating spend by roughly half. Exactly the failure the checked-on date
+# exists to surface.
 _PRICING: dict[str, tuple[Decimal, Decimal]] = {
-    "claude-sonnet-5": (Decimal("3.00"), Decimal("15.00")),
+    "claude-sonnet-5": (Decimal("2.00"), Decimal("10.00")),
     "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5": (Decimal("1.00"), Decimal("5.00")),
     "claude-haiku-4-5-20251001": (Decimal("1.00"), Decimal("5.00")),
@@ -38,6 +50,19 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     # page can render "—" rather than "$0.00", and names the model in a note.
     # To add them, take the rates from OpenAI's own pricing page.
 }
+
+#: When every rate above was last checked against the provider's own pricing
+#: page. Surfaced on the admin panel so a reader can judge how much to trust the
+#: dollar columns: the token counts beside them are measured, but the money is
+#: measured tokens times THIS list, and a stale list is wrong without looking
+#: wrong. Update it in the same commit as any rate change -- a date that no
+#: longer matches the rates is worse than no date.
+#:
+#: Verified 2026-10-26 against platform.claude.com/docs/en/about-claude/pricing:
+#: Sonnet 5 $2/$10 (corrected from $3/$15), Haiku 4.5 $1/$5, cache writes 1.25x
+#: and cache hits 0.10x of base input, both matching the multipliers below.
+PRICES_CHECKED_ON = "2026-10-26"
+
 _MILLION = Decimal("1000000")
 
 # Prompt caching multipliers, applied to a model's INPUT rate.
