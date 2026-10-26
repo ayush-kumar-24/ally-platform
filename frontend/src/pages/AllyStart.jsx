@@ -20,6 +20,15 @@
  * copy of that flow would be two question banks to keep in step, and the one
  * that drifted would be the one the diagnosis reads.
  *
+ * IT SHOWS NO EARLY READ. There was an "an early read -- not a diagnosis"
+ * card here, with confirm-and-correct actions. It is gone on a product
+ * decision, and the reason is worth keeping written down: nothing in the
+ * backend stores a verdict on an impression, so the confirmation could only
+ * ever have lived in one browser. A card that invites a founder to settle
+ * something, and then cannot remember what they settled, is worse than no
+ * card. GET /impression still exists and is still read by the guided summary
+ * screens; this page simply does not surface it.
+ *
  * CONSENT IS ASKED HERE, AND IT HAS TO BE. The Welcome screen this replaces
  * was where diagnosis consent was collected. POST /diagnosis/start is the only
  * phase gated by `require_diagnosis_consent`, so skipping that ask does not
@@ -34,7 +43,6 @@ import { useApp } from '../context/AppContext';
 import JourneyMilestones from '../components/JourneyMilestones';
 import { getConsents, grantDiagnosisConsent } from '../services/consents';
 import { getCurrentSession, normalise } from '../services/diagnosis';
-import { getFirstImpression } from '../services/impression';
 import { loadJourney, milestones, nextStep, STATE } from '../services/journey';
 import { loadChunk } from '../utils/loadChunk';
 
@@ -42,26 +50,6 @@ import { loadChunk } from '../utils/loadChunk';
    that a founder who finished onboarding will never render. Lazy, like every
    other route-sized chunk in this app. */
 const ProfileBuild = lazy(() => loadChunk(() => import('./guided/ProfileBuild')));
-
-/**
- * Remembering that a founder already answered "did I get this right?".
- *
- * Per-browser, and that is the honest scope: there is no endpoint that stores
- * a verdict on the impression, so this suppresses a repeated ASK and claims
- * nothing more. It is keyed on the impression's own generated_at, so a
- * regenerated read is put to them again rather than silently inheriting an
- * answer given about different words. Wrapped because storage access throws
- * outright in Safari's Lock Mode and in blocked third-party contexts.
- */
-const ACK_KEY = 'ally_insight_ack';
-
-function readAck() {
-  try { return localStorage.getItem(ACK_KEY); } catch { return null; }
-}
-
-function writeAck(stamp) {
-  try { localStorage.setItem(ACK_KEY, stamp); } catch { /* asked again next time */ }
-}
 
 export default function AllyStart() {
   const navigate = useNavigate();
@@ -72,9 +60,7 @@ export default function AllyStart() {
   const [progress, setProgress] = useState(null);
   const [needsConsent, setNeedsConsent] = useState(false);
   const [consenting, setConsenting] = useState(false);
-  const [impression, setImpression] = useState(null);
   const [answered, setAnswered] = useState(null);
-  const [ack, setAck] = useState(() => readAck());
 
   const firstName = user?.name ? user.name.split(' ')[0] : null;
 
@@ -102,18 +88,6 @@ export default function AllyStart() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-
-  /* The early read, once there is something to read. `available: false` is the
-     server saying onboarding has not produced enough yet -- so nothing is
-     shown, rather than a sentence assembled from a half-filled profile. */
-  useEffect(() => {
-    if (status !== 'ready' || !state || state === STATE.NEW) return undefined;
-    let cancelled = false;
-    getFirstImpression().then(({ available, impression: read }) => {
-      if (!cancelled && available && read) setImpression(read);
-    });
-    return () => { cancelled = true; };
-  }, [status, state]);
 
   /* The real answered count for the diagnosis milestone, and only when the
      server says there is a session to count. Without it the rail can say no
@@ -207,7 +181,7 @@ export default function AllyStart() {
               Before we start: may I analyse your answers to produce your diagnosis and
               Clarity Report?
             </p>
-            <p className="as-insight-note">
+            <p className="as-note">
               You can withdraw this at any time from your Privacy Center. Without it I can
               still talk with you, but I cannot run the diagnosis.
             </p>
@@ -245,7 +219,6 @@ export default function AllyStart() {
   /* --- everything after business context ---------------------------------- */
   const next = nextStep(state);
   const hasReport = state === STATE.REPORT_READY || state === STATE.RETURNING;
-  const showInsight = Boolean(impression?.instinct) && ack !== (impression.generated_at || 'read');
 
   return (
     <div className="as-wrap">
@@ -282,12 +255,16 @@ export default function AllyStart() {
                 {next.label}
               </button>
             )}
+            {/* The Compass, named as the sidebar names it. A founder
+                part-way through a diagnosis is explicitly allowed to go and
+                look at it; this is the door, so it does not have to be found
+                in the sidebar. */}
             <button
               type="button"
               className="btn btn-dark-ghost"
-              onClick={() => navigate('/app/ally-chat')}
+              onClick={() => navigate('/app')}
             >
-              Just talk to Ally
+              Open your Compass
             </button>
             {hasReport && (
               <button
@@ -301,46 +278,6 @@ export default function AllyStart() {
           </div>
         </div>
 
-        {/* An early read, offered as one. It is not part of the diagnosis and
-            does not become one by being agreed with -- the Clarity Report is
-            built from the answers, not from this. Which is exactly why it can
-            be shown before the assessment is finished without claiming that
-            it is. */}
-        {showInsight && (
-          <div className="as-insight">
-            <span className="as-insight-k">An early read &mdash; not a diagnosis</span>
-            <p className="as-insight-t">&ldquo;{impression.instinct}&rdquo;</p>
-            <p className="as-insight-note">
-              This is a first impression from what you have told me so far, and it may be
-              wrong. Tell me either way &mdash; correcting it changes the answers the
-              diagnosis actually reads.
-            </p>
-            <div className="as-insight-actions">
-              <button
-                type="button"
-                className="btn btn-em"
-                onClick={() => {
-                  const stamp = impression.generated_at || 'read';
-                  writeAck(stamp);
-                  setAck(stamp);
-                }}
-              >
-                That&rsquo;s about right
-              </button>
-              {/* The honest correction surface is the founder's own answers,
-                  which the diagnosis reads -- not an annotation on this
-                  sentence, which nothing does. ?review=1 is the existing
-                  route into them, saving each edit as it is made. */}
-              <button
-                type="button"
-                className="btn btn-dark-ghost"
-                onClick={() => navigate('/guided/profile?review=1')}
-              >
-                Not quite &mdash; let me correct it
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

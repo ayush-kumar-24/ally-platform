@@ -13,6 +13,7 @@ import MessageActions from '../components/MessageActions';
 import FeedbackPrompt from '../components/FeedbackPrompt';
 import LiveKnowledgeGraph from '../components/LiveKnowledgeGraph';
 import { FEEDBACK } from '../services/feedback';
+import { clearDraft, DRAFT, readDraft, writeDraft } from '../services/drafts';
 
 /* There was a filter bar here: All / Revenue / Strategy / Team / Operations /
    Finance / Market. It filtered nothing -- the click handler set state nothing
@@ -51,7 +52,12 @@ export default function DiagnosisChat() {
   const [answered, setAnswered] = useState(0);
   const [category, setCategory] = useState(null);
   const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState('');
+  /* Seeded from the draft store, so walking off to the Compass mid-answer
+     and coming back does not lose a paragraph that was never sent. Only the
+     UNSENT text lives there -- everything already submitted is on the server,
+     which is what makes resume work at all. See services/drafts.js for why
+     this is sessionStorage and what that does and does not promise. */
+  const [input, setInput] = useState(() => readDraft(DRAFT.DIAGNOSIS));
   const taRef = useAutoGrow(input);
   const [question, setQuestion] = useState(null);
   const [sessionId, setSessionId] = useState(null);
@@ -202,6 +208,10 @@ export default function DiagnosisChat() {
     if (!text.trim() || busy || done) return;
     setMessages(prev => [...prev, { role: 'me', text, time: clock() }]);
     setInput('');
+    /* Sent, so it is no longer a draft. Cleared here rather than on success:
+       the text is in `messages` and in the request either way, and leaving it
+       in the store would re-fill the composer with the answer they just gave. */
+    clearDraft(DRAFT.DIAGNOSIS);
     setBusy(true);
     try {
       const res = await submitAnswer({ questionId: question?.id, answer: text });
@@ -326,7 +336,11 @@ export default function DiagnosisChat() {
   // canUseVoiceInChat check here, matching the product decision.
   const voice = useVoiceInput({
     context: 'diagnosis',
-    onTranscribed: (text) => setInput(prev => (prev ? `${prev} ${text}` : text)),
+    onTranscribed: (text) => setInput((prev) => {
+      const next = prev ? `${prev} ${text}` : text;
+      writeDraft(DRAFT.DIAGNOSIS, next);
+      return next;
+    }),
     onError: () => showToast('Could not access the microphone — check your browser permissions.'),
     inputRef: taRef,
   });
@@ -546,7 +560,7 @@ export default function DiagnosisChat() {
               rows={1}
               placeholder={done ? 'Your diagnosis is complete.' : "Answer Ally's question or ask anything..."}
               value={input}
-              onChange={e => setInput(e.target.value)}
+              onChange={e => { setInput(e.target.value); writeDraft(DRAFT.DIAGNOSIS, e.target.value); }}
               disabled={busy || done}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); answer(input); }

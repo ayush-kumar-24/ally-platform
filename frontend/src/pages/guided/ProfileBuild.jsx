@@ -25,6 +25,7 @@ import {
   STAGE_BY_NAME,
 } from '../../data/onboardingQuestions';
 import { createReplyPicker } from '../../data/onboardingReplies';
+import { clearDraft, DRAFT, readDraft, writeDraft } from '../../services/drafts';
 
 /* Onboarding is deliberately offline: every question, option and reply is
    defined in src/data/onboarding*.js. Nothing here calls an LLM. Two network
@@ -183,7 +184,10 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
   const [messages, setMessages] = useState([]);
   const [typing, setTyping] = useState(false);
   const [activeQ, setActiveQ] = useState(-1);      // question awaiting an answer
-  const [input, setInput] = useState('');
+  /* Seeded from the draft store, so leaving for the Compass part-way through
+     a typed answer and coming back does not lose it. Unsent text only --
+     every answer already given is on the server. See services/drafts.js. */
+  const [input, setInput] = useState(() => readDraft(DRAFT.ONBOARDING));
   const [fields, setFields] = useState({});
   const [sectionsOpen, setSectionsOpen] = useState({});
   const [emptyGone, setEmptyGone] = useState(false);
@@ -357,6 +361,10 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
     setOtherText('');
     setSearch('');
     setInput('');
+    /* A new question is on screen, so a draft written against the PREVIOUS
+       one must not be carried into it -- that is how an answer ends up
+       scored against the wrong question. */
+    clearDraft(DRAFT.ONBOARDING);
     setYesNo({});
   }, []);
 
@@ -736,6 +744,7 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
 
     addMe(shown, ctl.key);
     setInput('');
+    clearDraft(DRAFT.ONBOARDING);
     if (taRef.current) taRef.current.style.height = 'auto';
 
     // Each part lands in the DNA panel as it is given -- the panel lists facts
@@ -1026,6 +1035,7 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
 
   const onInput = (e) => {
     setInput(e.target.value);
+    writeDraft(DRAFT.ONBOARDING, e.target.value);
     sizeTa();
   };
 
@@ -1039,7 +1049,13 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
       // Sizing and focus both wait for the effect below: at this point the
       // field is still display:none (status is 'transcribing'), where
       // scrollHeight reads 0 and focus() is a no-op.
-      setInput((prev) => (prev ? `${prev} ${text}` : text));
+      setInput((prev) => {
+        const next = prev ? `${prev} ${text}` : text;
+        /* Dictated text is a draft like any other -- it must survive the
+           same round trip to the Compass that typed text does. */
+        writeDraft(DRAFT.ONBOARDING, next);
+        return next;
+      });
     },
     onError: () => showToast('Could not access the microphone — check your browser permissions.'),
     inputRef: taRef,

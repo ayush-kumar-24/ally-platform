@@ -161,45 +161,14 @@
   margin-top: 4px;
 }
 
-/* An early read, said to be early. The dashed edge is doing work: it is the
-   one visual difference between an observation Ally is offering and a finding
-   it has established. */
-.as-insight {
-  max-width: 640px;
-  padding: 16px 18px;
-  border-radius: 14px;
-  border: 1px dashed rgba(94, 234, 212, .35);
-  background: rgba(255, 255, 255, .03);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.as-insight-k {
-  font-size: 11px;
-  letter-spacing: .09em;
-  text-transform: uppercase;
-  color: var(--emerald-glow);
-}
-
-.as-insight-t {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.5;
-  color: #fff;
-}
-
-.as-insight-note {
+/* The quiet note under a question -- the privacy line on the consent ask.
+   Was .as-insight-note, named after the early-read card it also served; the
+   card is gone and the name went with it. */
+.as-note {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--on-dark-muted);
-}
-
-.as-insight-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .as-error {
@@ -223,4 +192,60 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+/* ---- the Ally / Compass switch (PlatformLayout) --------------------------
+   Phones and small tablets only; the sidebar is the switch on a desktop.
+   Both destinations in one tap, on their own row under the topbar -- NOT a
+   floating bottom bar, which is the one position where it would cover the
+   chat composer. 44px minimum, because these are the two controls a founder
+   moves between most and a smaller target fails every touch guideline. */
+.wk-switch { display: none; }
+
+@media (max-width: 1024px) {
+  .wk-switch {
+    display: flex;
+    gap: 6px;
+    padding: 8px 16px;
+    flex-shrink: 0;
+    background: rgba(251, 247, 242, .92);
+    border-bottom: 1px solid var(--bd, #e7e0d6);
+  }
+
+  .wk-seg {
+    flex: 1;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--bd, #e7e0d6);
+    background: #fff;
+    color: var(--muted, #556458);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .2s, color .2s, border-color .2s;
+  }
+
+  .wk-seg .ic {
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    flex-shrink: 0;
+  }
+
+  .wk-seg[aria-selected="true"] {
+    background: var(--forest, #1B4332);
+    border-color: var(--forest, #1B4332);
+    color: #fff;
+  }
+
+  /* The eyebrow above the page title repeats what the switch now says. */
+  .topbar .tb-title .ey { display: none; }
 }
