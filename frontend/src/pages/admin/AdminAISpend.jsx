@@ -73,20 +73,38 @@ const WASTE_KINDS = {
   off_list: 'Answered with something we did not offer',
 };
 
+/** Provider names as a person says them. An unknown key falls through to itself
+ *  rather than being hidden: a provider we have not named is still real spend. */
+const PROVIDER_NAMES = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+};
+const providerName = (key) => PROVIDER_NAMES[key] || key;
+
 export default function AdminAISpend() {
   const [data, setData] = useState(null);
   const [days, setDays] = useState(30);
+  // null = the "All" tab. Kept as null rather than a sentinel string so it maps
+  // straight onto the endpoint's "omit for all providers".
+  const [provider, setProvider] = useState(null);
+  // The tab strip is held separately from `data`, because `data` is replaced on
+  // every tab change and the strip must not flicker or vanish mid-switch.
+  const [tabs, setTabs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    getLlmSpend(days)
-      .then(setData)
+    getLlmSpend(days, provider)
+      .then((d) => {
+        setData(d);
+        setTabs(d?.providers ?? []);
+      })
       .catch(setError)
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, provider]);
 
   useEffect(load, [load]);
 
@@ -135,13 +153,43 @@ export default function AdminAISpend() {
     <>
       <h1 className="adm-h1">AI spend</h1>
       <p className="adm-sub">
-        What the model costs us, per job, over the last {days} days.{' '}
-        <strong>These are our own estimates, not the bill.</strong> The real
-        figure is the Cost page in the Anthropic Console — where the two
-        disagree, the Console is right.
+        What {provider ? providerName(provider) : 'the model'} costs us, per job,
+        over the last {days} days.{' '}
+        <strong>These are our own figures, counted from every call Ally makes —
+        not the provider&apos;s invoice.</strong>{' '}
+        They cover Ally only, so they will not match a console total that also
+        includes the playground and anything else on the same account.
       </p>
 
+      {/* Tabs, not a dropdown: the whole point is seeing one provider at a time
+          AND seeing at a glance that the others exist. A provider appears here
+          only if it actually served calls in this window — an always-present tab
+          that is always empty teaches a reader that empty might mean broken. */}
       <div className="adm-panel" style={{ paddingBottom: 12 }}>
+        <div role="tablist" aria-label="Provider"
+             style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          {[{ provider: null, calls: data?.calls_month }, ...tabs].map((t) => {
+            const selected = (t.provider ?? null) === provider;
+            return (
+              <button
+                key={t.provider ?? 'all'}
+                role="tab"
+                type="button"
+                aria-selected={selected}
+                className={selected ? 'adm-btn adm-btn--primary' : 'adm-btn'}
+                onClick={() => setProvider(t.provider ?? null)}
+              >
+                {t.provider ? providerName(t.provider) : 'All'}
+                {t.provider && (
+                  <span className="adm-muted" style={{ marginLeft: 6 }}>
+                    {t.fully_priced === false ? '—' : usdBig(t.estimated_usd)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         <label htmlFor="spend-days" className="adm-muted">Period</label>{' '}
         <select id="spend-days" value={days} className="adm-input"
                 onChange={(e) => setDays(Number(e.target.value))}>
@@ -150,6 +198,16 @@ export default function AdminAISpend() {
           <option value={90}>Last 90 days</option>
         </select>
       </div>
+
+      {tabs.some((t) => t.fully_priced === false) && (
+        <div className="adm-panel">
+          <p className="adm-muted" style={{ margin: 0 }}>
+            A tab showing “—” instead of a total has at least one model with no
+            published price on file. Its calls and tokens are real; only the
+            money is unknown.
+          </p>
+        </div>
+      )}
 
       <div className="adm-grid">
         {CARDS.map(c => (
@@ -197,6 +255,10 @@ export default function AdminAISpend() {
             <table className="adm-table">
               <thead>
                 <tr>
+                  {/* Only on "All": inside a provider tab every row is that
+                      provider, and a column repeating it down the page is noise
+                      that pushes the numbers off the right edge. */}
+                  {!provider && <th scope="col" className="adm-nosort">Provider</th>}
                   <th scope="col" className="adm-nosort">Job</th>
                   <th scope="col" className="adm-nosort">Model</th>
                   <th className="adm-nosort adm-num">Calls</th>
@@ -215,7 +277,11 @@ export default function AdminAISpend() {
               </thead>
               <tbody>
                 {tasks.map(t => (
-                  <tr key={`${t.task}:${t.model_id}`}>
+                  // Keyed on provider too: the same job and model can be served
+                  // by two providers, and without it React reuses one row for
+                  // both and silently drops the second.
+                  <tr key={`${t.provider}:${t.task}:${t.model_id}`}>
+                    {!provider && <td>{providerName(t.provider)}</td>}
                     <td>{jobName(t.task)}</td>
                     <td>{t.model_id}</td>
                     <td className="adm-num">{n(t.calls)}</td>
