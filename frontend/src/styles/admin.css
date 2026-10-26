@@ -47,6 +47,10 @@
 .adm-nav a:hover { background: rgba(255,255,255,.08); color: #fff; }
 .adm-nav a.active { background: rgba(255,255,255,.14); color: #fff; }
 .adm-whoami { font-size: 12px; color: #8fa0b0; margin-left: 14px; white-space: nowrap; }
+/* The live build id. Quieter than the email beside it: it is there to be
+   looked up when someone asks "is my change out?", not to be read every time
+   the page loads. */
+.adm-build { color: #6b7b8a; font-variant-numeric: tabular-nums; cursor: help; }
 
 .adm-main { padding: 22px; max-width: 1400px; margin: 0 auto; }
 .adm-h1 { font-size: 20px; font-weight: 700; margin: 0 0 4px; }

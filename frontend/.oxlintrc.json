@@ -2,6 +2,9 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "oxc"],
   "env": { "browser": true, "es2024": true },
+  // Injected by vite's `define` at build time: real in the bundle, absent
+  // from the source. Readonly because assigning to one would be a bug.
+  "globals": { "__BUILD_SHA__": "readonly", "__BUILD_TIME__": "readonly" },
   "ignorePatterns": ["vite.config.js"],
   "rules": {
     "react/rules-of-hooks": "error",

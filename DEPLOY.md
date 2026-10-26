@@ -150,10 +150,19 @@ bandwidth counting against your Vercel plan. The alternative is pointing
 
 ## Which one actually serves the domain
 
-**20 Oct 2026 — probably S3, not Vercel.** The Vercel account connected to this
-project has one project on it (`skill-lens`) and no ally-platform project at
-all, so `app.goxlally.ai` is not being served from there. Treat the S3 workflow
-as the live path until the AWS team confirms otherwise.
+**21 Oct 2026 — VERCEL. Confirmed by the AWS team.** `app.goxlally.ai` is
+served by the Vercel project `go-xl1/ally-platform`. There is no CloudFront in
+front of it.
+
+The S3 workflow therefore publishes a copy nobody serves, and should be deleted
+or disabled -- see "The existing S3 workflow" below, which has been asking this
+since 16 October.
+
+An earlier note here said "probably S3". That was wrong, and worth recording
+why: it was inferred from the Vercel account this repo's tooling could see,
+which holds one unrelated project. The real project lives on a different Vercel
+account, which only became visible later from a commit status URL. Inferring
+from what you can see, when you cannot see everything, is how that happens.
 
 What prompted the check: a new admin page shipped, the S3 workflow went green,
 and the page still returned the app's own 404 -- because `index.html` was served
