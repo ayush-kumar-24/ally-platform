@@ -23,8 +23,12 @@ REQ = LLMRequest(messages=(LLMMessage(role=LLMRole.USER, content="hi"),))
 # --- pricing ----------------------------------------------------------------
 
 def test_estimate_cost_sonnet():
-    # (1000*3 + 1000*15) / 1e6 = 0.018
-    assert estimate_cost("claude-sonnet-5", 1000, 1000) == Decimal("0.018")
+    # (1000*2 + 1000*10) / 1e6 = 0.012
+    #
+    # Was 0.018, from a recorded rate of $3/$15. Anthropic's pricing page states
+    # the $2/$10 launch pricing "is now the standard price" and the increase to
+    # $3/$15 "will not occur", so the rate -- and this -- were corrected.
+    assert estimate_cost("claude-sonnet-5", 1000, 1000) == Decimal("0.012")
 
 
 def test_estimate_cost_unknown_or_missing_tokens_is_none():
@@ -108,7 +112,7 @@ def test_ok_call_logs_row_with_cost():
     assert len(db.added) == 1
     row = db.added[0]
     assert row.status == "ok" and row.input_tokens == 1000 and row.output_tokens == 1000
-    assert row.estimated_cost_usd == Decimal("0.018")
+    assert row.estimated_cost_usd == Decimal("0.012")   # $2/$10 per MTok
     assert row.founder_id == 42 and row.session_id == 7 and row.latency_ms is not None
 
 
