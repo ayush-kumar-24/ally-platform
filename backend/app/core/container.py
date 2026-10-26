@@ -482,6 +482,19 @@ class Container:
         from app.admin.llm_spend import LLMSpendService
         return LLMSpendService(db)
 
+    def provider_spend_service(self, db: Session):
+        """What the PROVIDERS say we spent, read from `provider_spend_daily`.
+
+        Deliberately not folded into llm_spend_service. That one counts our own
+        AI calls and prices them ourselves; this one reports figures a provider
+        issued, and today only AWS supplies any -- Anthropic withholds its cost
+        API from an individual organization. The two must stay separable because
+        the page's whole claim to trust is that a reader can tell a measured
+        invoice figure from our own arithmetic, and a service that returned both
+        through one shape could not."""
+        from app.admin.provider_spend import ProviderSpendService
+        return ProviderSpendService(db)
+
     def health_checker(self, db: Session):
         """Request-scoped (needs the request's DB session for the database
         and error-rate checks); the AI provider, report engine and storage

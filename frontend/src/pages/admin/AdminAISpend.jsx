@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { getLlmSpend } from '../../services/admin';
+import { getLlmSpend, getProviderSpend } from '../../services/admin';
 import { EmptyState, ErrorState, Loading } from './AdminUI';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
@@ -79,8 +79,16 @@ const PROVIDER_NAMES = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   gemini: 'Gemini',
+  aws: 'AWS',
 };
 const providerName = (key) => PROVIDER_NAMES[key] || key;
+
+/** AWS is a different KIND of number and the page must not let it look like the
+ *  others. Anthropic and OpenAI figures are our own count of our own calls,
+ *  priced by us. AWS comes from Cost Explorer — the actual bill. AWS also makes
+ *  no AI calls, so it has no per-job breakdown and never appears in
+ *  `llm_call_log`; its tab is driven entirely by the provider-spend endpoint. */
+const AWS = 'aws';
 
 export default function AdminAISpend() {
   const [data, setData] = useState(null);
@@ -94,13 +102,34 @@ export default function AdminAISpend() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  // Figures the providers issued themselves. Held apart from `data` rather than
+  // merged into it, because the page's claim to trust rests on a reader being
+  // able to tell a measured invoice from our own arithmetic. One state object
+  // holding both would make that distinction a matter of remembering.
+  const [billed, setBilled] = useState(null);
+
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    getLlmSpend(days, provider)
-      .then((d) => {
-        setData(d);
-        setTabs(d?.providers ?? []);
+    // Both endpoints, every load. The AWS tab needs the billed figures and the
+    // "All" total needs them too; fetching only on the AWS tab would make the
+    // All total silently exclude AWS, which is the largest bill we have.
+    Promise.all([
+      getLlmSpend(days, provider === AWS ? null : provider),
+      getProviderSpend(days, provider === AWS ? AWS : null).catch(() => null),
+    ])
+      .then(([spend, invoice]) => {
+        setData(spend);
+        setBilled(invoice);
+        // AWS is appended to the strip rather than coming from llm_call_log,
+        // which has no AWS rows and never will.
+        const awsTab = (invoice?.by_provider ?? []).find((p) => p.provider === AWS);
+        setTabs([
+          ...(spend?.providers ?? []),
+          ...(awsTab ? [{ provider: AWS, calls: null,
+                          estimated_usd: awsTab.amount_usd,
+                          fully_priced: true }] : []),
+        ]);
       })
       .catch(setError)
       .finally(() => setLoading(false));
@@ -115,6 +144,10 @@ export default function AdminAISpend() {
   const waste = data?.waste ?? [];
   const wasteTotal = waste.reduce((sum, w) => sum + (w.estimated_usd || 0), 0);
   const biggest = tasks[0];
+  // AWS's own figures, pulled out once. `by_provider` is a list even on a
+  // single-provider tab, so the row is looked up rather than assumed first.
+  const awsTotal = (billed?.by_provider ?? []).find((p) => p.provider === AWS);
+  const awsServices = (billed?.by_service ?? []).filter((s) => s.provider === AWS);
 
   const CARDS = [
     { label: 'Spend today', value: usdBig(data?.spend_today_usd) },
@@ -199,6 +232,95 @@ export default function AdminAISpend() {
         </select>
       </div>
 
+      {/* The AWS tab is a different page underneath. AWS makes no AI calls, so
+          there is no per-job breakdown to show and nothing in llm_call_log to
+          show it from — and unlike the other tabs these are the PROVIDER'S OWN
+          figures, the only real invoice numbers on this screen. Rendering it
+          through the same cards would quietly imply both that AWS has jobs and
+          that its dollars are as approximate as ours. */}
+      {provider === AWS && (
+        <>
+          <div className="adm-panel">
+            <h2>Where these numbers come from</h2>
+            <p className="adm-muted" style={{ margin: '8px 0 0' }}>
+              <strong>These are the real bill.</strong> Read from AWS Cost
+              Explorer and stored once a day, not calculated by us — the only
+              figures on this page that are not our own arithmetic.
+              {awsTotal?.last_date && (
+                <> Covering {awsTotal.days_covered} day(s) up to{' '}
+                  {awsTotal.last_date}.</>
+              )}
+              {awsTotal?.newest_fetched_at && (
+                <> Last fetched {new Date(awsTotal.newest_fetched_at)
+                  .toLocaleString('en-IN')}.</>
+              )}
+            </p>
+            {awsTotal?.is_stale && (
+              <p className="adm-muted" style={{ margin: '8px 0 0' }}>
+                <strong>These figures are more than two days old.</strong> The
+                daily job has not run, which means spending did not stop —
+                fetching did.
+              </p>
+            )}
+          </div>
+
+          <div className="adm-grid">
+            <div className="adm-panel">
+              <h2>AWS bill, last {days} days</h2>
+              <div className="adm-stat">
+                {billed?.unavailable ? '—' : usdBig(billed?.total_usd)}
+              </div>
+              <p className="adm-muted" style={{ margin: '6px 0 0' }}>
+                Actual charges, per AWS
+              </p>
+            </div>
+            <div className="adm-panel">
+              <h2>Services charged</h2>
+              <div className="adm-stat">{n(awsServices.length)}</div>
+            </div>
+          </div>
+
+          <div className="adm-panel">
+            <h2>Where the money goes</h2>
+            {billed?.unavailable ? (
+              <EmptyState title="Could not read the stored AWS figures"
+                           hint="The table exists but could not be queried." />
+            ) : awsServices.length === 0 ? (
+              <EmptyState
+                title="No AWS figures stored yet"
+                hint="Run: python -m app.jobs.aws_cost_sync — nothing has written to provider_spend_daily, which is not the same as AWS costing nothing." />
+            ) : (
+              <div className="adm-table-wrap">
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="adm-nosort">Service</th>
+                      <th className="adm-nosort adm-num">Cost</th>
+                      <th className="adm-nosort adm-num">Share</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {awsServices.map((s) => (
+                      <tr key={s.service}>
+                        <td>{s.service}</td>
+                        <td className="adm-num">{usd(s.amount_usd)}</td>
+                        <td className="adm-num">
+                          {billed?.total_usd
+                            ? pct((s.amount_usd / billed.total_usd) * 100)
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {provider !== AWS && (
+      <>
       {/* Where the numbers come from, on the page itself.
           Asked for directly: "how will a person seeing them rely on it?" A
           figure with no stated source is just a number on a screen, and the
@@ -387,6 +509,8 @@ export default function AdminAISpend() {
           </>
         )}
       </div>
+      </>
+      )}
     </>
   );
 }

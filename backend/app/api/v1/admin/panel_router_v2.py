@@ -30,7 +30,7 @@ rating/outcome_text), not the real founder_feedback table this reads.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import text
@@ -212,6 +212,72 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
              "estimated_usd": w.estimated_usd}
             for w in report.waste
         ],
+    }
+
+
+@router.get("/provider-spend", response_model=dict,
+            summary="What the providers themselves say we spent")
+def provider_spend(days: int = Query(default=30, ge=1, le=90),
+                   provider: str | None = Query(
+                       default=None, max_length=30,
+                       description="Scope to one provider; omit for all."),
+                   admin: PanelAdmin = Depends(get_panel_admin),
+                   db=Depends(get_db)) -> dict:
+    """Read-only. Organisation-level billing figures with no founder in them, so
+    no audit entry -- there is no one whose record was read.
+
+    Separate endpoint from /llm-spend on purpose. That one reports our own count
+    of our own AI calls; this reports figures a provider issued. Serving both
+    through one response would make them look like the same kind of number, and
+    the difference between a measured invoice and our arithmetic is the whole
+    basis on which a reader is asked to trust this page."""
+    require(admin.role, Capability.VIEW_USERS)
+    end = datetime.now(timezone.utc).date()
+    window = container.provider_spend_service(db).window(
+        start=end - timedelta(days=days - 1), end=end, provider=provider)
+
+    return {
+        "window_days": days,
+        "provider": window.provider,
+        # "measured" where /llm-spend says "estimated": these came from the
+        # provider's own cost API, not from our price list.
+        "cost_basis": "provider_reported",
+        "cost_basis_note": (
+            "Figures as the provider's own cost API reported them, stored daily. "
+            "Recent days are not final -- providers restate them -- so each total "
+            "carries the oldest fetch behind it."
+        ),
+        "total_usd": window.total_usd,
+        "by_provider": [
+            {"provider": p.provider, "amount_usd": p.amount_usd,
+             "days_covered": p.days_covered,
+             "first_date": p.first_date.isoformat() if p.first_date else None,
+             "last_date": p.last_date.isoformat() if p.last_date else None,
+             "oldest_fetched_at": (p.oldest_fetched_at.isoformat()
+                                   if p.oldest_fetched_at else None),
+             "newest_fetched_at": (p.newest_fetched_at.isoformat()
+                                   if p.newest_fetched_at else None),
+             "is_stale": p.is_stale}
+            for p in window.by_provider
+        ],
+        "by_service": [
+            {"provider": s.provider, "service": s.service,
+             "amount_usd": s.amount_usd}
+            for s in window.by_service
+        ],
+        "daily": [
+            {"date": d.spend_date.isoformat() if d.spend_date else None,
+             "amount_usd": d.amount_usd}
+            for d in window.daily
+        ],
+        # Never fetched, or no credential configured -- NOT "spent nothing".
+        # The page is expected to say so rather than print a total that quietly
+        # omits a provider.
+        "missing": window.missing,
+        "stale": window.stale,
+        # True = the query could not be read. The page shows "—", because a zero
+        # gets acted on and a blank gets fixed.
+        "unavailable": window.unavailable,
     }
 
 
