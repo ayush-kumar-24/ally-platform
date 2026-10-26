@@ -288,8 +288,34 @@ class SqlConversationRepository(ConversationRepository):
     # --- mapping helpers -----------------------------------------------
 
     def _get_row(self, conversation_id: str) -> ConversationRow | None:
+        """The founder's CHAT conversation by external id, or None.
+
+        BOTH PREDICATES MATTER. `conversations` is shared with the diagnosis
+        through the conversation_type CHECK constraint ('chat' | 'diagnosis'),
+        and this repository is the 'chat' half -- add_conversation forces
+        _CONVERSATION_TYPE on write, and _conversation_scope filters it on the
+        list and count paths. This lookup used to match on external_id alone,
+        so it was the one read path that would hand back a 'diagnosis' row:
+        get_conversation(), and through it purge_conversation() and
+        add_message(), which resolve a conversation the same way.
+
+        Nothing writes such a row today -- the diagnosis owns its own
+        `sessions` model -- so this was unreachable rather than a live leak.
+        The type column exists precisely so that one day something might, and
+        on that day the chat API must not start serving assessment transcripts
+        because of a missing predicate here.
+
+        Ownership is a separate question and is NOT answered here: a founder
+        may not read another founder's conversation, which the API enforces in
+        api/v1/chat/errors.py::owned_conversation and, for the send paths, in
+        execution/chat_execution.py::_resolve_conversation. Both report a
+        foreign conversation as NotFound rather than disclosing it.
+        """
         return self.db.execute(
-            select(ConversationRow).where(ConversationRow.external_id == conversation_id)
+            select(ConversationRow).where(
+                ConversationRow.external_id == conversation_id,
+                ConversationRow.conversation_type == _CONVERSATION_TYPE,
+            )
         ).scalar_one_or_none()
 
     @staticmethod
