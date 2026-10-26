@@ -22,6 +22,7 @@ import { CURRENT_VERSIONS, flushPendingConsent, recordConsent, savePendingConsen
 import { sendEmailOtp, signInWithPassword, startDevSession, verifyOtpAndSetPassword } from '../../services/auth';
 import { get } from '../../services/api';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from '../../services/supabaseConfig';
+import { CHAT_FIRST_HOME } from '../../services/journey';
 import { firstSafe } from '../../utils/looksLikeToken';
 
 const AWS_MARKETPLACE_LINK_PATH = '/aws-marketplace/link';
@@ -62,7 +63,12 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   // Where they were going before the session ran out, if anywhere.
-  const returnTo = location.state?.from || '/guided/welcome';
+  /* CHAT_FIRST_HOME, not '/guided/welcome'. Signing in used to drop a new
+     founder onto a full-screen "here is how the next ~21 minutes work" page
+     outside the workspace; they land in Ally's conversation now, which decides
+     for itself what to ask first. The guided screens are still there and still
+     reachable -- they are just no longer what sign-in means. */
+  const returnTo = location.state?.from || CHAT_FIRST_HOME;
   // Signing in to finish an AWS Marketplace link: exchange at the Marketplace
   // session endpoint, which the server may let a verified paid buyer past
   // signup capacity. Only which endpoint is called depends on this; whether
@@ -203,7 +209,7 @@ export default function Login() {
       // Marketplace buyer signed in to confirm a link, and dropping them on the
       // dashboard would silently abandon it. Every other return-to keeps the
       // behaviour described above.
-      navigate(returnTo === AWS_MARKETPLACE_LINK_PATH ? returnTo : '/app', { replace: true });
+      navigate(returnTo === AWS_MARKETPLACE_LINK_PATH ? returnTo : CHAT_FIRST_HOME, { replace: true });
       return;
     }
 

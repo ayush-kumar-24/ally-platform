@@ -51,6 +51,7 @@ function IconPulse(props) {
 
 const ROUTE_EYE = {
   '/app': 'Overview',
+  '/app/start': 'Ally',
   '/app/ally-chat': 'Conversation',
   '/app/founder-dna-journey': 'Founder first',
   '/app/current-problem': 'In your words',
@@ -103,6 +104,11 @@ const NAV_GROUPS = [
   {
     label: 'HOME',
     items: [
+      /* First, because it is where signing in lands and where a founder
+         mid-diagnosis comes back to. No `needsProfile`: this row IS the
+         onboarding conversation for a founder who has not finished one, so
+         gating it would hide the only door they can use. */
+      { path: '/app/start', tip: 'Ally', icon: IconMessageSquare, label: 'Ally', badge: null },
       { path: '/app', tip: 'Compass', icon: IconDashboard, label: 'Compass', badge: null },
       { path: '/app/ally-chat', tip: 'Talk to Ally', icon: IconMessageSquare, label: 'Talk to Ally', badge: null },
     ],

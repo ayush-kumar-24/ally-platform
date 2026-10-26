@@ -247,7 +247,13 @@ export default function FounderDnaChat() {
               desc: "In your own words, plus a few follow-ups. Ally quotes this back in your report — and then shows you whether the answers actually agree with it.",
             },
             {
-              step: 'Then · ~21 min',
+              /* No estimate on this one, unlike the two above it. Those draw
+                 from a fixed bank, so "around fifteen questions" is a count
+                 that holds. This phase does not: the engine picks adaptively
+                 and stops when its confidence threshold is met, so its length
+                 is whatever the founder's own answers make it. A number here
+                 is a promise the diagnosis never made. */
+              step: 'Then',
               title: 'Ally examines the business',
               desc: "A structured diagnosis across revenue, market, product, team and operations — tracing symptoms back to what's actually causing them.",
             },

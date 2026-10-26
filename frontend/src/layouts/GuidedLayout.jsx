@@ -2,6 +2,7 @@ import { Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useEffect, useLayoutEffect } from 'react';
 import { getAccessToken } from '../services/api';
+import { CHAT_FIRST_HOME } from '../services/journey';
 import { getProfile } from '../services/profile';
 
 const STEP_LABELS = {
@@ -63,7 +64,7 @@ export default function GuidedLayout() {
     let cancelled = false;
     getProfile()
       .then((p) => {
-        if (!cancelled && p?.profile_completed) navigate('/app', { replace: true });
+        if (!cancelled && p?.profile_completed) navigate(CHAT_FIRST_HOME, { replace: true });
       })
       .catch(() => { /* not signed in, or offline -- let onboarding proceed as normal */ });
     return () => { cancelled = true; };

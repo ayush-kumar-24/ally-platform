@@ -5,6 +5,7 @@ import { clearTokens, getAccessToken, onAuthFailure, resumeSession } from './ser
 import { startDevSession } from './services/auth';
 import { setPresenceHint } from './services/presenceHint';
 import { supabaseConfigured, WAITLIST_URL } from './services/supabaseConfig';
+import { CHAT_FIRST_HOME } from './services/journey';
 import { loadChunk } from './utils/loadChunk';
 import ErrorBoundary from './components/ErrorBoundary';
 import LaunchGate from './components/LaunchGate';
@@ -38,6 +39,10 @@ const Validate = lazy(() => loadChunk(() => import('./pages/guided/Validate')));
 const Problem = lazy(() => loadChunk(() => import('./pages/guided/Problem')));
 
 const Dashboard = lazy(() => loadChunk(() => import('./pages/Dashboard')));
+/* The authenticated landing destination: Ally's conversation, inside the
+   workspace. Lazy like every other /app route -- it sits behind PlatformLayout,
+   whose own chunk has to arrive first either way. */
+const AllyStart = lazy(() => loadChunk(() => import('./pages/AllyStart')));
 const AllyChat = lazy(() => loadChunk(() => import('./pages/AllyChat')));
 const DiagnosisChat = lazy(() => loadChunk(() => import('./pages/DiagnosisChat')));
 const FounderDnaChat = lazy(() => loadChunk(() => import('./pages/FounderDnaChat')));
@@ -134,8 +139,8 @@ function RouteFallback() {
 
 /* The platform has no public page of its own any more. Its public face -- and
    the only way to get an account -- is the waitlist at join.goxlally.ai, so the
-   root sends a founder with a session to their dashboard and everyone else to
-   the waitlist site. Someone who searched "GoXL Ally" and typed this domain
+   root sends a founder with a session into Ally's conversation and everyone
+   else to the waitlist site. Someone who searched "GoXL Ally" and typed this domain
    lands where they can actually do something. (The marketing landing that
    used to live here duplicated join.goxlally.ai, and every one of its buttons
    led to sign-in anyway.)
@@ -160,7 +165,7 @@ function HomeGate() {
     return () => { cancelled = true; };
   }, [status]);
 
-  if (status === 'in') return <Navigate to="/app" replace />;
+  if (status === 'in') return <Navigate to={CHAT_FIRST_HOME} replace />;
   // One round-trip, then either the dashboard or another site: a blank frame,
   // not a spinner, for the same reason RequireAuth gives.
   return <RouteFallback />;
@@ -288,6 +293,12 @@ export default function App() {
             </ErrorBoundary>
           }>
             <Route index element={<Dashboard />} />
+            {/* Where sign-in lands. Ally's conversation rather than a form or
+                a dashboard -- it decides for itself which conversation the
+                founder needs from the journey state the server already
+                computes (services/journey.js). The Compass dashboard stays
+                exactly where it was, at /app. */}
+            <Route path="start" element={<AllyStart />} />
             <Route path="ally-chat" element={<AllyChat />} />
             {/* The identity phase, asked BEFORE the business diagnosis --
                 /diagnosis/start 409s until it completes. Distinct from
