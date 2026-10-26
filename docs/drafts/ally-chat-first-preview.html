@@ -60,7 +60,7 @@
     [3] MILESTONES      the Business Context -> Key Challenges -> Report rail
     [4] CHAT            message bubbles, composer, quick replies, thinking
     [5] ONBOARDING      stage cards, chips, yes/no, capped multi-select
-    [6] HOME            consent, welcome, insight checkpoint, states
+    [6] HOME            consent, welcome, the open conversation, states
     [7] PAGES           report, action plan, profile
     [8] REVIEW PANEL    the scenario switcher (prototype-only chrome)
     [9] DATA            mock founder, question bank, diagnosis script
@@ -410,7 +410,7 @@ button{font-family:inherit}
 }
 
 /* ======================================================================== */
-/* [6] HOME — consent, welcome, insight checkpoint, states                  */
+/* [6] HOME — consent, welcome, the open conversation, states              */
 /* ======================================================================== */
 .as-body{flex:1;min-height:0;overflow-y:auto;padding:26px;display:flex;flex-direction:column;gap:18px}
 .as-intro{max-width:640px;display:flex;flex-direction:column;gap:10px}
@@ -426,23 +426,13 @@ button{font-family:inherit}
 .btn-em:hover{background:var(--emerald-bright);transform:translateY(-2px)}
 .btn-ghost{background:rgba(255,255,255,.08);color:#eaf3ee;border:1px solid var(--line-2)}
 .btn-ghost:hover{background:rgba(255,255,255,.14)}
+/* The ghost button is built for the dark conversation surface. On the ivory
+   pages (Compass, Report, Action Plan, Profile) that is white text on a white
+   card -- the Action Plan and Talk to Ally buttons were effectively invisible
+   until someone hovered them. Same button, light surface. */
+.page .btn-ghost{background:#fff;color:var(--forest);border-color:var(--bd)}
+.page .btn-ghost:hover{background:var(--ivory);border-color:var(--bd-2)}
 .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
-
-/* The early read. The dashed edge is doing work: it is the one visual
-   difference between an observation Ally is OFFERING and a finding it has
-   ESTABLISHED. Please keep it, or keep something that does the same job. */
-.as-insight{max-width:640px;padding:16px 18px;border-radius:14px;border:1px dashed rgba(94,234,212,.35);background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:10px}
-.as-insight-k{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--emerald-glow)}
-.as-insight-t{margin:0;font-size:16px;line-height:1.5;color:#fff;font-family:var(--serif);font-style:italic}
-.as-insight-actions{display:flex;flex-wrap:wrap;gap:8px}
-.as-insight.resolved{border-style:solid;border-color:rgba(16,185,129,.35)}
-.as-resolved-k{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--emerald-bright)}
-
-/* Correction composer — "Not quite" opens the founder's own answer, because
-   that is what the diagnosis actually reads. */
-.as-correct{display:flex;flex-direction:column;gap:9px}
-.as-correct label{font-size:12.5px;color:var(--on-dark-muted)}
-.as-correct textarea{width:100%;min-height:86px;padding:12px 14px;border-radius:12px;border:1px solid rgba(16,185,129,.4);background:rgba(255,255,255,.06);color:var(--on-dark);font:inherit;font-size:14px;line-height:1.55;resize:vertical;outline:none}
 
 .as-cards{display:flex;flex-wrap:wrap;gap:12px;max-width:760px}
 .as-card{flex:1 1 220px;padding:15px 17px;border-radius:14px;border:1px solid var(--line-2);background:rgba(255,255,255,.04);text-align:left;cursor:pointer;transition:.25s var(--secondary)}
@@ -613,11 +603,11 @@ button{font-family:inherit}
     <div class="tb-switch" role="tablist" aria-label="Workspace">
       <button class="tb-seg" type="button" role="tab" id="segAlly" data-nav="ally">
         <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        Ally
+        <span id="segAllyLabel">Ally</span>
       </button>
       <button class="tb-seg" type="button" role="tab" id="segDash" data-nav="dashboard">
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        Dashboard
+        Compass
       </button>
     </div>
     <main id="main-content" tabindex="-1"></main>
@@ -828,17 +818,6 @@ const ANSWERED_EARLIER = [
   'A buyer in Bengaluru. She came back because the first saree arrived with the weaver’s name on the label.',
 ];
 
-/* Ally's early read. In the app this comes from GET /impression, which answers
-   `available: false` until onboarding has produced enough to read -- which is
-   why this is never shown during Business Context. */
-const IMPRESSION = {
-  instinct: 'Your instinct when growth stalls is to push harder on what already works.',
-  bullets: [
-    'Placed you at Early Traction — where the work is turning first customers into a repeatable pattern',
-    'Heard the problem you keep returning to, and who it costs: individual consumers',
-    'Flagged where the pressure actually sits — the load sits with you more than it sits with the team',
-  ],
-};
 
 /* The review panel's states. Each maps to a DashboardState the server really
    returns, except the two that are not states at all but failure modes. */
@@ -887,7 +866,7 @@ const S = {
   dxIndex: 0,
   dxDone: false,
   dxBusy: false,
-  insight: null,            // null | 'confirmed' | 'correcting' | 'corrected'
+  draftTalk: '',            // unsent text in the open conversation
   reportReady: false,
 };
 
@@ -1055,9 +1034,18 @@ const ICON = {
    rather than assumed: `/app` is a single index route rendering a single
    component (pages/Dashboard.jsx) off a single endpoint
    (GET /dashboard/overview), and the Founder's Compass is a gauge ON that
-   page. The live sidebar calls it "Compass"; this preview calls it
-   "Dashboard" so the dual entry reads clearly. Only ONE row either way --
-   which word it carries is the branding decision in the handover notes.
+   page. The name is settled: it stays COMPASS, which is what the live
+   sidebar already calls it -- so nothing in the product has to be renamed,
+   and the one stray label ("Overview", in PlatformLayout's own title map)
+   should be brought into line with it rather than the other way round.
+
+   ONE ALLY ROW, AND ITS NAME CHANGES WITH THE JOURNEY. Before and during the
+   diagnosis it is "Ally" -- the guided conversation that runs onboarding and
+   then the assessment. Once the diagnosis is complete there is nothing left
+   to guide, so the same row becomes "Talk to Ally" and opens the open-ended
+   conversation. That is why there is no separate "Talk to Ally" row any
+   more: two rows both named after Ally was the duplicate-label problem, and
+   a founder only ever needs whichever one their journey is actually at.
 
    THE LOCKS ARE THE REAL LOCKS, and each is a different question:
      needsProfile     the API refuses /diagnosis/start until onboarding is done
@@ -1084,12 +1072,12 @@ function navGroups() {
          Never locked: for a founder who has not finished onboarding, this row
          IS the onboarding conversation, and gating it would hide the only
          door they can use. */
-      { id:'ally', label:'Ally', icon:'chat' },
+      { id:'ally', label: hasReport ? 'Talk to Ally' : 'Ally', icon:'chat' },
       /* Never locked either. A founder must be able to look round the product
          without first finishing a diagnosis -- it shows honest empty states
-         until there is something to show. */
-      { id:'dashboard', label:'Dashboard', icon:'grid' },
-      { id:'allychat', label:'Talk to Ally', icon:'chat' },
+         until there is something to show, and the full dashboard once there
+         is. */
+      { id:'dashboard', label:'Compass', icon:'grid' },
     ]},
     /* No visible heading on this group in the live app, on purpose: it covers
        everything from the diagnosis to Plan Your Day and a discovery call, so
@@ -1146,9 +1134,9 @@ function renderNav() {
 }
 
 const TITLES = {
-  ally:['Ally','Ally'], dashboard:['Dashboard','Dashboard'], diagnosis:['Diagnosis','Adaptive diagnosis'],
+  ally:['Ally','Ally'], dashboard:['Compass','Compass'], diagnosis:['Diagnosis','Adaptive diagnosis'],
   report:['Report','Clarity Report'], nextsteps:['Next steps','Action Plan'], profile:['Account','Profile'],
-  allychat:['Conversation','Talk to Ally'], founderdna:['Diagnosis','Founder DNA'],
+  founderdna:['Diagnosis','Founder DNA'],
   businessdna:['Diagnosis','Business DNA'], vision:['Vision','Your Vision'],
   journey:['Journey','Journey'], achievements:['Achievements','Your Achievements'],
   goals:['Goals','Goals'], recommendations:['Diagnosis','Recommendations'],
@@ -1163,7 +1151,6 @@ const TITLES = {
    preview stands them up so the sidebar is honest and every row goes
    somewhere, rather than rebuilding product that is not under review. */
 const UNCHANGED = {
-  allychat:['Talk to Ally','The open-ended conversation at /app/ally-chat. Separate from the guided diagnosis: no question bank, no scoring \u2014 just Ally. Unchanged by this proposal.'],
   founderdna:['Founder DNA','Your decision patterns, working style and blind spots, written FROM the diagnosis. Unchanged by this proposal.'],
   businessdna:['Business DNA','Your business scored across six dimensions, written FROM the diagnosis. Unchanged by this proposal.'],
   vision:['Your Vision','Your own long-term target, written whenever you like \u2014 not derived from a report, which is why it is never locked. Unchanged by this proposal.'],
@@ -1537,7 +1524,7 @@ async function answerDiagnosis(text) {
 }
 
 /* ========================================================================= */
-/* SCREEN: Ally home — consent, welcome, insight checkpoint                  */
+/* SCREEN: Ally home — the consent ask                                      */
 /* ========================================================================= */
 function renderConsent() {
   return `
@@ -1558,87 +1545,34 @@ function renderConsent() {
   </div>`;
 }
 
-function insightHTML() {
-  if (S.insight === 'confirmed') {
-    return `
-    <div class="as-insight resolved">
-      <span class="as-resolved-k">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-        You confirmed this read
-      </span>
-      <p class="as-insight-t" style="font-size:15px">&ldquo;${esc(IMPRESSION.instinct)}&rdquo;</p>
-      <p class="as-note">It still is not a diagnosis &mdash; the Clarity Report is built from your answers, not from this. Tell me any time if it stops being true.</p>
-    </div>`;
-  }
-  if (S.insight === 'corrected') {
-    return `
-    <div class="as-insight resolved">
-      <span class="as-resolved-k">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-        Noted &mdash; I had that wrong
-      </span>
-      <p class="as-note">Your correction is saved against the answer it belongs to, which is what the diagnosis actually reads. The early read above is set aside rather than treated as established.<span class="sim">sim</span></p>
-    </div>`;
-  }
-  if (S.insight === 'correcting') {
-    return `
-    <div class="as-insight">
-      <span class="as-insight-k">Correcting an early read</span>
-      <p class="as-insight-t">&ldquo;${esc(IMPRESSION.instinct)}&rdquo;</p>
-      <div class="as-correct">
-        <label for="correctText">What would you say instead? This is saved against your own answer &mdash; the one the diagnosis reads &mdash; not as a note on the sentence above.</label>
-        <textarea id="correctText" placeholder="When growth stalls I actually…"></textarea>
-        <div class="as-insight-actions">
-          <button class="btn btn-em" type="button" data-act="correct-save">Save my correction<span class="sim">sim</span></button>
-          <button class="btn btn-ghost" type="button" data-act="correct-cancel">Cancel</button>
-        </div>
-      </div>
-    </div>`;
-  }
-  return `
-  <div class="as-insight">
-    <span class="as-insight-k">An early read &mdash; not a diagnosis</span>
-    <p class="as-insight-t">&ldquo;${esc(IMPRESSION.instinct)}&rdquo;</p>
-    <p class="as-note">This is a first impression from what you have told me so far, and it may be wrong. Tell me either way &mdash; correcting it changes the answers the diagnosis actually reads.</p>
-    <div class="as-insight-actions">
-      <button class="btn btn-em" type="button" data-act="insight-yes">That&rsquo;s about right</button>
-      <button class="btn btn-ghost" type="button" data-act="insight-no">Not quite &mdash; let me correct it</button>
-    </div>
-  </div>`;
-}
-
+/* ========================================================================= */
+/* SCREEN: Ally home, and "Talk to Ally" once the diagnosis is done          */
+/* ========================================================================= */
 function renderHome() {
   const sc = S.scenario;
   const hasReport = S.reportReady || sc === 'report-ready';
-  const diagnosing = sc === 'diagnosis-resume' || (S.dxAnswers.length > 0 && !hasReport);
+
+  /* ONCE THE DIAGNOSIS IS DONE, THIS ROW IS "TALK TO ALLY".
+     The guided conversation has nothing left to guide: the assessment is
+     finished and the report is written. So the same row stops being a
+     funnel into the next step and becomes the open-ended conversation --
+     which is also why the separate "Talk to Ally" nav row is gone. The
+     Compass carries the numbers from here on; this carries the talking. */
+  if (hasReport) return renderTalkToAlly();
+
+  const diagnosing = sc === 'diagnosis-resume' || S.dxAnswers.length > 0;
   const answered = S.dxAnswers.length;
 
   let body, ask, actions;
-  if (hasReport) {
-    body = 'Your Clarity Report is ready. We can go through what it found, or pick up a thread you want to think about &mdash; your call.';
-    ask = 'Where would you like to start?';
-    actions = `
-      <button class="btn btn-em" type="button" data-nav="report">Read your Clarity Report</button>
-      <button class="btn btn-ghost" type="button" data-nav="nextsteps">Your Action Plan</button>
-      <button class="btn btn-ghost" type="button" data-act="just-talk">Just talk to Ally</button>`;
-  } else if (diagnosing) {
+  if (diagnosing) {
     body = `Your diagnosis is underway and every answer is already saved${answered ? ` &mdash; ${answered} so far` : ''}. We can carry on from the question you left off on.`;
     ask = 'Shall we carry on?';
-    actions = `
-      <button class="btn btn-em" type="button" data-nav="diagnosis">Continue your diagnosis</button>
-      <button class="btn btn-ghost" type="button" data-act="just-talk">Just talk to Ally</button>`;
+    actions = `<button class="btn btn-em" type="button" data-nav="diagnosis">Continue your diagnosis</button>`;
   } else {
     body = 'I have your business context. Next I ask about the challenges you are actually living with &mdash; that is what the Clarity Report is built from.';
     ask = 'Shall we begin?';
-    actions = `
-      <button class="btn btn-em" type="button" data-nav="diagnosis">Start your diagnosis</button>
-      <button class="btn btn-ghost" type="button" data-act="just-talk">Just talk to Ally</button>`;
+    actions = `<button class="btn btn-em" type="button" data-nav="diagnosis">Start your diagnosis</button>`;
   }
-
-  /* The early read is shown only once there is one. In the app this is the
-     server answering `available: false` until onboarding has produced enough,
-     which is why it never appears during Business Context. */
-  const showInsight = hasReport || diagnosing;
 
   return `
   <div class="as-wrap">
@@ -1648,14 +1582,65 @@ function renderHome() {
         <h1>Welcome back, ${esc(firstName())}.</h1>
         <p>${body}</p>
         <p class="as-ask">${ask}</p>
-        <div class="as-actions">${actions}</div>
+        <div class="as-actions">
+          ${actions}
+          <button class="btn btn-ghost" type="button" data-nav="dashboard">Open your Compass</button>
+        </div>
       </div>
-      ${showInsight ? insightHTML() : ''}
-      ${hasReport ? `
-      <div class="as-cards">
-        <button class="as-card" type="button" data-nav="report"><b>What Ally found</b><span>Your root constraint, the evidence behind it, and where it shows up.</span></button>
-        <button class="as-card" type="button" data-nav="nextsteps"><b>What to do next</b><span>Three steps that follow from the diagnosis, in order.</span></button>
-      </div>` : ''}
+    </div>
+  </div>`;
+}
+
+/* The open-ended conversation. No question bank, no scoring, no milestone
+   rail -- the assessment is over, so a progress rail above it would be
+   measuring something already finished. Ally answers from the report it has
+   already written. */
+function renderTalkToAlly() {
+  return `
+  <div class="as-wrap">
+    <div class="chat">
+      <div class="chat-main">
+        <div class="chat-dims">
+          <span class="dim-chip on"><span class="p"></span>Your Clarity Report is in context</span>
+          <span class="dg-progress">Ask anything &mdash; Ally answers from what it found</span>
+        </div>
+        <div class="chat-scroll" id="scroll" role="log" aria-live="polite" aria-label="Your conversation with Ally">
+          ${messagesHTML()}
+        </div>
+        ${!S.typing ? `
+        <div class="suggs">
+          ${['Why is this the root cause?','What should I do first?','What did you get wrong?']
+            .map((t) => `<button class="sugg" type="button" data-talk-quick="${esc(t)}">${esc(t)}</button>`).join('')}
+        </div>` : ''}
+        <div class="chat-input">
+          <div class="ci-row">
+            <label class="sr-only" for="talkText">Your message to Ally</label>
+            <textarea id="talkText" rows="1" placeholder="Ask Ally anything\u2026" ${S.typing ? 'disabled' : ''}>${esc(S.draftTalk)}</textarea>
+            <button class="ci-btn mic" type="button" aria-label="Voice input" title="Voice input (simulated)">
+              <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <button class="ci-btn send" type="button" data-talk-send="1" aria-label="Send" ${S.typing ? 'disabled' : ''}>
+              <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg>
+            </button>
+          </div>
+          <p class="ci-hint">Open conversation \u00b7 your report and your answers are in context<span class="sim">replies are canned</span></p>
+        </div>
+      </div>
+      <aside class="kg-panel" aria-label="Your diagnosis">
+        <h2>From your diagnosis</h2>
+        <p class="kp-sub">What Ally is drawing on in this conversation.</p>
+        <div class="pf-group">
+          <div class="pfg-head"><span class="pfg-t">Root cause</span></div>
+          <div class="pf on"><div class="pf-v" style="padding-left:0">A concentration problem being read as a demand problem.</div></div>
+        </div>
+        <div class="pf-group">
+          <div class="pfg-head"><span class="pfg-t">Health</span></div>
+          <div class="pf on"><div class="pf-v" style="padding-left:0">Amber \u00b7 needs attention</div></div>
+        </div>
+        <div class="as-actions" style="margin-top:14px">
+          <button class="btn btn-ghost" type="button" data-nav="report">Open the report</button>
+        </div>
+      </aside>
     </div>
   </div>`;
 }
@@ -1763,29 +1748,17 @@ function renderDashboard() {
   const answered = S.dxAnswers.length;
   const stage = S.answers.stage || null;
 
-  /* The journey line at the top: one sentence of truth about where they are,
-     and one button back into the conversation. */
-  let line, cta;
-  if (!contextDone) {
-    line = 'You and Ally have not finished your business context yet, so there is nothing here to read.';
-    cta = 'Continue with Ally';
-  } else if (hasReport) {
-    line = 'Your Clarity Report is ready. Everything below is read from it.';
-    cta = 'Talk to Ally';
-  } else if (answered > 0) {
-    line = `Your diagnosis is underway \u2014 ${answered} question${answered === 1 ? '' : 's'} answered. Your health reading appears once it is complete.`;
-    cta = 'Continue your diagnosis';
-  } else {
-    line = 'Ally has your business context. The reading below fills in once your diagnosis is complete.';
-    cta = 'Start your diagnosis';
-  }
-  const ctaRoute = hasReport ? 'ally' : (contextDone ? 'diagnosis' : 'ally');
+  /* The gauge reads progress toward the target the founder set themselves, in
+     Your Vision -- two of their own numbers, not a score anyone computed for
+     them. Null until both exist, and null renders a RESTING needle and an
+     empty arc rather than a reading of zero. A resting needle and a needle at
+     zero mean different things. */
+  const vTarget = S.answers.visionTarget, vCurrent = S.answers.visionCurrent;
+  const pct = (typeof vTarget === 'number' && typeof vCurrent === 'number' && vTarget > 0)
+    ? Math.max(0, Math.min(100, Math.round((vCurrent / vTarget) * 100)))
+    : null;
 
-  /* The Founder's Compass gauge. `pct` null renders a RESTING needle and an
-     empty arc rather than a fabricated reading -- the same rule the real
-     component keeps. It only ever reads from the founder's own two vision
-     fields, which do not exist until they are set. */
-  const gauge = (pct) => `
+  const gauge = `
     <svg viewBox="0 0 200 118" width="200" height="118" role="img"
          aria-label="${pct === null ? 'Compass: no reading yet' : 'Compass: ' + pct + ' percent toward your target'}">
       <path d="M18 104 A82 82 0 0 1 182 104" fill="none" stroke="#e7e0d6" stroke-width="13" stroke-linecap="round"/>
@@ -1804,9 +1777,94 @@ function renderDashboard() {
       ${note ? `<span class="tile-n">${esc(note)}</span>` : ''}
     </div>`;
 
+  /* ---------------------------------------------------------------------
+     ONCE THE DIAGNOSIS IS COMPLETE this is the product's ordinary dashboard
+     -- the Compass as it was before any of this: the reading, the health
+     bands, the diagnosis Ally wrote and the way into the report and the
+     plan. The chat-first change moves where a founder LANDS; it does not
+     take the dashboard away, and after completion it should not look like a
+     reduced version of one either.
+     ------------------------------------------------------------------- */
+  if (hasReport) {
+    return `
+    <div class="page"><div class="page-in">
+      <h2>${esc(greeting())}, ${esc(firstName())}.</h2>
+      <p>Your Clarity Report is ready. Everything below is read from it.<span class="sim">mock values</span></p>
+
+      <div class="card">
+        <h3>Founder&rsquo;s Compass</h3>
+        <div class="compass-row">
+          ${gauge}
+          <div>
+            ${pct === null ? `
+              <p style="margin:0">Set a target in <b>Your Vision</b> and the needle starts reading against it.</p>`
+            : `
+              <p style="margin:0 0 6px"><b style="font-size:17px;color:var(--forest)">${pct}% toward your target</b></p>
+              <p style="margin:0">\u20B9${(vCurrent/100000).toFixed(1)}L of \u20B9${(vTarget/100000).toFixed(1)}L monthly, the target you set yourself in Your Vision. Your own two numbers &mdash; nothing here is scored for you.</p>`}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Business health</h3>
+        <span class="band">Amber \u00b7 Needs attention</span>
+        <p style="margin-top:12px">Read from your latest report snapshot. Bands, never a raw score &mdash; on every founder-facing surface.</p>
+        <div class="pill-row" style="margin-top:14px">
+          <div class="pillar"><b>Revenue &amp; Growth</b><span class="amber">Amber</span></div>
+          <div class="pillar"><b>Market &amp; Positioning</b><span class="green">Green</span></div>
+          <div class="pillar"><b>Operations</b><span class="amber">Amber</span></div>
+          <div class="pillar"><b>Team &amp; Culture</b><span class="none">Not enough evidence yet</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>What Ally found</h3>
+        <p>Your growth problem is being read as a demand problem, and it is a concentration
+           problem. One channel brings almost every customer, and the work of keeping it alive
+           sits with you &mdash; so every attempt to grow adds load to the one person who
+           cannot be added to.</p>
+        <div class="as-actions" style="margin-top:14px">
+          <button class="btn btn-em" type="button" data-nav="report">Read the full report</button>
+          <button class="btn btn-ghost" type="button" data-nav="nextsteps">Your Action Plan</button>
+          <button class="btn btn-ghost" type="button" data-nav="ally">Talk to Ally</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Your activity</h3>
+        <div class="tiles">
+          ${tile('Stage', stage, 'From your business context')}
+          ${tile('Diagnosis answers', answered || 6, 'No total \u2014 the engine stops when it has enough')}
+          ${tile('Reports', 1)}
+          ${tile('Open actions', 3, 'From your Action Plan')}
+          ${tile('Discovery calls', null, 'Opening in a few days')}
+        </div>
+      </div>
+    </div></div>`;
+  }
+
+  /* ---------------------------------------------------------------------
+     BEFORE COMPLETION the same screen is reachable at any time -- that is
+     the point of it being ungated -- and it invents nothing. Every tile maps
+     to a field GET /dashboard/overview really returns, and where there is no
+     data the value is ABSENT, never zero. A brand-new founder is never shown
+     a health band and never told they are failing.
+     ------------------------------------------------------------------- */
+  let line, cta, ctaRoute;
+  if (!contextDone) {
+    line = 'You and Ally have not finished your business context yet, so there is nothing here to read.';
+    cta = 'Continue with Ally'; ctaRoute = 'ally';
+  } else if (answered > 0) {
+    line = `Your diagnosis is underway \u2014 ${answered} question${answered === 1 ? '' : 's'} answered. Your reading appears once it is complete.`;
+    cta = 'Continue your diagnosis'; ctaRoute = 'diagnosis';
+  } else {
+    line = 'Ally has your business context. The reading below fills in once your diagnosis is complete.';
+    cta = 'Start your diagnosis'; ctaRoute = 'diagnosis';
+  }
+
   return `
   <div class="page"><div class="page-in">
-    <h2>Dashboard</h2>
+    <h2>Compass</h2>
     <p>${esc(line)}</p>
     <div class="as-actions" style="margin:0">
       <button class="btn btn-em" type="button" data-nav="${ctaRoute}">${esc(cta)}</button>
@@ -1815,36 +1873,23 @@ function renderDashboard() {
     <div class="card">
       <h3>Founder&rsquo;s Compass</h3>
       <div class="compass-row">
-        ${gauge(null)}
+        ${gauge}
         <div>
-          <p style="margin:0 0 8px">
-            The needle reads your progress toward the target you set in <b>Your Vision</b>.
-            You have not set one yet, so it rests &mdash; it does not show zero.
-          </p>
-          <p style="margin:0;font-size:13px;color:var(--muted-2)">
-            A resting needle and a needle at zero mean different things, and the product
-            must not confuse them.
-          </p>
+          <p style="margin:0 0 8px">The needle reads your progress toward the target you set in
+            <b>Your Vision</b>. You have not set one yet, so it rests &mdash; it does not show zero.</p>
+          <p style="margin:0;font-size:13px;color:var(--muted-2)">A resting needle and a needle at
+            zero mean different things, and the product must not confuse them.</p>
         </div>
       </div>
     </div>
 
     <div class="card">
       <h3>Business health</h3>
-      ${hasReport ? `
-        <span class="band">Amber \u00b7 Needs attention</span>
-        <p style="margin-top:12px">Read from your latest report snapshot. Bands, never a raw score &mdash; on every founder-facing surface.<span class="sim">mock values</span></p>
-        <div class="pill-row" style="margin-top:14px">
-          <div class="pillar"><b>Revenue &amp; Growth</b><span class="amber">Amber</span></div>
-          <div class="pillar"><b>Market &amp; Positioning</b><span class="green">Green</span></div>
-          <div class="pillar"><b>Operations</b><span class="amber">Amber</span></div>
-          <div class="pillar"><b>Team &amp; Culture</b><span class="none">Not enough evidence yet</span></div>
-        </div>`
-      : `
-        <div class="page-empty" style="padding:26px 10px">
-          <b>No reading yet</b>
-          <p>Your health band is written by the diagnosis. Until there is one, there is no band &mdash; not a zero, and not a guess.</p>
-        </div>`}
+      <div class="page-empty" style="padding:26px 10px">
+        <b>No reading yet</b>
+        <p>Your health band is written by the diagnosis. Until there is one, there is no band
+           &mdash; not a zero, and not a guess.</p>
+      </div>
     </div>
 
     <div class="card">
@@ -1852,16 +1897,22 @@ function renderDashboard() {
       <div class="tiles">
         ${tile('Stage', stage, stage ? 'From your business context' : null)}
         ${tile('Diagnosis answers', contextDone ? answered : null, contextDone ? 'No total \u2014 the engine stops when it has enough' : null)}
-        ${tile('Reports', hasReport ? 1 : (contextDone ? 0 : null))}
-        ${tile('Open actions', hasReport ? 3 : null, hasReport ? 'From your Action Plan' : null)}
+        ${tile('Reports', contextDone ? 0 : null)}
+        ${tile('Open actions', null)}
         ${tile('Discovery calls', null, 'Opening in a few days')}
       </div>
       <p style="margin-top:14px;font-size:13px;color:var(--muted-2)">
-        Each tile above maps to a field <code>GET /dashboard/overview</code> already returns.
-        Where the endpoint reports nothing, the tile says &ldquo;no data yet&rdquo; rather than showing a zero.<span class="sim">mock values</span>
+        Each tile maps to a field <code>GET /dashboard/overview</code> already returns. Where the
+        endpoint reports nothing, the tile says &ldquo;no data yet&rdquo; rather than a zero.<span class="sim">mock values</span>
       </p>
     </div>
   </div></div>`;
+}
+
+/* Morning / afternoon / evening, the way the real dashboard greets. */
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
 function renderProfile() {
@@ -1921,7 +1972,12 @@ function render() {
 
   main.innerHTML = html;
 
-  const [ey, title] = TITLES[S.route] || TITLES.ally;
+  let [ey, title] = TITLES[S.route] || TITLES.ally;
+  /* The Ally row is renamed by the journey, so the heading above the screen
+     has to say the same word the sidebar does. */
+  if (S.route === 'ally' && (S.reportReady || S.scenario === 'report-ready')) {
+    ey = 'Talk to Ally'; title = 'Talk to Ally';
+  }
   el('tbEyebrow').textContent = ey;
   el('tbTitle').textContent = title;
   el('userName').textContent = S.answers.name || FOUNDER.name;
@@ -1931,6 +1987,7 @@ function render() {
   /* The switch shows where you ARE, so every route that is not the Dashboard
      reads as Ally's side of the product -- the diagnosis included, since that
      is a conversation with Ally, not a second destination. */
+  el('segAllyLabel').textContent = (S.reportReady || S.scenario === 'report-ready') ? 'Talk to Ally' : 'Ally';
   el('segAlly').setAttribute('aria-selected', String(S.route !== 'dashboard'));
   el('segDash').setAttribute('aria-selected', String(S.route === 'dashboard'));
   renderReviewList();
@@ -1946,7 +2003,7 @@ function focusComposer(id) {
 
 /* ---- one delegated click handler ---------------------------------------- */
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-nav],[data-act],[data-stage-group],[data-stage],[data-single],[data-pick],[data-yn],[data-submit-multi],[data-submit-yesno],[data-send-text],[data-skip],[data-dx-send],[data-dx-quick],[data-scenario]');
+  const t = e.target.closest('[data-nav],[data-act],[data-stage-group],[data-stage],[data-single],[data-pick],[data-yn],[data-submit-multi],[data-submit-yesno],[data-send-text],[data-skip],[data-dx-send],[data-dx-quick],[data-talk-send],[data-talk-quick],[data-scenario]');
   if (!t) return;
 
   /* --- review panel --- */
@@ -1984,19 +2041,9 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'privacy') { alert('The privacy policy opens at /privacy in the real application.\n\n[Simulated in this prototype.]'); return; }
   if (act === 'retry') { setScenario('profile-done'); return; }
-  if (act === 'just-talk') { alert('"Talk to Ally" opens the open-ended chat at /app/ally-chat.\n\n[Simulated in this prototype — the free-form chat is existing, unchanged functionality.]'); return; }
   if (act === 'review-answers') { setScenario('context-resume'); return; }
   if (act === 'context-continue') { S.scenario = 'profile-done'; S.route = 'ally'; buildHome(); render(); return; }
-  if (act === 'insight-yes') { S.insight = 'confirmed'; render(); return; }
-  if (act === 'insight-no') { S.insight = 'correcting'; render(); setTimeout(() => el('correctText')?.focus(), 30); return; }
-  if (act === 'correct-cancel') { S.insight = null; render(); return; }
-  if (act === 'correct-save') {
-    const v = el('correctText')?.value.trim();
-    if (!v) { el('correctText')?.focus(); return; }
-    S.insight = 'corrected';
-    render();
-    return;
-  }
+
 
   /* --- business context controls --- */
   if (t.dataset.stageGroup !== undefined) { S.stageGroup = t.dataset.stageGroup || null; render(); return; }
@@ -2040,10 +2087,39 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  /* --- the open conversation --- */
+  if (t.dataset.talkSend) { const ta = el('talkText'); sendTalk(ta ? ta.value : ''); return; }
+  if (t.dataset.talkQuick) { sendTalk(t.dataset.talkQuick); return; }
+
   /* --- diagnosis --- */
   if (t.dataset.dxSend) { const ta = el('dxText'); answerDiagnosis(ta ? ta.value : ''); return; }
   if (t.dataset.dxQuick) { answerDiagnosis(t.dataset.dxQuick); return; }
 });
+
+/* Canned replies, and said to be canned. A real build answers from the
+   founder's own report; nothing here pretends to. */
+const TALK_REPLIES = {
+  'Why is this the root cause?':
+    'Because every other symptom you named moves with it. You read the stall as "not enough demand", but the channel bringing almost all of it is one you did not choose, and the work of keeping it alive is yours alone. Add demand to that and you add load to the one person who cannot be added to.',
+  'What should I do first?':
+    'Name the second channel this week. Not launch it \u2014 name it, and name the one number that would tell you it is working. You are trying to fix a concentration problem with more effort, which is the thing concentration problems are immune to.',
+  'What did you get wrong?':
+    'Possibly the weight I put on team size. Three people can be plenty or nowhere near enough depending on what you have handed over, and I inferred rather than asked. If that reads wrong to you, tell me and it changes what I would prioritise.',
+};
+
+async function sendTalk(text) {
+  const v = (text || '').trim();
+  if (!v || S.typing) return;
+  S.draftTalk = '';
+  addMe(v);
+  S.typing = true; render();
+  await sleep(850);
+  S.typing = false;
+  addAlly(TALK_REPLIES[v]
+    || 'In a real build I would answer that from your report and your own answers. This preview carries three canned replies so the conversation can be reviewed \u2014 try one of the suggestions above.');
+  render();
+  focusComposer('talkText');
+}
 
 function sendContextText() {
   const ta = el('obText');
@@ -2059,6 +2135,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.shiftKey) return;
   if (e.target.id === 'obText') { e.preventDefault(); sendContextText(); }
   if (e.target.id === 'dxText') { e.preventDefault(); answerDiagnosis(e.target.value); }
+  if (e.target.id === 'talkText') { e.preventDefault(); sendTalk(e.target.value); }
 });
 
 /* Keep what is being typed. The "other" box and both composers live in state,
@@ -2070,6 +2147,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'obOther') S.otherText = e.target.value;
   if (e.target.id === 'obText') S.draftContext = e.target.value;
   if (e.target.id === 'dxText') S.draftDiagnosis = e.target.value;
+  if (e.target.id === 'talkText') S.draftTalk = e.target.value;
 });
 
 /* ---- mobile drawer ------------------------------------------------------ */
@@ -2148,6 +2226,11 @@ function seedFullContext() {
     invisibleGaps:['Why customers really churn','Business depends heavily on me'],
     biggestChallenge:['Getting customers','Scaling','Cash flow'],
     oneYearSuccess:'Two hundred weavers earning a real margin, and a team that can run a week without me.',
+    /* The two numbers the Compass gauge reads. The founder's OWN target and
+       their own current figure, entered in Your Vision -- not a score the
+       product computed for them. Absent, the needle rests. */
+    visionTarget: 500000,
+    visionCurrent: 250000,
   };
   Object.entries(seed).forEach(([k, v]) => {
     S.answers[k] = v;
@@ -2183,10 +2266,9 @@ function buildHome() { resetConversation(); }
 function setScenario(id) {
   S.scenario = id;
   S.route = 'ally';
-  S.insight = null;
   S.dxAnswers = []; S.dxIndex = 0; S.dxDone = false; S.dxBusy = false;
   S.dxStarted = false;
-  S.draftContext = ''; S.draftDiagnosis = '';
+  S.draftContext = ''; S.draftDiagnosis = ''; S.draftTalk = '';
   S.reportReady = false;
   S.consent = id !== 'new-consent';
 
@@ -2214,7 +2296,12 @@ function setScenario(id) {
     S.messages.push({ who:'ally', text:'Welcome back — picking up where we left off.', time:'10:03' });
     S.messages.push({ who:'ally', text:DIAGNOSIS[3].text, time:'10:03' });
   }
-  else if (id === 'report-ready') { seedFullContext(); resetConversation(); S.reportReady = true; }
+  else if (id === 'report-ready') {
+    seedFullContext(); resetConversation(); S.reportReady = true;
+    /* The guided conversation is over, so this row opens as the OPEN one.
+       Ally greets from the report rather than from a question. */
+    addAlly(`Your Clarity Report is ready, ${firstName()}. I found a concentration problem wearing a demand problem's clothes \u2014 ask me anything about it, or about what to do next.`);
+  }
   else if (id === 'loading' || id === 'error') { seedFullContext(); resetConversation(); }
 
   render();
