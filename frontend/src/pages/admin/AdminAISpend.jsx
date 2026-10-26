@@ -223,8 +223,18 @@ export default function AdminAISpend() {
                     <td className="adm-num">{n(t.cache_read_tokens)}</td>
                     <td className="adm-num">{n(t.cache_write_tokens)}</td>
                     <td className="adm-num">{n(t.output_tokens)}</td>
-                    <td className="adm-num">{usd(t.estimated_usd)}</td>
-                    <td className="adm-num">{usd(t.cache_saved_usd)}</td>
+                    {/* "—", never "$0.00", when the model has no published rate
+                        on file. The calls and tokens beside it are real; the
+                        money is genuinely unknown, and a zero here would read
+                        as a job that costs nothing. */}
+                    <td className="adm-num" title={t.priced === false
+                      ? 'No published price on file for this model'
+                      : undefined}>
+                      {t.priced === false ? '—' : usd(t.estimated_usd)}
+                    </td>
+                    <td className="adm-num">
+                      {t.priced === false ? '—' : usd(t.cache_saved_usd)}
+                    </td>
                     <td className="adm-num">{ms(t.avg_ms)}</td>
                   </tr>
                 ))}

@@ -207,13 +207,30 @@ def test_a_status_we_have_never_seen_counts_as_failed_not_successful(db):
     assert report.calls_month == 0
 
 
-def test_openai_calls_are_priced_rather_than_reported_as_free(db):
-    """gpt-4o-mini served live traffic while reading as $0.00, which is the one
-    way a job never gets looked at."""
+def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
+    """A rate for gpt-4o-mini was briefly taken off a comparison site and put in
+    the price map. It came back out: the panel is only worth trusting if every
+    number on it is real. So the money is reported as UNKNOWN -- which is what we
+    have -- and never as zero, which is a claim."""
     _call(db, task="support_answer", model_id="gpt-4o-mini",
-          input_tokens=1_000_000, output_tokens=0)
+          input_tokens=1_000_000, output_tokens=500)
 
     report = LLMSpendService(db).report(days=30)
+    row = report.by_task[0]
 
-    assert report.by_task[0].estimated_usd == pytest.approx(0.15)
-    assert not any("gpt-4o-mini" in note for note in report.notes)
+    assert row.priced is False
+    # The calls and the tokens are still real and still reported. Only the
+    # dollars are withheld, because only the dollars are unknown.
+    assert row.calls == 1
+    assert row.input_tokens == 1_000_000
+    assert row.output_tokens == 500
+    assert any("gpt-4o-mini" in note for note in report.notes)
+
+
+def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
+    _call(db, input_tokens=1_000_000, output_tokens=0)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    assert row.priced is True
+    assert row.estimated_usd == pytest.approx(3.0)   # sonnet-5 list: $3/1M in

@@ -171,7 +171,10 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
              "cache_write_tokens": t.cache_write_tokens,
              "estimated_usd": t.estimated_usd,
              "cache_saved_usd": t.cache_saved_usd,
-             "avg_ms": t.avg_ms}
+             "avg_ms": t.avg_ms,
+             # False = no published rate on file. The reader must show "—",
+             # not "$0.00": the tokens are real, the money is unknown.
+             "priced": t.priced}
             for t in report.by_task
         ],
         "waste": [

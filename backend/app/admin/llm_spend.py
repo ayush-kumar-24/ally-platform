@@ -70,6 +70,11 @@ class TaskSpend:
     #: it did cost. Zero when nothing was served from cache.
     cache_saved_usd: float
     avg_ms: int | None
+    #: False when this model has no published rate on file. The calls and tokens
+    #: are still real and still shown; only the money is unknown. Without this,
+    #: `estimated_usd` of 0.0 means both "cost nothing" and "we have no idea",
+    #: and the page prints $0.00 for a job that is quietly costing money.
+    priced: bool = True
 
 
 @dataclass(frozen=True)
@@ -221,6 +226,7 @@ class LLMSpendService:
             estimated_usd=_usd(cost),
             cache_saved_usd=_usd(saved),
             avg_ms=int(r["avg_ms"]) if r.get("avg_ms") is not None else None,
+            priced=price is not None,
         )
 
     def _waste(self, since: datetime) -> list[WasteRow]:

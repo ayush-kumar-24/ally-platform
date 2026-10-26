@@ -24,17 +24,19 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5": (Decimal("1.00"), Decimal("5.00")),
     "claude-haiku-4-5-20251001": (Decimal("1.00"), Decimal("5.00")),
-    # Taken from third-party pricing trackers (several agree on $0.15/$0.60),
-    # NOT from OpenAI's own pricing page, which the search did not surface.
-    # Recorded anyway because the alternative is worse: with no entry the spend
-    # page reports these calls at $0.00, and a job that looks free never gets
-    # looked at. Worth confirming against OpenAI's page when someone has the
-    # account open.
-    "gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")),
-    # gpt-5.4-nano (daily_quote_selection's routing row) is deliberately absent:
-    # no reliable price was found for it and a guess here would be indistinguish-
-    # able from a known rate. It has made no calls in any window seen so far, and
-    # if it ever does the report names it as unpriced rather than counting it free.
+    # The OpenAI models this app routes to -- gpt-4o-mini and gpt-5.4-nano --
+    # are deliberately ABSENT.
+    #
+    # A rate for gpt-4o-mini was briefly added here from third-party pricing
+    # trackers and then removed: this map is read as a record of published list
+    # prices, and a figure taken off a comparison site is indistinguishable in it
+    # from one taken off the provider. The admin panel is only worth trusting if
+    # everything on it is real, so a price we cannot source does not go in --
+    # instead the model reports as UNPRICED, which is what we actually know.
+    #
+    # Unpriced is not free: `admin/llm_spend.py` carries a `priced` flag so the
+    # page can render "—" rather than "$0.00", and names the model in a note.
+    # To add them, take the rates from OpenAI's own pricing page.
 }
 _MILLION = Decimal("1000000")
 
