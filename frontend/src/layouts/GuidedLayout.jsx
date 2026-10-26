@@ -2,6 +2,7 @@ import { Navigate, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useEffect, useLayoutEffect } from 'react';
 import { getAccessToken } from '../services/api';
+import { resolveLandingPath } from '../services/journey';
 import { getProfile } from '../services/profile';
 
 const STEP_LABELS = {
@@ -63,7 +64,13 @@ export default function GuidedLayout() {
     let cancelled = false;
     getProfile()
       .then((p) => {
-        if (!cancelled && p?.profile_completed) navigate('/app', { replace: true });
+        if (cancelled || !p?.profile_completed) return;
+        /* Same destination rule as sign-in: a founder who has finished
+           onboarding goes wherever their journey actually is, which for
+           anyone mid-diagnosis or holding a report is the dashboard. */
+        resolveLandingPath().then((path) => {
+          if (!cancelled) navigate(path, { replace: true });
+        });
       })
       .catch(() => { /* not signed in, or offline -- let onboarding proceed as normal */ });
     return () => { cancelled = true; };

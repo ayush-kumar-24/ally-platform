@@ -4,6 +4,8 @@ import { useApp } from '../context/AppContext';
 import { dailyTokenMeter, formatTokenMeter } from '../utils/planMeter';
 import QuoteCard from '../components/QuoteCard';
 import { completionPercent, loadDashboard, markTourSeen, relativeDay } from '../services/dashboard';
+import { getCurrentSession, normalise } from '../services/diagnosis';
+import { STATE } from '../services/journey';
 import { planLabel as planLabelFor } from '../services/plans';
 import { loadVision } from '../services/vision';
 import { listGoals } from '../services/goals';
@@ -124,6 +126,11 @@ export default function Dashboard() {
   // are fetched separately from loadDashboard()'s six sources -- same "resolve to
   // null on failure" rule so one missing piece dims one section, not the page.
   const [compassExtra, setCompassExtra] = useState(null);
+  /* How far into an unfinished diagnosis the founder actually is. Null until
+     the server says, and only asked for when there IS a live session -- a
+     count is the one thing that makes "resume" mean something, and inventing
+     one would be worse than showing none. */
+  const [resumeAnswered, setResumeAnswered] = useState(null);
   // Every discovery-call surface on this page hangs off this one signal.
 
   const load = useCallback(() => {
@@ -143,6 +150,25 @@ export default function Dashboard() {
   }, []);
 
   useEffect(load, [load]);
+
+  /* Signing in mid-diagnosis now lands here rather than back in the questions
+     (services/journey.js::landingPath), so this page owns the way back in.
+     /diagnosis/current answers 404 when there is no session, which
+     getCurrentSession turns into null -- so a founder between phases is
+     simply not counted rather than shown a zero. */
+  const diagnosisInProgress = data?.overview?.state === STATE.DIAGNOSIS_IN_PROGRESS;
+  useEffect(() => {
+    if (!diagnosisInProgress) { setResumeAnswered(null); return undefined; }
+    let cancelled = false;
+    getCurrentSession()
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const count = normalise(raw, true).answered;
+        if (typeof count === 'number') setResumeAnswered(count);
+      })
+      .catch(() => { /* the banner says "saved" without a number */ });
+    return () => { cancelled = true; };
+  }, [diagnosisInProgress]);
 
   // Server name wins; the context value is the optimistic one set at login.
   const fullName = data?.profile?.full_name || user?.name || '';
@@ -241,6 +267,42 @@ export default function Dashboard() {
   return (
     <div className="dash-page">
       <div className="dash-inner">
+        {/* RESUME DIAGNOSIS. First thing on the page, and not dismissible:
+            an unfinished assessment is the single most useful thing a
+            returning founder can do, and this is where sign-in now puts
+            them. It leads to /app/founder-dna-journey -- the one entry point
+            into the three phases, which forwards to whichever is actually
+            next -- so nothing here has to know which phase they stopped in,
+            and nothing restarts. The server owns the progress; this only
+            offers the door. */}
+        {diagnosisInProgress && (
+          <section className="dash-banner" aria-labelledby="resume-dx-h">
+            <div className="dash-banner-ic">🧭</div>
+            <div className="dash-banner-body">
+              <h2 id="resume-dx-h">Your diagnosis is waiting, {firstName}.</h2>
+              <p>
+                {resumeAnswered
+                  ? `You have answered ${resumeAnswered} question${resumeAnswered === 1 ? '' : 's'} so far. `
+                  : 'Everything you have answered so far is saved. '}
+                Ally picks up on the question you stopped at &mdash; nothing restarts.
+              </p>
+              <div className="dash-banner-actions">
+                <button
+                  className="btn btn-em"
+                  type="button"
+                  onClick={() => navigate('/app/founder-dna-journey')}
+                >
+                  <IconArrowRight />
+                  Resume Diagnosis
+                </button>
+              </div>
+              <div className="dash-banner-foot">
+                Your Clarity Report is written once the diagnosis is complete.
+              </div>
+            </div>
+          </section>
+        )}
+
         {showBanner && profileComplete && tourUnseen && (
           <section className="dash-banner">
             <div className="dash-banner-ic">🎉</div>
@@ -400,8 +462,11 @@ export default function Dashboard() {
               <p className="compass-bottleneck-text is-empty">
                 Complete your diagnosis and Ally will surface the one thing most worth your attention.
               </p>
+              {/* "Start" is wrong for a founder who is part-way through --
+                  it reads as throwing the answers away and beginning again,
+                  which is the one thing this button must never suggest. */}
               <button className="btn btn-em" type="button" onClick={() => navigate('/app/founder-dna-journey')} style={{ marginTop: 14 }}>
-                Start Founder Diagnosis
+                {diagnosisInProgress ? 'Resume Founder Diagnosis' : 'Start Founder Diagnosis'}
               </button>
             </article>
           )}

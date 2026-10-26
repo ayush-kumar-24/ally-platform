@@ -94,12 +94,17 @@ export default function Welcome() {
             Good to meet you, <em data-ff="true">{firstName}</em>.
           </h1>
           <p className="j-sub wc-sub">
-            I'm Ally. Here's how the next ~21 minutes work — a conversation, not a form. We'll get to real clarity together.
+            I'm Ally. This is a conversation, not a form — and it saves as you go, so you can
+            stop whenever you like and pick it back up. We'll get to real clarity together.
           </p>
           
+          {/* The time estimate that used to lead this row is gone. The
+              diagnosis engine asks adaptively and stops when it has enough, so
+              no number here can be kept -- and a founder held to one reads
+              every minute past it as the product running late. */}
           <div className="wc-expect" aria-hidden="true">
-            <span>~21 minutes</span>
             <span>A conversation, not a form</span>
+            <span>Saved as you go</span>
             <span>Clarity you keep</span>
           </div>
 

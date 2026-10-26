@@ -7,7 +7,14 @@ export default function Expectation() {
     <section className="view j-stage active exp" id="v-expectation">
       <div className="j-inner">
         <div className="j-eye">How it works</div>
-        <h1 className="j-title">How the next 21 minutes work</h1>
+        {/* No time estimate. "21 minutes" was a promise the product does not
+            make: the diagnosis engine asks adaptively and stops when it has
+            enough, so the real length is whatever a founder's own answers make
+            it -- and a founder held to a number nobody can keep reads every
+            minute past it as the product running late. What is true is that it
+            is a conversation and that it saves as it goes, which is what the
+            copy says instead. */}
+        <h1 className="j-title">How this works</h1>
         <p className="j-sub" style={{ marginBottom: '28px' }}>
           Three simple phases to get you from uncertainty to clarity.
         </p>
@@ -17,7 +24,7 @@ export default function Expectation() {
             <span className="jc-l">Phase 1</span>
             <div className="jc-val">We talk</div>
             <div className="jc-st">
-              A guided conversation about your founder journey, decision patterns, and business challenges. (~10 min)
+              A guided conversation about your founder journey, decision patterns, and business challenges.
             </div>
           </div>
           <div className="card j-c">
@@ -38,7 +45,7 @@ export default function Expectation() {
       </div>
 
       <div className="j-bar on" id="jBar" style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}>
-        <span className="jb-note" id="jbNote">About 21 minutes — a conversation, not a form.</span>
+        <span className="jb-note" id="jbNote">A conversation, not a form — and it saves as you go.</span>
         <div className="spacer"></div>
         <button
           className="btn btn-em"

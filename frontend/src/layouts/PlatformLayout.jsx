@@ -51,6 +51,7 @@ function IconPulse(props) {
 
 const ROUTE_EYE = {
   '/app': 'Overview',
+  '/app/start': 'Ally',
   '/app/ally-chat': 'Conversation',
   '/app/founder-dna-journey': 'Founder first',
   '/app/current-problem': 'In your words',
@@ -103,7 +104,24 @@ const NAV_GROUPS = [
   {
     label: 'HOME',
     items: [
+      /* First, because it is where signing in lands and where a founder
+         mid-diagnosis comes back to. No `needsProfile`: this row IS the
+         onboarding conversation for a founder who has not finished one, so
+         gating it would hide the only door they can use. */
+      { path: '/app/start', tip: 'Your journey with Ally', icon: IconMessageSquare, label: 'Ally', badge: null },
       { path: '/app', tip: 'Compass', icon: IconDashboard, label: 'Compass', badge: null },
+      /* THE OPEN CONVERSATION, AND IT IS ALWAYS HERE.
+         The Ally row above briefly carried an `afterReport` rename, so that
+         it became "Talk to Ally" once a report existed and this row did not
+         exist separately. That was built against the prototype, where
+         /app/start BECOMES the open chat after completion. In the app it does
+         not: AllyStart hosts the onboarding conversation while the profile is
+         incomplete, and is a launcher afterwards. So the rename did not
+         reveal this page -- it HID it until a report existed, taking away a
+         row every founder has had on main, where the route carries no guard
+         and this entry carries no gate.
+         The two rows are two different pages, not one page named twice: the
+         journey above, the open conversation here. */
       { path: '/app/ally-chat', tip: 'Talk to Ally', icon: IconMessageSquare, label: 'Talk to Ally', badge: null },
     ],
   },
@@ -624,6 +642,48 @@ export default function PlatformLayout() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* The Ally / Compass switch, phones and small tablets only.
+            Both destinations in ONE TAP, on their own row between the topbar
+            and the content. Deliberately NOT a floating bottom bar: that is
+            the one position where it would sit on top of the composer, which
+            is the control a founder in a conversation uses most. It scrolls
+            with nothing and overlaps nothing.
+
+            The sidebar drawer still reaches every other row; this is only
+            for the two a founder moves between constantly. "Ally" is the
+            journey home at /app/start, the same row the sidebar leads with;
+            the open conversation keeps its own sidebar row, one tap away
+            through the drawer. */}
+        <div className="wk-switch" role="tablist" aria-label="Workspace">
+          {(() => {
+            const onCompass = isActive('/app');
+            return (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  className="wk-seg"
+                  aria-selected={!onCompass}
+                  onClick={() => handleNav('/app/start')}
+                >
+                  <IconMessageSquare className="ic" />
+                  Ally
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="wk-seg"
+                  aria-selected={onCompass}
+                  onClick={() => handleNav('/app')}
+                >
+                  <IconDashboard className="ic" />
+                  Compass
+                </button>
+              </>
+            );
+          })()}
         </div>
 
         <div className="view-wrap">
