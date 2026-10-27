@@ -38,7 +38,7 @@ and `failed_usd` rather than being folded into a total nobody can decompose.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -97,6 +97,20 @@ class TaskSpend:
 
 
 @dataclass(frozen=True)
+class DayPoint:
+    """One day's spend, for the chart.
+
+    Computed in SQL from the per-call log rather than derived from `by_task`,
+    which is already summed over the whole window and cannot be taken apart
+    again.
+    """
+
+    spend_date: date
+    estimated_usd: float
+    calls: int
+
+
+@dataclass(frozen=True)
 class WasteRow:
     """Money that bought nothing, by job."""
 
@@ -122,6 +136,10 @@ class SpendReport:
     #: others and there would be no way back.
     providers: list[ProviderTab] = field(default_factory=list)
     by_task: list[TaskSpend] = field(default_factory=list)
+    #: Oldest first. Days with no calls are present with zero, so the chart has
+    #: no gaps to interpolate across -- a line that skips a quiet day implies
+    #: spending continued through it.
+    daily: list[DayPoint] = field(default_factory=list)
     waste: list[WasteRow] = field(default_factory=list)
     #: Calls with no attempt count at all -- made before counting shipped.
     #: Counted over the SAME population as `calls_month` (successful calls), so
@@ -169,6 +187,24 @@ def _vendor(provider: str, model_id: str) -> str:
         if model.startswith(prefix):
             return vendor
     return provider
+
+
+def _as_date(value) -> date | None:
+    """A grouped date, whatever the driver returned for it.
+
+    Postgres gives a real date for `cast(created_at as date)`; SQLite gives a
+    string. Normalised here, where rows become objects, so no reader has to
+    re-handle it -- the same reason provider_spend.py does it.
+    """
+    if value is None or (isinstance(value, date) and not isinstance(value, datetime)):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        logger.warning("llm spend: undatable day value %r", value)
+        return None
 
 
 def _rate(model_id: str) -> tuple[Decimal, Decimal] | None:
@@ -243,6 +279,7 @@ class LLMSpendService:
             provider=provider,
             providers=providers,
             by_task=by_task,
+            daily=self._daily(since, today, provider),
             waste=self._waste(since, provider),
             unmeasured_calls=self._unmeasured(since, provider),
             failed_calls=failed_calls,
@@ -377,6 +414,50 @@ class LLMSpendService:
             avg_ms=int(r["avg_ms"]) if r.get("avg_ms") is not None else None,
             priced=price is not None,
         )
+
+    def _daily(self, since: datetime, today: datetime,
+               provider: str | None = None) -> list[DayPoint]:
+        """Spend per day across the window, oldest first, with no gaps.
+
+        `date(created_at)` rather than `cast(created_at as date)`: CAST to DATE
+        has NUMERIC affinity in SQLite and returns the leading number (2026),
+        not a date, so every group key failed to parse and the series came back
+        all zeroes. Postgres handles the cast fine -- which is the dangerous
+        part, since CI would have passed and the chart would have been flat in
+        production. `date(x)` is a function in both.
+
+        Both read the day in the session timezone, which is UTC for this app, in
+        line with the UTC day boundaries the rest of this module uses.
+        """
+        only, params = self._only(provider)
+        rows = self._rows(text(
+            "select date(created_at) as day,"
+            " coalesce(sum(estimated_cost_usd), 0) as usd,"
+            " count(*) as calls"
+            " from llm_call_log"
+            " where created_at >= :since and status = 'ok'" + only +
+            " group by date(created_at)"
+        ), {"since": since, **params})
+
+        by_day: dict[date, tuple[float, int]] = {}
+        for raw in rows:
+            r = dict(raw)
+            day = _as_date(r["day"])
+            if day is not None:
+                by_day[day] = (float(r["usd"] or 0), int(r["calls"] or 0))
+
+        # Every day in the window, including the quiet ones. A chart drawn only
+        # from days that had calls would join 3 October to 11 October with a
+        # straight line, which reads as a week of steady spending.
+        out: list[DayPoint] = []
+        day = since.date()
+        last = today.date()
+        while day <= last:
+            usd, calls = by_day.get(day, (0.0, 0))
+            out.append(DayPoint(spend_date=day, estimated_usd=round(usd, 6),
+                                calls=calls))
+            day += timedelta(days=1)
+        return out
 
     def _waste(self, since: datetime, provider: str | None = None) -> list[WasteRow]:
         """Retries we were billed for, and replies we could not use.

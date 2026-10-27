@@ -397,3 +397,43 @@ def test_an_unresolvable_chain_row_keeps_its_own_name(db):
           input_tokens=1000, output_tokens=100)
 
     assert LLMSpendService(db).report(days=30).by_task[0].provider == "auto"
+
+
+# --- the daily series the chart draws ------------------------------------------
+
+def test_the_daily_series_includes_days_with_no_calls(db):
+    """THE POINT. A chart drawn only from days that had spending joins 20
+    October to 27 October with a straight diagonal, which reads as a week of
+    steady cost. The flat run along the baseline is the honest shape."""
+    now = datetime.now(timezone.utc)
+    _call(db, input_tokens=1000, output_tokens=10, created_at=now)
+    _call(db, input_tokens=1000, output_tokens=10,
+          created_at=now - timedelta(days=4))
+
+    report = LLMSpendService(db).report(days=5)
+
+    assert len(report.daily) == 5
+    # Oldest first, so the chart does not have to sort it.
+    assert report.daily[0].spend_date < report.daily[-1].spend_date
+    assert [p.calls for p in report.daily] == [1, 0, 0, 0, 1]
+
+
+def test_the_daily_series_is_scoped_to_the_selected_tab(db):
+    now = datetime.now(timezone.utc)
+    _call(db, provider="anthropic", model_id=MODEL,
+          input_tokens=1000, output_tokens=10, created_at=now)
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=10, created_at=now)
+
+    openai = LLMSpendService(db).report(days=3, provider="openai")
+
+    assert sum(p.calls for p in openai.daily) == 1
+
+
+def test_a_window_with_no_calls_still_returns_every_day(db):
+    """So the chart can say "no spend recorded" over a real axis, rather than
+    rendering nothing and leaving the reader to guess whether it is broken."""
+    report = LLMSpendService(db).report(days=7)
+
+    assert len(report.daily) == 7
+    assert all(p.calls == 0 and p.estimated_usd == 0 for p in report.daily)

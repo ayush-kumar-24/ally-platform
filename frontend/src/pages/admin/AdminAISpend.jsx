@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getLlmSpend, getProviderSpend } from '../../services/admin';
 import { EmptyState, ErrorState, Loading } from './AdminUI';
+import SpendChart from './SpendChart';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
 const pct = (v) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
@@ -309,6 +310,8 @@ export default function AdminAISpend() {
         <label htmlFor="spend-days" className="adm-muted">Period</label>{' '}
         <select id="spend-days" value={days} className="adm-input"
                 onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Today</option>
+          <option value={2}>Last 2 days</option>
           <option value={7}>Last 7 days</option>
           <option value={30}>Last 30 days</option>
           <option value={90}>Last 90 days</option>
@@ -363,6 +366,13 @@ export default function AdminAISpend() {
             </div>
           </div>
 
+          {(billed?.daily ?? []).length > 1 && (
+            <div className="adm-panel">
+              <h2>AWS per day</h2>
+              <SpendChart points={billed.daily} label="Billed" valueKey="amount_usd" />
+            </div>
+          )}
+
           <div className="adm-panel">
             <h2>Where the money goes</h2>
             {billed?.unavailable ? (
@@ -404,6 +414,16 @@ export default function AdminAISpend() {
 
       {provider !== AWS && (
       <>
+      {/* The shape of the spend over time, which no table shows. Placed above
+          the per-job breakdown because "is this going up" is the first question
+          and "which job" is the second. */}
+      {(data?.daily ?? []).length > 1 && (
+        <div className="adm-panel">
+          <h2>{provider ? `${providerName(provider)} per day` : 'Spend per day'}</h2>
+          <SpendChart points={data.daily} label="Estimated spend" />
+        </div>
+      )}
+
       {/* Where the numbers come from, on the page itself.
           Asked for directly: "how will a person seeing them rely on it?" A
           figure with no stated source is just a number on a screen, and the
