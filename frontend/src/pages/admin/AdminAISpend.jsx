@@ -90,6 +90,19 @@ const providerName = (key) => PROVIDER_NAMES[key] || key;
  *  `llm_call_log`; its tab is driven entirely by the provider-spend endpoint. */
 const AWS = 'aws';
 
+/** The tabs, ALWAYS all of them, in this order.
+ *
+ *  Built from data at first: a tab appeared only once its provider had rows, on
+ *  the reasoning that a permanently empty tab teaches a reader that empty might
+ *  mean broken. That was wrong here, for two reasons. It made the navigation
+ *  unpredictable — the row of buttons changed shape depending on the period, so
+ *  there was no fixed place to click for AWS. And it answered the wrong worry:
+ *  the fix for "is this empty or broken?" is to SAY which, inside the tab, not
+ *  to remove the tab and leave the reader unable to ask at all.
+ *
+ *  So these three are always shown, and an empty one explains itself. */
+const PROVIDER_TABS = ['anthropic', 'openai', AWS];
+
 export default function AdminAISpend() {
   const [data, setData] = useState(null);
   const [days, setDays] = useState(30);
@@ -121,15 +134,28 @@ export default function AdminAISpend() {
       .then(([spend, invoice]) => {
         setData(spend);
         setBilled(invoice);
-        // AWS is appended to the strip rather than coming from llm_call_log,
-        // which has no AWS rows and never will.
-        const awsTab = (invoice?.by_provider ?? []).find((p) => p.provider === AWS);
-        setTabs([
-          ...(spend?.providers ?? []),
-          ...(awsTab ? [{ provider: AWS, calls: null,
-                          estimated_usd: awsTab.amount_usd,
-                          fully_priced: true }] : []),
-        ]);
+        // One entry per fixed tab, whether or not it has data, plus any provider
+        // that turned up in the log and isn't on the list — an unexpected vendor
+        // is worth seeing, not hiding.
+        const fromCalls = spend?.providers ?? [];
+        const fromInvoice = invoice?.by_provider ?? [];
+        const extras = fromCalls
+          .map((p) => p.provider)
+          .filter((p) => !PROVIDER_TABS.includes(p));
+
+        setTabs([...PROVIDER_TABS, ...extras].map((name) => {
+          const calls = fromCalls.find((p) => p.provider === name);
+          const billed = fromInvoice.find((p) => p.provider === name);
+          return {
+            provider: name,
+            calls: calls?.calls ?? null,
+            // AWS has no entry in `fromCalls` and never will, so its figure
+            // comes from the invoice side only.
+            estimated_usd: calls?.estimated_usd ?? billed?.amount_usd ?? null,
+            fully_priced: calls ? calls.fully_priced !== false : true,
+            hasData: Boolean(calls || billed),
+          };
+        }));
       })
       .catch(setError)
       .finally(() => setLoading(false));
@@ -201,7 +227,7 @@ export default function AdminAISpend() {
       <div className="adm-panel" style={{ paddingBottom: 12 }}>
         <div role="tablist" aria-label="Provider"
              style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          {[{ provider: null, calls: data?.calls_month }, ...tabs].map((t) => {
+          {[{ provider: null, hasData: true }, ...tabs].map((t) => {
             const selected = (t.provider ?? null) === provider;
             return (
               <button
@@ -211,11 +237,20 @@ export default function AdminAISpend() {
                 aria-selected={selected}
                 className={selected ? 'adm-btn adm-btn--primary' : 'adm-btn'}
                 onClick={() => setProvider(t.provider ?? null)}
+                title={t.hasData === false
+                  ? 'Nothing recorded for this provider in this period'
+                  : undefined}
               >
                 {t.provider ? providerName(t.provider) : 'All'}
                 {t.provider && (
                   <span className="adm-muted" style={{ marginLeft: 6 }}>
-                    {t.fully_priced === false ? '—' : usdBig(t.estimated_usd)}
+                    {/* Three different states, three different marks, because
+                        collapsing them is what made this page hard to read:
+                        "—" = a model with no published price, "·" = nothing
+                        recorded at all, a figure = real. */}
+                    {t.fully_priced === false ? '—'
+                      : t.hasData === false ? '·'
+                        : usdBig(t.estimated_usd)}
                   </span>
                 )}
               </button>
@@ -358,6 +393,22 @@ export default function AdminAISpend() {
           </li>
         </ul>
       </div>
+
+      {/* An empty tab SAYS which kind of empty it is. Hiding the tab was the
+          first attempt and it only moved the problem: the reader lost the
+          button and still could not tell whether the provider cost nothing or
+          nobody had fetched it. */}
+      {provider && provider !== AWS
+        && tabs.find((t) => t.provider === provider)?.hasData === false && (
+        <div className="adm-panel">
+          <h2>Nothing recorded for {providerName(provider)}</h2>
+          <p className="adm-muted" style={{ margin: '8px 0 0' }}>
+            No calls to {providerName(provider)} in the last {days} days. That is
+            what our call log says, not a failure to read it — if this provider
+            should be serving traffic, the routing table is where to look.
+          </p>
+        </div>
+      )}
 
       {tabs.some((t) => t.fully_priced === false) && (
         <div className="adm-panel">
