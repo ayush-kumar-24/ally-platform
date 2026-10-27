@@ -173,6 +173,10 @@ export default function AdminAISpend() {
   // AWS's own figures, pulled out once. `by_provider` is a list even on a
   // single-provider tab, so the row is looked up rather than assumed first.
   const awsTotal = (billed?.by_provider ?? []).find((p) => p.provider === AWS);
+  // OpenAI reports its invoice too. Fetched all along and shown only on the AWS
+  // tab, which meant the page stored a real figure and displayed an estimate
+  // instead — the exact thing it tells the reader it does not do.
+  const openaiBilled = (billed?.by_provider ?? []).find((p) => p.provider === 'openai');
   const awsServices = (billed?.by_service ?? []).filter((s) => s.provider === AWS);
 
   const CARDS = [
@@ -208,17 +212,61 @@ export default function AdminAISpend() {
     },
   ];
 
+  // The provider's OWN figure, shown next to ours rather than instead of it.
+  // Both on screen is the point: the gap between them is the only signal we get
+  // that our costing has drifted — a model we are not pricing, calls nobody
+  // logged. Showing one would lose that; replacing ours with theirs would lose
+  // the per-job breakdown an invoice cannot give.
+  if (provider === 'openai' && openaiBilled) {
+    CARDS.push({
+      label: `Billed by OpenAI, last ${days} days`,
+      value: usdBig(openaiBilled.amount_usd),
+      note: 'Their invoice figure, not ours',
+    });
+  }
+
+  // On "All", AWS is added as its own card and then as a combined total. It is
+  // not folded into "Spend" above, because that figure is our estimate of AI
+  // calls and AWS is a measured bill for servers — one number covering both
+  // would be neither.
+  if (!provider && awsTotal) {
+    const combined = (data?.spend_month_usd ?? 0) + (awsTotal.amount_usd ?? 0)
+      + (openaiBilled?.amount_usd ?? 0);
+    CARDS.push({
+      label: `AWS bill, last ${days} days`,
+      value: usdBig(awsTotal.amount_usd),
+      note: 'Real charges, per AWS Cost Explorer',
+    });
+    CARDS.push({
+      label: `Everything, last ${days} days`,
+      value: usdBig(combined),
+      note: 'Our AI estimate plus the real AWS and OpenAI bills — a mix of both kinds',
+    });
+  }
+
   return (
     <>
       <h1 className="adm-h1">AI spend</h1>
-      <p className="adm-sub">
-        What {provider ? providerName(provider) : 'the model'} costs us, per job,
-        over the last {days} days.{' '}
-        <strong>These are our own figures, counted from every call Ally makes —
-        not the provider&apos;s invoice.</strong>{' '}
-        They cover Ally only, so they will not match a console total that also
-        includes the playground and anything else on the same account.
-      </p>
+      {/* Branched per tab. The AWS tab previously carried the AI-call wording —
+          "not the provider's invoice" — directly above a panel stating "these
+          are the real bill". Two contradictory claims about the same number, on
+          one screen, is worse than either alone. */}
+      {provider === AWS ? (
+        <p className="adm-sub">
+          What AWS charges us, by service, over the last {days} days.{' '}
+          <strong>These are the real bill, read from AWS Cost Explorer.</strong>{' '}
+          The only figures on this page that are not our own arithmetic.
+        </p>
+      ) : (
+        <p className="adm-sub">
+          What {provider ? providerName(provider) : 'the model'} costs us, per job,
+          over the last {days} days.{' '}
+          <strong>These are our own figures, counted from every call Ally makes —
+          not the provider&apos;s invoice.</strong>{' '}
+          They cover Ally only, so they will not match a console total that also
+          includes the playground and anything else on the same account.
+        </p>
+      )}
 
       {/* Tabs, not a dropdown: the whole point is seeing one provider at a time
           AND seeing at a glance that the others exist. A provider appears here
@@ -387,10 +435,29 @@ export default function AdminAISpend() {
             playground and anything else on the same account, so its total will
             be higher. That is not a disagreement.
           </li>
-          <li>
-            <strong>Not here:</strong> the provider&apos;s invoice and credits
-            remaining. Anthropic does not make either available to us.
-          </li>
+          {/* Was hardcoded to Anthropic on every tab, asserting the invoice is
+              unavailable — which is false for OpenAI and AWS, both of which
+              answer their cost APIs. A page that misstates what it knows about
+              itself cannot be trusted on anything else. */}
+          {provider === 'openai' ? (
+            <li>
+              <strong>OpenAI&apos;s own billed figure</strong> is shown above,
+              read from their cost API. Credits remaining is not available from
+              any provider.
+            </li>
+          ) : provider === 'anthropic' ? (
+            <li>
+              <strong>Not here:</strong> Anthropic&apos;s invoice and credits
+              remaining. Anthropic withholds its cost API from an individual
+              organization, so this tab is our arithmetic and nothing else.
+            </li>
+          ) : (
+            <li>
+              <strong>Invoices:</strong> OpenAI and AWS both report theirs, and
+              those figures are shown beside ours. Anthropic does not, so its tab
+              is our arithmetic only. No provider reports credits remaining.
+            </li>
+          )}
         </ul>
       </div>
 
