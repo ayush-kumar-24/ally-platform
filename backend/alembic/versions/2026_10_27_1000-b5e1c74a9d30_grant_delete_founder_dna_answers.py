@@ -1,7 +1,7 @@
 """grant delete on founder_dna_answers to ally_app
 
 Revision ID: b5e1c74a9d30
-Revises: d7b4f29c1e85
+Revises: e4c8a71d6f93
 
 `ally_app` holds DELETE on nine of the ten tables the diagnosis reset clears,
 and not on `founder_dna_answers`. Confirmed in production on 2026-10-27:
@@ -51,7 +51,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "b5e1c74a9d30"
-down_revision = "d7b4f29c1e85"
+down_revision = "e4c8a71d6f93"
 branch_labels = None
 depends_on = None
 
