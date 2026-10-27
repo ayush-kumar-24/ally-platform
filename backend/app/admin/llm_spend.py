@@ -135,6 +135,42 @@ class SpendReport:
     notes: list[str] = field(default_factory=list)
 
 
+#: Providers that are a CHAIN, not a vendor. `auto` is the failover provider
+#: (integrations/llm/routing.py): it tries several vendors in order, so a row
+#: logged against it says nothing about who actually served the call. Left as-is
+#: these show up as a tab literally named "auto" next to "Anthropic", which is
+#: how a gpt-4o-mini call came to sit under a provider nobody has an account
+#: with.
+_CHAIN_PROVIDERS = {"auto", "failover"}
+
+#: Model-id prefix -> the vendor that owns it. This is not a guess: a model id
+#: names its vendor, and no other vendor serves a `claude-` or `gpt-` model.
+_VENDOR_BY_PREFIX = (
+    ("claude-", "anthropic"),
+    ("gpt-", "openai"),
+    ("o1-", "openai"),
+    ("o3-", "openai"),
+    ("gemini-", "gemini"),
+)
+
+
+def _vendor(provider: str, model_id: str) -> str:
+    """Who actually served this call.
+
+    A row logged against a chain provider is resolved from its model id. A
+    provider we cannot resolve is returned UNCHANGED rather than bucketed into
+    "other": a vendor appearing under its own odd name is a visible prompt to
+    fix the routing, while a silent catch-all is how it stays wrong for months.
+    """
+    if provider not in _CHAIN_PROVIDERS:
+        return provider
+    model = (model_id or "").lower()
+    for prefix, vendor in _VENDOR_BY_PREFIX:
+        if model.startswith(prefix):
+            return vendor
+    return provider
+
+
 def _rate(model_id: str) -> tuple[Decimal, Decimal] | None:
     return _PRICING.get(model_id)
 
@@ -221,10 +257,29 @@ class LLMSpendService:
 
         One helper rather than the clause written out per query, because the
         failure this guards against is a tab where ONE figure forgot to filter.
+
+        A vendor tab also matches rows logged against a CHAIN provider whose
+        model belongs to that vendor -- otherwise clicking "OpenAI" returns
+        nothing, because those rows are stored as "auto" and only their model id
+        says who served them. The prefixes come from _VENDOR_BY_PREFIX so the
+        filter and the labelling can never disagree.
         """
         if provider is None:
             return "", {}
-        return " and provider = :provider", {"provider": provider}
+
+        prefixes = [p for p, vendor in _VENDOR_BY_PREFIX if vendor == provider]
+        if not prefixes:
+            return " and provider = :provider", {"provider": provider}
+
+        chain = ", ".join(f":chain{i}" for i in range(len(_CHAIN_PROVIDERS)))
+        like = " or ".join(f"lower(model_id) like :pfx{i}" for i in range(len(prefixes)))
+        params: dict = {"provider": provider}
+        for i, name in enumerate(sorted(_CHAIN_PROVIDERS)):
+            params[f"chain{i}"] = name
+        for i, prefix in enumerate(prefixes):
+            params[f"pfx{i}"] = f"{prefix}%"
+        return (f" and (provider = :provider"
+                f" or (provider in ({chain}) and ({like})))"), params
 
     def _provider_tabs(self, since: datetime) -> list[ProviderTab]:
         """The tab strip: every provider with calls in the window.
@@ -246,7 +301,7 @@ class LLMSpendService:
         tabs: dict[str, dict] = {}
         for raw in rows:
             r = dict(raw)
-            name = str(r["provider"])
+            name = _vendor(str(r["provider"]), str(r["model_id"]))
             tab = tabs.setdefault(name, {"calls": 0, "usd": Decimal("0"),
                                          "fully_priced": True})
             tab["calls"] += int(r["calls"])
@@ -309,7 +364,7 @@ class LLMSpendService:
                 * (Decimal("1") - _CACHE_READ_MULTIPLIER)
             ) / _MILLION
         return TaskSpend(
-            provider=str(r["provider"]),
+            provider=_vendor(str(r["provider"]), model_id),
             task=str(r["task"]),
             model_id=model_id,
             calls=int(r["calls"]),
