@@ -344,3 +344,56 @@ def test_the_prices_carry_the_date_they_were_last_checked():
     from app.services.llm.telemetry import PRICES_CHECKED_ON
 
     assert date.fromisoformat(PRICES_CHECKED_ON) <= date.today()
+
+
+# --- a chain provider is not a vendor -----------------------------------------
+#
+# `auto` is the failover provider: it tries several vendors in order, so a row
+# logged against it says nothing about who served the call. Left alone it put a
+# tab literally named "auto" next to "Anthropic" on the live page, with a
+# gpt-4o-mini call under a provider nobody has an account with.
+
+def test_a_call_served_through_the_failover_chain_is_credited_to_its_vendor(db):
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.by_task[0].provider == "openai"
+    assert [p.provider for p in report.providers] == ["openai"]
+
+
+def test_a_claude_model_on_the_chain_is_credited_to_anthropic(db):
+    _call(db, provider="auto", model_id=MODEL, input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30).by_task[0].provider == "anthropic"
+
+
+def test_the_openai_tab_finds_calls_stored_against_the_chain(db):
+    """The filter has to resolve the same way the label does, or clicking the
+    tab returns nothing because the stored provider is "auto"."""
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+    _call(db, provider="anthropic", model_id=MODEL,
+          input_tokens=1000, output_tokens=100)
+
+    openai = LLMSpendService(db).report(days=30, provider="openai")
+
+    assert openai.calls_month == 1
+    assert [t.model_id for t in openai.by_task] == ["gpt-4o-mini"]
+
+
+def test_an_anthropic_tab_does_not_pick_up_an_openai_call_on_the_chain(db):
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30, provider="anthropic").calls_month == 0
+
+
+def test_an_unresolvable_chain_row_keeps_its_own_name(db):
+    """A vendor under its own odd name is a visible prompt to fix the routing.
+    A silent catch-all bucket is how it stays wrong for months."""
+    _call(db, provider="auto", model_id="some-unknown-model",
+          input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30).by_task[0].provider == "auto"

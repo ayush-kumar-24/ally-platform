@@ -1057,6 +1057,13 @@ class Settings(BaseSettings):
 
     # --- Provider adapters (credentials via env; never logged) ---
     OPENAI_API_KEY: str = ""
+    #: Read-only ADMIN key, used only by `app.jobs.openai_cost_sync` to read the
+    #: organization's cost report. Separate from OPENAI_API_KEY on purpose: that
+    #: one is a project key that serves founder traffic and cannot read billing,
+    #: while this one can read the whole organization and must never be used to
+    #: make model calls. Keeping them apart means a leak of either is bounded to
+    #: what that key does.
+    OPENAI_ADMIN_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     ANTHROPIC_VERSION: str = "2023-06-01"
