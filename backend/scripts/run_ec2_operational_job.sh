@@ -92,8 +92,29 @@ case "${1:-}" in
     fi
     ;;
 
+  # One-off repair, kept here rather than run by hand over SSH so it goes
+  # through the same whitelist and the same audited path as everything else.
+  # Two entries, not one flag: the dry run has to be the easy thing to reach,
+  # and `-apply` has to be typed deliberately.
+  backfill-profile-completed-dryrun)
+    /usr/bin/docker run --rm \
+      --network "$NETWORK" \
+      --env-file "$ENV_FILE" \
+      "$IMAGE" \
+      python -m scripts.backfill_profile_completed
+    ;;
+
+  backfill-profile-completed-apply)
+    /usr/bin/docker run --rm \
+      --network "$NETWORK" \
+      --env-file "$ENV_FILE" \
+      "$IMAGE" \
+      python -m scripts.backfill_profile_completed --confirm-writes
+    ;;
+
   *)
-    echo "Usage: $0 {discovery-reminders|notification-sweep|account-deletion}" >&2
+    echo "Usage: $0 {discovery-reminders|notification-sweep|account-deletion|\
+backfill-profile-completed-dryrun|backfill-profile-completed-apply}" >&2
     exit 2
     ;;
 esac
