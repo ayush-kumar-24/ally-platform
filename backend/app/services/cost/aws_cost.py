@@ -30,9 +30,8 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
-from sqlalchemy import text
-
 from app.core.logger import logger
+from app.services.cost.store import SpendRow, StoreResult, upsert
 
 PROVIDER = "aws"
 
@@ -143,63 +142,19 @@ def _parse(response: dict) -> list[ServiceDay]:
     return out
 
 
-@dataclass(frozen=True)
-class SyncResult:
-    rows_written: int
-    days_covered: int
-    total_amount: Decimal
-    skipped_non_usd: int = 0
-
-
 def sync(db, client: CostExplorerClient, *, days: int = DEFAULT_WINDOW_DAYS,
-         today: date | None = None) -> SyncResult:
+         today: date | None = None) -> StoreResult:
     """Read the trailing window from Cost Explorer and overwrite those rows.
 
-    Overwrite, not append: the primary key is (provider, usage_date, service), so
-    re-reading a day corrects it instead of doubling it. That is the whole reason
-    the job can be run twice without anyone checking first.
+    The writing itself is `cost/store.py`, shared with the OpenAI fetcher: what a
+    row means and the rules for storing one are the same for both, and two
+    copies of a money-writing path drift.
     """
     end = today or datetime.now(timezone.utc).date()      # exclusive
     start = end - timedelta(days=days)
 
-    rows = client.daily_cost_by_service(start=start, end=end)
+    rows = [SpendRow(usage_date=r.usage_date, service=r.service,
+                     amount=r.amount, currency=r.currency)
+            for r in client.daily_cost_by_service(start=start, end=end)]
 
-    written = 0
-    skipped_non_usd = 0
-    total = Decimal("0")
-    seen_days: set[date] = set()
-
-    for row in rows:
-        if row.currency != "USD":
-            # The column is amount_usd and every reader adds it to USD figures
-            # from other providers. Writing a EUR amount into it would silently
-            # corrupt the "All" total, so the row is refused and counted.
-            skipped_non_usd += 1
-            logger.warning("aws cost: %s on %s is in %s, not USD -- not stored",
-                           row.service, row.usage_date, row.currency)
-            continue
-
-        db.execute(text(
-            "insert into provider_spend_daily"
-            " (provider, usage_date, service, amount_usd, currency, fetched_at)"
-            " values (:provider, :usage_date, :service, :amount, 'USD', :now)"
-            " on conflict (provider, usage_date, service) do update set"
-            "   amount_usd = excluded.amount_usd,"
-            "   currency = excluded.currency,"
-            "   fetched_at = excluded.fetched_at"
-        ), {"provider": PROVIDER, "usage_date": row.usage_date,
-            "service": row.service,
-            # Bound as a STRING, not a Decimal or a float. Postgres parses the
-            # string straight into numeric(14,6) with no float in the path, so
-            # no fraction of a cent is lost to binary rounding -- which binding
-            # a float would do silently. (Decimal itself is not bindable by
-            # every driver, so passing it is not portable either.)
-            "amount": str(row.amount),
-            "now": datetime.now(timezone.utc)})
-        written += 1
-        total += row.amount
-        seen_days.add(row.usage_date)
-
-    db.commit()
-    return SyncResult(rows_written=written, days_covered=len(seen_days),
-                      total_amount=total, skipped_non_usd=skipped_non_usd)
+    return upsert(db, PROVIDER, rows)
