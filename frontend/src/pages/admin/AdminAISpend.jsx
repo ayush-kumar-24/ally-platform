@@ -178,6 +178,12 @@ export default function AdminAISpend() {
   // tab, which meant the page stored a real figure and displayed an estimate
   // instead — the exact thing it tells the reader it does not do.
   const openaiBilled = (billed?.by_provider ?? []).find((p) => p.provider === 'openai');
+  // How much of the requested period we actually hold. The sync's default
+  // window is 14 days, so asking for 90 returns the same 14 and a card headed
+  // "last 90 days" overstates what it is a total OF. The figure was never
+  // wrong; the label was.
+  const awsCovered = awsTotal?.days_covered ?? 0;
+  const awsShort = Boolean(awsTotal) && awsCovered > 0 && awsCovered < days;
   const awsServices = (billed?.by_service ?? []).filter((s) => s.provider === AWS);
 
   const CARDS = [
@@ -234,14 +240,23 @@ export default function AdminAISpend() {
     const combined = (data?.spend_month_usd ?? 0) + (awsTotal.amount_usd ?? 0)
       + (openaiBilled?.amount_usd ?? 0);
     CARDS.push({
-      label: `AWS bill, last ${days} days`,
+      label: awsShort
+        ? `AWS bill, ${awsCovered} day${awsCovered === 1 ? '' : 's'} stored`
+        : `AWS bill, last ${days} days`,
       value: usdBig(awsTotal.amount_usd),
-      note: 'Real charges, per AWS Cost Explorer',
+      note: awsShort
+        ? `Only ${awsCovered} of the ${days} days asked for are stored`
+        : 'Real charges, per AWS Cost Explorer',
     });
     CARDS.push({
       label: `Everything, last ${days} days`,
       value: usdBig(combined),
-      note: 'Our AI estimate plus the real AWS and OpenAI bills — a mix of both kinds',
+      // Named out loud when the windows differ. Adding 90 days of AI spend to
+      // 14 days of AWS spend and printing one figure is the kind of total
+      // someone takes to a meeting.
+      note: awsShort
+        ? `Mixes ${days} days of AI spend with only ${awsCovered} days of AWS — not a like-for-like total`
+        : 'Our AI estimate plus the real AWS and OpenAI bills — a mix of both kinds',
     });
   }
 
@@ -352,12 +367,18 @@ export default function AdminAISpend() {
 
           <div className="adm-grid">
             <div className="adm-panel">
-              <h2>AWS bill, last {days} days</h2>
+              <h2>
+                {awsShort
+                  ? `AWS bill, ${awsCovered} day${awsCovered === 1 ? '' : 's'} stored`
+                  : `AWS bill, last ${days} days`}
+              </h2>
               <div className="adm-stat">
                 {billed?.unavailable ? '—' : usdBig(billed?.total_usd)}
               </div>
               <p className="adm-muted" style={{ margin: '6px 0 0' }}>
-                Actual charges, per AWS
+                {awsShort
+                  ? `You asked for ${days} days; only ${awsCovered} are stored, so this is their total and not a ${days}-day figure. To backfill: python -m app.jobs.aws_cost_sync --days ${days}`
+                  : 'Actual charges, per AWS'}
               </p>
             </div>
             <div className="adm-panel">
