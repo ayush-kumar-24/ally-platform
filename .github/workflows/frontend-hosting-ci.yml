@@ -1,0 +1,56 @@
+name: Frontend Hosting CI
+
+# Checks the AWS hosting definition and the deploy workflow on pull requests.
+#
+# deploy-frontend.yml only runs on main, so without this a broken step in it
+# is first discovered by a production deploy. Everything here is read-only:
+# no AWS credentials, no secrets, nothing deployed.
+
+on:
+  pull_request:
+    paths:
+      - "infra/frontend-hosting/**"
+      - ".github/workflows/deploy-frontend.yml"
+      - ".github/workflows/frontend-hosting-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hosting-checks:
+    name: Hosting checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # The CloudFront Functions, run against the routes vercel.json handles.
+      - name: CloudFront function tests
+        run: node infra/frontend-hosting/test-functions.mjs
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: CloudFormation lint
+        run: |
+          pip install --quiet "cfn-lint==1.58.0"
+          cfn-lint infra/frontend-hosting/template.yaml
+
+      # actionlint also runs shellcheck over every `run:` block.
+      - name: Workflow lint
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color \
+            .github/workflows/deploy-frontend.yml \
+            .github/workflows/frontend-hosting-ci.yml
