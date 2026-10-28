@@ -45,7 +45,7 @@ from sqlalchemy import text
 
 from app.core.logger import logger
 from app.services.llm.telemetry import (
-    _CACHE_READ_MULTIPLIER, _PRICING, _MILLION,
+    _PRICING, _MILLION, cache_read_multiplier,
 )
 
 
@@ -349,10 +349,11 @@ class LLMSpendService:
                 tab["fully_priced"] = False
                 continue
             in_rate, out_rate = price
+            read_multiplier = cache_read_multiplier(str(r["model_id"]))
             tab["usd"] += (
                 Decimal(r["input_tokens"]) * in_rate
                 + Decimal(r["output_tokens"]) * out_rate
-                + Decimal(r["cache_read_tokens"]) * in_rate * _CACHE_READ_MULTIPLIER
+                + Decimal(r["cache_read_tokens"]) * in_rate * read_multiplier
             ) / _MILLION
 
         return sorted(
@@ -385,10 +386,13 @@ class LLMSpendService:
         saved = Decimal("0")
         if price is not None:
             in_rate, out_rate = price
+            # Per MODEL, not one global ratio: Anthropic charges a tenth of the
+            # input rate for a cache read, OpenAI half.
+            read_multiplier = cache_read_multiplier(model_id)
             cost = (
                 Decimal(r["input_tokens"]) * in_rate
                 + Decimal(r["output_tokens"]) * out_rate
-                + Decimal(r["cache_read_tokens"]) * in_rate * _CACHE_READ_MULTIPLIER
+                + Decimal(r["cache_read_tokens"]) * in_rate * read_multiplier
                 # The write premium is deliberately NOT added into `cost` here:
                 # it is already in the per-call estimated_cost_usd column, and
                 # this figure exists to be comparable with it.
@@ -398,7 +402,7 @@ class LLMSpendService:
             # caching work set out to produce.
             saved = (
                 Decimal(r["cache_read_tokens"]) * in_rate
-                * (Decimal("1") - _CACHE_READ_MULTIPLIER)
+                * (Decimal("1") - read_multiplier)
             ) / _MILLION
         return TaskSpend(
             provider=_vendor(str(r["provider"]), model_id),

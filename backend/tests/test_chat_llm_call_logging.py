@@ -114,12 +114,14 @@ def test_record_chat_llm_call_writes_error_row_on_failure():
 def test_record_chat_llm_call_unknown_model_gets_no_cost_estimate():
     session = FakeSession()
     record_chat_llm_call(
-        _ok_response(provider="openai", model="gpt-4o-mini"), founder_id=1, session_id=1,
+        _ok_response(provider="openai", model="gpt-5.4-nano"), founder_id=1, session_id=1,
         latency_ms=10, session_factory=lambda: session,
     )
-    # gpt-4o-mini isn't in the (Anthropic-only) pricing table -- estimate_cost
-    # returns None rather than guessing or raising. Confirms the fail-soft
-    # behaviour this function inherits from services.llm.telemetry.estimate_cost.
+    # gpt-5.4-nano has no published rate anyone has read, so it is not in the
+    # pricing table -- estimate_cost returns None rather than guessing or
+    # raising. Confirms the fail-soft behaviour this function inherits from
+    # services.llm.telemetry.estimate_cost. (gpt-4o-mini stood here until its
+    # rate was read off OpenAI's own pricing table on 2026-10-28.)
     assert session.added[0].estimated_cost_usd is None
 
 

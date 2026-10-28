@@ -208,11 +208,11 @@ def test_a_status_we_have_never_seen_counts_as_failed_not_successful(db):
 
 
 def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
-    """A rate for gpt-4o-mini was briefly taken off a comparison site and put in
-    the price map. It came back out: the panel is only worth trusting if every
-    number on it is real. So the money is reported as UNKNOWN -- which is what we
-    have -- and never as zero, which is a claim."""
-    _call(db, task="support_answer", model_id="gpt-4o-mini",
+    """gpt-5.4-nano is routed to by daily_quote_selection and has no published
+    rate anyone has read, so it stands in for the real case. (gpt-4o-mini used to
+    sit here, until its rate was read off OpenAI's own table.) The money is
+    reported as UNKNOWN -- what we have -- never as zero, which is a claim."""
+    _call(db, task="daily_quote_selection", model_id="gpt-5.4-nano",
           input_tokens=1_000_000, output_tokens=500)
 
     report = LLMSpendService(db).report(days=30)
@@ -224,7 +224,7 @@ def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
     assert row.calls == 1
     assert row.input_tokens == 1_000_000
     assert row.output_tokens == 500
-    assert any("gpt-4o-mini" in note for note in report.notes)
+    assert any("gpt-5.4-nano" in note for note in report.notes)
 
 
 def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
@@ -296,7 +296,7 @@ def test_a_provider_with_no_calls_gets_no_tab(db):
 
 
 def test_a_tab_with_an_unpriced_model_does_not_present_a_partial_total(db):
-    _call(db, provider="openai", model_id="gpt-4o-mini",
+    _call(db, provider="openai", model_id="gpt-5.4-nano",
           input_tokens=500_000, output_tokens=0)
 
     report = LLMSpendService(db).report(days=30)
@@ -437,3 +437,31 @@ def test_a_window_with_no_calls_still_returns_every_day(db):
 
     assert len(report.daily) == 7
     assert all(p.calls == 0 and p.estimated_usd == 0 for p in report.daily)
+
+
+# --- cache rates differ by provider -------------------------------------------
+
+def test_an_openai_cache_read_is_priced_at_its_own_rate(db):
+    """OpenAI's table lists cached input at $0.075 against $0.15 input -- HALF
+    the input rate, where Anthropic charges a tenth. One global 0.10 would have
+    understated a cached OpenAI prompt fivefold. It bites nothing today, since
+    OpenAI reports no cache tokens for our traffic, which is exactly why it
+    would have gone unnoticed."""
+    _call(db, provider="openai", model_id="gpt-4o-mini",
+          input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    # 1M cached tokens at half of $0.15.
+    assert row.estimated_usd == pytest.approx(0.075)
+    # And the saving is the other half, not nine tenths.
+    assert row.cache_saved_usd == pytest.approx(0.075)
+
+
+def test_an_anthropic_cache_read_keeps_the_tenth_rate(db):
+    _call(db, input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    assert row.estimated_usd == pytest.approx(0.2)      # 1M at a tenth of $2
+    assert row.cache_saved_usd == pytest.approx(1.8)    # nine tenths saved
