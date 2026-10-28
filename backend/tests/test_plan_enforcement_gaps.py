@@ -241,24 +241,17 @@ def test_replay_leaves_failures_for_the_next_run():
 # ── 4. usage metrics ────────────────────────────────────────────────────────
 
 
-def test_cost_estimation_scales_with_tokens():
-    from app.admin.usage_metrics import estimate_cost_usd
-    assert estimate_cost_usd(0) == 0.0
-    assert estimate_cost_usd(1_000) > 0
-    assert estimate_cost_usd(2_000) == pytest.approx(estimate_cost_usd(1_000) * 2)
-
-
-def test_cost_basis_is_configurable(monkeypatch):
-    from app.admin import usage_metrics
-    monkeypatch.setenv("ALLY_BLENDED_COST_PER_1K", "0.01")
-    assert usage_metrics.cost_per_1k() == 0.01
-    assert usage_metrics.estimate_cost_usd(1_000) == pytest.approx(0.01)
-
-
-def test_bad_cost_basis_falls_back_to_default(monkeypatch):
-    from app.admin import usage_metrics
-    monkeypatch.setenv("ALLY_BLENDED_COST_PER_1K", "not-a-number")
-    assert usage_metrics.cost_per_1k() == usage_metrics.DEFAULT_COST_PER_1K_USD
+# The three tests that stood here pinned a blended cost rate -- one price per
+# 1,000 tokens for every model, read from ALLY_BLENDED_COST_PER_1K -- including
+# that a bad value fell back to a default. That rate is gone, so they are gone
+# with it rather than being adapted to something they were not written for.
+#
+# Why it went: it priced every model the same with no input/output split, so it
+# disagreed with the AI spend page, which prices per model from published rates.
+# Two admin screens disagreeing about money is how people come to trust neither.
+# Cost per founder is now summed from the per-call estimate telemetry already
+# stores, so the codebase has ONE pricing implementation and this page is not a
+# second opinion. What replaced these tests lives in test_admin_usage_metrics.py.
 
 
 def test_usage_summary_reports_a_failed_read_instead_of_zero():
