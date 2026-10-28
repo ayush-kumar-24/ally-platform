@@ -36,19 +36,16 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5": (Decimal("5.00"), Decimal("25.00")),
     "claude-haiku-4-5": (Decimal("1.00"), Decimal("5.00")),
     "claude-haiku-4-5-20251001": (Decimal("1.00"), Decimal("5.00")),
-    # The OpenAI models this app routes to -- gpt-4o-mini and gpt-5.4-nano --
-    # are deliberately ABSENT.
-    #
-    # A rate for gpt-4o-mini was briefly added here from third-party pricing
-    # trackers and then removed: this map is read as a record of published list
-    # prices, and a figure taken off a comparison site is indistinguishable in it
-    # from one taken off the provider. The admin panel is only worth trusting if
-    # everything on it is real, so a price we cannot source does not go in --
-    # instead the model reports as UNPRICED, which is what we actually know.
-    #
-    # Unpriced is not free: `admin/llm_spend.py` carries a `priced` flag so the
-    # page can render "—" rather than "$0.00", and names the model in a note.
-    # To add them, take the rates from OpenAI's own pricing page.
+    # Read off OpenAI's own pricing table on 2026-10-28. A rate from third-party
+    # comparison sites was briefly here and removed first: this map is read as a
+    # record of PUBLISHED prices, and a figure off an aggregator is
+    # indistinguishable in it from one off the provider.
+    "gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")),
+    # gpt-5.4-nano (daily_quote_selection's routing row) stays ABSENT -- no
+    # published rate has been read for it, and a guess here would be
+    # indistinguishable from a sourced one. Unpriced is not free:
+    # `admin/llm_spend.py` carries a `priced` flag so the page renders "—"
+    # rather than "$0.00", and names the model in a note.
 }
 
 #: When every rate above was last checked against the provider's own pricing
@@ -80,6 +77,22 @@ _MILLION = Decimal("1000000")
 _CACHE_WRITE_MULTIPLIER = Decimal("1.25")
 _CACHE_READ_MULTIPLIER = Decimal("0.10")
 
+#: Cache-read multipliers that are NOT the Anthropic ratio above.
+#:
+#: Caught while adding gpt-4o-mini: OpenAI's table lists cached input at $0.075
+#: against $0.15 input -- HALF the input rate, where Anthropic charges a tenth.
+#: Applying 0.10 to every model would have understated a cached OpenAI prompt
+#: fivefold. It bites nothing today (OpenAI reports no cache tokens for our
+#: traffic), which is exactly why it would have gone unnoticed.
+_CACHE_READ_MULTIPLIER_BY_MODEL: dict[str, Decimal] = {
+    "gpt-4o-mini": Decimal("0.50"),
+}
+
+
+def cache_read_multiplier(model_id: str) -> Decimal:
+    """What a cached input token costs, as a fraction of the input rate."""
+    return _CACHE_READ_MULTIPLIER_BY_MODEL.get(model_id, _CACHE_READ_MULTIPLIER)
+
 
 def estimate_cost(
     model_id: str,
@@ -102,7 +115,8 @@ def estimate_cost(
     if cache_write_tokens:
         total += Decimal(cache_write_tokens) * in_rate * _CACHE_WRITE_MULTIPLIER
     if cache_read_tokens:
-        total += Decimal(cache_read_tokens) * in_rate * _CACHE_READ_MULTIPLIER
+        total += (Decimal(cache_read_tokens) * in_rate
+                  * cache_read_multiplier(model_id))
     return total / _MILLION
 
 
