@@ -193,6 +193,14 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
         "failed_calls": report.failed_calls,
         "failed_usd": report.failed_usd,
         "notes": report.notes,
+        # Oldest first, no gaps: a quiet day is present with zero rather than
+        # omitted, so a chart cannot draw a straight line across it and imply
+        # spending continued.
+        "daily": [
+            {"date": d.spend_date.isoformat() if d.spend_date else None,
+             "estimated_usd": d.estimated_usd, "calls": d.calls}
+            for d in report.daily
+        ],
         "by_task": [
             {"provider": t.provider,
              "task": t.task, "model_id": t.model_id, "calls": t.calls,

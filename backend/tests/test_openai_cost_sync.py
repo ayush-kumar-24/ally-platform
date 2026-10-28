@@ -219,3 +219,140 @@ def test_the_result_counts_days_not_rows(db):
     assert result.rows_written == 3
     assert result.days_covered == 2
     assert result.total_amount == Decimal("0.06")
+
+
+# --- rate limiting, which the first production run hit -------------------------
+#
+# The 14-day sync returned HTTP 429. Two causes, both mine: `end_time` was never
+# sent, so the page walk ran past the window asked for, and a 429 crashed the job
+# instead of waiting the Retry-After the server had already told us.
+
+import httpx
+
+from app.services.cost.openai_cost import (
+    MAX_RETRIES,
+    PAGE_SIZE,
+    HttpOpenAICostClient,
+    _epoch,
+)
+
+
+def _client(handler):
+    """A client wired to a fake transport, with sleeping recorded not done."""
+    slept: list[float] = []
+    c = HttpOpenAICostClient("sk-admin-test",
+                             transport=httpx.MockTransport(handler),
+                             sleep=slept.append)
+    return c, slept
+
+
+def test_the_window_is_bounded_by_end_time(db):
+    """Without end_time the endpoint decides where to stop and `has_more` stays
+    true to the present, so the walk runs far past the days asked for."""
+    seen: list[dict] = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={"data": [], "has_more": False})
+
+    client, _ = _client(handler)
+    client.daily_costs(start=date(2026, 9, 27), end=date(2026, 10, 11))
+
+    assert seen[0]["start_time"] == str(_epoch(date(2026, 9, 27)))
+    assert seen[0]["end_time"] == str(_epoch(date(2026, 10, 11)))
+    assert seen[0]["limit"] == str(PAGE_SIZE)
+
+
+def test_a_rate_limit_is_waited_out_rather_than_crashing_the_job():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, headers={"retry-after": "3"}, json={})
+        return httpx.Response(200, json={"data": [], "has_more": False})
+
+    client, slept = _client(handler)
+    client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 8))
+
+    assert calls["n"] == 2
+    # Retry-After is authoritative: guessing a backoff when the server has told
+    # us the number is how a retry storm starts.
+    assert slept[0] == 3.0
+
+
+def test_a_retry_after_header_is_capped(monkeypatch):
+    def handler(request):
+        if not handler.seen:
+            handler.seen = True
+            return httpx.Response(429, headers={"retry-after": "9999"}, json={})
+        return httpx.Response(200, json={"data": [], "has_more": False})
+    handler.seen = False
+
+    client, slept = _client(handler)
+    client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 8))
+
+    # A daily job can wait a minute. It cannot hold a scheduler slot for hours
+    # because a header said so.
+    assert slept[0] <= 60.0
+
+
+def test_a_persistent_rate_limit_fails_the_job_rather_than_storing_half():
+    def handler(request):
+        return httpx.Response(429, json={})
+
+    client, slept = _client(handler)
+
+    # Raising is correct: the job exits 1 and the scheduler reports it. A
+    # partial window written silently would look like a quiet fortnight.
+    with pytest.raises(httpx.HTTPStatusError):
+        client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 8))
+    assert len(slept) == MAX_RETRIES
+
+
+def test_a_server_error_is_retried_on_the_same_path():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(503, json={})
+        return httpx.Response(200, json={"data": [], "has_more": False})
+
+    client, _ = _client(handler)
+    client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 8))
+
+    assert calls["n"] == 2
+
+
+def test_a_bad_request_is_not_retried():
+    """A 400 will not fix itself, and retrying it four times with backoff turns a
+    clear failure into a slow one."""
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(400, json={"error": "bad parameter"})
+
+    client, _ = _client(handler)
+    with pytest.raises(httpx.HTTPStatusError):
+        client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 8))
+
+    assert calls["n"] == 1
+
+
+def test_pages_are_walked_with_a_pause_between_them():
+    pages = [
+        {"data": [], "has_more": True, "next_page": "p2"},
+        {"data": [], "has_more": False},
+    ]
+
+    def handler(request):
+        return httpx.Response(200, json=pages.pop(0))
+
+    client, slept = _client(handler)
+    client.daily_costs(start=date(2026, 10, 1), end=date(2026, 10, 15))
+
+    # One pause, between the two requests -- not before the first and not after
+    # the last.
+    assert len(slept) == 1

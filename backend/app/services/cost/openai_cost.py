@@ -24,6 +24,7 @@ those trailing digits.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -39,6 +40,27 @@ COSTS_URL = "https://api.openai.com/v1/organization/costs"
 #: How far back each run re-reads. Shorter than the AWS window because OpenAI
 #: restates less, and each extra week is another page round-trip.
 DEFAULT_WINDOW_DAYS = 14
+
+#: Buckets per request. Kept at the value the production run proved, rather
+#: than raised to shorten the walk: a larger page is a parameter nobody has
+#: tested against this endpoint, and a 400 would be a worse outcome than an
+#: extra request.
+PAGE_SIZE = 7
+
+#: Pause between pages. The endpoint's rate limit is low enough that a
+#: back-to-back page walk trips it unaided.
+PAGE_PAUSE_SECONDS = 1.0
+
+#: Retry budget for a rate limit or a transient upstream error.
+MAX_RETRIES = 4
+RETRY_BASE_SECONDS = 2.0
+RETRY_MAX_SECONDS = 60.0
+
+
+def _epoch(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day,
+                        tzinfo=timezone.utc).timestamp())
+
 
 #: Hard stop on pagination. At seven buckets a page a 90-day window is 13 pages;
 #: 40 leaves room and still bounds a server-side loop that kept handing back a
@@ -69,23 +91,71 @@ class HttpOpenAICostClient:
 
     Takes the admin key at construction so nothing else in the process has to
     hold it, and so a test can pass a fake without an environment variable.
+    `transport` and `sleep` exist for tests: the retry path is the part most
+    worth covering and cannot be exercised against the live endpoint.
     """
 
-    def __init__(self, api_key: str, *, timeout: float = 60.0) -> None:
+    def __init__(self, api_key: str, *, timeout: float = 60.0,
+                 transport=None, sleep=None) -> None:
         self._api_key = api_key
         self._timeout = timeout
+        self._transport = transport
+        self._sleep = sleep or time.sleep
+
+    def _get(self, client, params: dict) -> dict:
+        """One page, retrying a rate limit rather than crashing on it.
+
+        The first production run of the 14-day window hit HTTP 429. Before this,
+        `raise_for_status()` turned that into a failed job -- and discarded the
+        `Retry-After` header OpenAI sends saying exactly how long to wait.
+
+        5xx is retried on the same path: a daily job can afford to wait, and a
+        transient upstream error is not worth a day's missing figures.
+        """
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        delay = RETRY_BASE_SECONDS
+
+        for attempt in range(MAX_RETRIES + 1):
+            response = client.get(COSTS_URL, headers=headers, params=params)
+            if response.status_code != 429 and response.status_code < 500:
+                response.raise_for_status()
+                return response.json()
+
+            if attempt == MAX_RETRIES:
+                # Out of attempts: raise, so the job exits 1 and the scheduler
+                # reports it. A partial window written silently would look like
+                # a quiet fortnight.
+                response.raise_for_status()
+
+            # Retry-After is authoritative when present -- guessing a backoff
+            # when the server has told us the number is how a retry storm starts.
+            wait = delay
+            header = response.headers.get("retry-after")
+            if header:
+                try:
+                    wait = min(float(header), RETRY_MAX_SECONDS)
+                except ValueError:
+                    pass
+            logger.warning("openai cost: HTTP %s, retrying in %.1fs (attempt %s/%s)",
+                           response.status_code, wait, attempt + 1, MAX_RETRIES)
+            self._sleep(wait)
+            delay = min(delay * 2, RETRY_MAX_SECONDS)
+
+        raise AssertionError("unreachable")      # pragma: no cover
 
     def daily_costs(self, *, start: date, end: date) -> list[CostBucket]:
         import httpx
 
-        headers = {"Authorization": f"Bearer {self._api_key}"}
         params: dict = {
-            "start_time": int(datetime(start.year, start.month, start.day,
-                                       tzinfo=timezone.utc).timestamp()),
-            # `end_time` is honoured by the endpoint, but buckets past today
-            # simply come back empty, so the window is bounded by `start` plus
-            # the page walk rather than relying on it.
-            "limit": 7,
+            "start_time": _epoch(start),
+            # SENT, and it matters. Without it the endpoint decides where to
+            # stop and `has_more` stays true until it reaches the present, so
+            # the page walk runs far past the window asked for -- which is how a
+            # 14-day sync made enough requests to be rate limited. An earlier
+            # comment here argued end_time was unnecessary because future
+            # buckets come back empty. Empty buckets still cost a request.
+            "end_time": _epoch(end),
+            "limit": PAGE_SIZE,
             # Grouping by project keeps a second project visible instead of
             # silently folded into one total. Today the org has one ("Ally"), so
             # every row comes back unattributed -- but the day someone adds
@@ -94,17 +164,20 @@ class HttpOpenAICostClient:
         }
 
         out: list[CostBucket] = []
-        with httpx.Client(timeout=self._timeout) as client:
+        with httpx.Client(timeout=self._timeout,
+                          transport=self._transport) as client:
             for page in range(MAX_PAGES):
-                response = client.get(COSTS_URL, headers=headers, params=params)
-                response.raise_for_status()
-                body = response.json()
+                body = self._get(client, params)
                 out.extend(_parse(body))
 
                 cursor = body.get("next_page")
                 if not body.get("has_more") or not cursor:
                     break
                 params = {**params, "page": cursor}
+                # A beat between pages. The endpoint's limit is low enough that
+                # a back-to-back walk trips it on its own, and a daily job has
+                # no reason to be in a hurry.
+                self._sleep(PAGE_PAUSE_SECONDS)
             else:
                 logger.warning(
                     "openai cost: stopped after %s pages with more available; "
