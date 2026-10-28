@@ -153,7 +153,16 @@ def configure_logging() -> None:
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     # httpx logs every request's full URL at INFO -- query strings included
     # (OAuth codes, signed URLs). D-62.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    #
+    # `httpx2` is the same client under a different distribution name, pulled
+    # in transitively by starlette[full] and mcp. We never import it, but it
+    # ships its own `logging.getLogger("httpx2")` and logs the same full URLs
+    # at INFO, so silencing only "httpx" left the exact hole D-62 closes still
+    # open -- caught by test_log_redaction, which saw a share token in a log
+    # line this app never wrote. Any client in the tree gets the same
+    # treatment: the rule is about what reaches the log, not whose code it is.
+    for client_logger in ("httpx", "httpx2", "httpcore"):
+        logging.getLogger(client_logger).setLevel(logging.WARNING)
 
 
 logger = logging.getLogger("ally")
