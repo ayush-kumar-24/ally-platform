@@ -4,6 +4,11 @@ latency and estimated cost to `llm_call_log`.
 Writing the log must NEVER break the call it describes: on a logging error we
 swallow and continue. Pricing is reference data (a small per-model map), not the
 routing decision -- the task->model decision lives in the DB (see router.py).
+
+THE LOG'S OWN SESSION NEEDS AN IDENTITY. `llm_call_log` carries the
+founder-isolation policy (migration d91c6e4b72aa), and the row is written on a
+FRESH session which inherits no context from the request. See
+`apply_call_log_rls_context` for what that cost us before it existed.
 """
 
 from __future__ import annotations
@@ -120,6 +125,43 @@ def estimate_cost(
     return total / _MILLION
 
 
+def apply_call_log_rls_context(session, founder_uuid: str | None) -> None:
+    """Give the log's own session an identity the RLS policy will accept.
+
+    WHAT THIS FIXES. `llm_call_log` carries the founder-isolation policy
+    (d91c6e4b72aa), whose WITH CHECK is
+    `founder_id = get_founder_id() OR app.current_admin`. The row is written on
+    a fresh session, which carries no context at all, so on RDS -- where the
+    runtime role `ally_app` is subject to RLS -- a call with NO founder failed
+    that check and the insert was REFUSED. Not mis-attributed: refused. The
+    swallow-and-warn below then hid it, so the only trace was one warning line.
+    That silently cost us every row from:
+
+      * the nightly daily-quote sweep (one call per active founder per night),
+      * the help bot answering someone who is not signed in,
+      * any report rebuilt by the recovery sweep or an admin regeneration.
+
+    THE TRAP THIS ALSO CLOSES. Setting `founder_id` on the row without the
+    matching context is refused too -- `founder_id = get_founder_id()` is
+    `7 = NULL`, which is NULL, not true. So "just pass the founder id through"
+    looks like the fix for attribution and silently keeps dropping the row.
+    Both cases are pinned against the real policies in
+    tests/test_llm_call_log_rls_pg.py.
+
+    A founder we know gets their OWN context: least privilege, and it is what
+    makes that founder_id pass the check. System telemetry with no founder
+    takes the admin context, which is what `set_admin_rls_context` exists for
+    (see its docstring: a trusted server-initiated job with no founder identity
+    to carry).
+    """
+    from app.db.session import set_admin_rls_context, set_founder_rls_context
+
+    if founder_uuid:
+        set_founder_rls_context(session, str(founder_uuid))
+    else:
+        set_admin_rls_context(session)
+
+
 class LoggingLLMProvider(LLMProvider):
     """Decorator that records one llm_call_log row per generate() call.
 
@@ -227,9 +269,7 @@ class LoggingLLMProvider(LLMProvider):
         try:
             session = factory()
             try:
-                if self._founder_uuid:
-                    from app.db.session import set_founder_rls_context
-                    set_founder_rls_context(session, self._founder_uuid)
+                apply_call_log_rls_context(session, self._founder_uuid)
                 session.add(row)
                 session.commit()
                 return getattr(row, "call_id", None)

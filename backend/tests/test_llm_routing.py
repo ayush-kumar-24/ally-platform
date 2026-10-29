@@ -44,11 +44,17 @@ class _Result:
 
 
 class _FakeDB:
-    def __init__(self, row): self._row = row; self.added = []
+    """`info` and `in_transaction` are not decoration: every telemetry write
+    now sets an RLS context on its own session (the policy on llm_call_log
+    refuses a context-less insert), so a session double without them is one the
+    writer cannot use."""
+
+    def __init__(self, row): self._row = row; self.added = []; self.info = {}
     def execute(self, stmt): return _Result(self._row)
     def add(self, obj): self.added.append(obj)
     def commit(self): pass
     def close(self): pass
+    def in_transaction(self): return False
 
 
 class _Row:
@@ -133,15 +139,7 @@ def test_logging_failure_never_breaks_the_call():
 
 
 def test_reasoning_telemetry_applies_founder_rls_context():
-    class _RlsDB(_FakeDB):
-        def __init__(self):
-            super().__init__(None)
-            self.info = {}
-
-        def in_transaction(self):
-            return False
-
-    db = _RlsDB()
+    db = _FakeDB(None)
     founder_uuid = "11111111-1111-1111-1111-111111111111"
 
     resp = LLMResponse(

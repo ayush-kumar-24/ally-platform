@@ -25,7 +25,7 @@ from __future__ import annotations
 from app.api.v1.ally.execution.schemas import AIResponse
 from app.core.logger import logger
 from app.models.llm import LLMCallLog
-from app.services.llm.telemetry import estimate_cost
+from app.services.llm.telemetry import apply_call_log_rls_context, estimate_cost
 
 CHAT_TASK = "ally_chat"
 
@@ -75,9 +75,10 @@ def record_chat_llm_call(
     try:
         session = factory()
         try:
-            if founder_uuid:
-                from app.db.session import set_founder_rls_context
-                set_founder_rls_context(session, founder_uuid)
+            # Same identity rule as the reasoning-side writer, from the same
+            # function: without it the RLS policy on llm_call_log refuses the
+            # insert on any turn we cannot name a founder for.
+            apply_call_log_rls_context(session, founder_uuid)
             session.add(row)
             session.commit()
         finally:

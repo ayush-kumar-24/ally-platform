@@ -39,19 +39,22 @@ FOUNDER_UUID = "3f1c9a7e-6b24-4a51-9d0e-0c2b7a481f55"
 def _founders_row():
     """The per-founder table joins `founders`, so the join needs a row to find.
 
-    Two branches because the two databases are genuinely different, not to be
-    clever: a real database already has the table (with `user_id` NOT NULL and
-    a uuid, among forty other columns), while a scratch SQLite built for this
-    file has nothing. Creating it only when it is missing is the bargain
-    `_auth_users_table` in conftest strikes, for the same reason -- a test file
-    should not require a database only one machine can produce.
+    Two branches, chosen by DIALECT rather than by whether the table is there:
+    the real schema has `user_id` NOT NULL and a uuid among its forty columns,
+    and a scratch SQLite has whatever a previous run left behind. Branching on
+    "does the table exist" got that wrong the moment this fixture's own
+    minimal table existed -- it then tried the real schema's INSERT against it.
+
+    Creating the table when it is missing is the bargain `_auth_users_table` in
+    conftest strikes, for the same reason: a test file should not require a
+    database only one machine can produce.
     """
     from sqlalchemy import inspect, text
 
     from app.db.session import engine
 
     with engine.begin() as conn:
-        if inspect(conn).has_table("founders"):
+        if conn.dialect.name == "postgresql":
             conn.execute(
                 text("insert into founders"
                      " (founder_id, user_id, full_name, email, plan_type)"
@@ -61,22 +64,28 @@ def _founders_row():
                 {"fid": FOUNDER_ID, "uid": FOUNDER_UUID},
             )
             return
-        conn.execute(text("""
-            create table founders (
-                founder_id integer primary key,
-                full_name varchar(200),
-                email varchar(200),
-                plan_type varchar(20),
-                credits_balance integer
-            )
-        """))
-        conn.execute(
-            text("insert into founders"
-                 " (founder_id, full_name, email, plan_type, credits_balance)"
-                 " values (:fid, 'Usage Metrics Test',"
-                 "         'usage-metrics-test@example.com', 'free', 100)"),
+        if not inspect(conn).has_table("founders"):
+            conn.execute(text("""
+                create table founders (
+                    founder_id integer primary key,
+                    full_name varchar(200),
+                    email varchar(200),
+                    plan_type varchar(20),
+                    credits_balance integer
+                )
+            """))
+        exists = conn.execute(
+            text("select 1 from founders where founder_id = :fid"),
             {"fid": FOUNDER_ID},
-        )
+        ).scalar()
+        if not exists:
+            conn.execute(
+                text("insert into founders"
+                     " (founder_id, full_name, email, plan_type, credits_balance)"
+                     " values (:fid, 'Usage Metrics Test',"
+                     "         'usage-metrics-test@example.com', 'free', 100)"),
+                {"fid": FOUNDER_ID},
+            )
 
 
 @pytest.fixture

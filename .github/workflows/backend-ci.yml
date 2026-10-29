@@ -343,4 +343,5 @@ jobs:
           tests/test_share_lookup_pg.py
           tests/test_aws_marketplace_rls_pg.py
           tests/test_aws_marketplace_migration_pg.py
+          tests/test_llm_call_log_rls_pg.py
           tests/test_log_redaction.py
