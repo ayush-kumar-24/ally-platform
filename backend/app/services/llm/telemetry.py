@@ -197,6 +197,35 @@ class LoggingLLMProvider(LLMProvider):
     def name(self) -> str:  # pragma: no cover - passthrough
         return getattr(self._inner, "name", self._provider)
 
+    def with_founder(self, founder_id: int | None,
+                     founder_uuid: str | None) -> "LoggingLLMProvider":
+        """The same provider, logging its calls against one founder.
+
+        For a job that serves many founders from one provider. The nightly
+        quote sweep builds the provider ONCE on purpose -- constructing it per
+        founder means a routing query and an HTTP client per founder, four
+        dozen times for a sentence -- and so every row it wrote named nobody.
+        This keeps the single build and still says whose call it was.
+
+        BOTH IDS OR NEITHER. The uuid is not decoration: the RLS policy checks
+        `founder_id = get_founder_id()`, which resolves from the uuid, so an id
+        passed without it means the row is refused rather than stored
+        unattributed. See apply_call_log_rls_context.
+
+        The inner provider is SHARED, not copied: it holds the HTTP client and
+        is stateless per call.
+        """
+        return LoggingLLMProvider(
+            self._inner,
+            task=self._task,
+            provider=self._provider,
+            model_id=self._model_id,
+            founder_id=founder_id,
+            founder_uuid=founder_uuid,
+            session_id=self._session_id,
+            session_factory=self._session_factory,
+        )
+
     async def generate(self, request: LLMRequest) -> LLMResponse:
         start = time.perf_counter()
         try:

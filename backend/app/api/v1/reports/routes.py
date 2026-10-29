@@ -157,11 +157,19 @@ def _owned_report(db: Session, founder: Founder, report_id: int) -> FounderRepor
     return report
 
 
-def _report_narrator(db: Session):
+def _report_narrator(db: Session, founder_id: int | None = None):
     """LLM section narrator when REPORT_NARRATIVE_LLM is on and a provider is
     available; otherwise None (the generator defaults to the template). Each
     section still degrades to the template + records it, so quality is never
-    silently variable. Provider-build failure (no key/routing) => template."""
+    silently variable. Provider-build failure (no key/routing) => template.
+
+    `founder_id` is passed on to the telemetry so the seven calls a narrative
+    costs are logged against the founder whose report it is. Left optional
+    because provider_for_task can also resolve it from the session's founder
+    context -- but stating it is cheaper than depending on who happens to own
+    the session, which is how a report rebuilt by a server-side job came to be
+    logged against nobody.
+    """
     from app.core.config import settings
     if not settings.REPORT_NARRATIVE_LLM:
         return None
@@ -169,7 +177,8 @@ def _report_narrator(db: Session):
         from app.api.v1.reports.narrator import LLMSectionNarrator
         from app.services.llm import LLMTask, provider_for_task
         from app.services.llm.text import make_sync_text
-        provider = provider_for_task(db, LLMTask.REPORT_NARRATIVE)
+        provider = provider_for_task(db, LLMTask.REPORT_NARRATIVE,
+                                     founder_id=founder_id)
         # Two budgets, because two different jobs. 400 is right for one
         # section of prose. The Founder-DNA summariser returns a JSON object
         # covering every dimension the founder answered -- a dozen or more --
@@ -214,7 +223,9 @@ def _build_narrative(db: Session, report: FounderReport):
     distress = None
     if report.distress_acknowledged_first or report.session_state_at_generation == "high_distress":
         distress = reports_repository.distress_protocol_text(db)
-    narrative = ReportNarrativeGenerator(narrator=_report_narrator(db)).generate(
+    narrative = ReportNarrativeGenerator(
+        narrator=_report_narrator(db, report.founder_id)
+    ).generate(
         payload, session_framing=framing, distress_protocol=distress,
     )
 

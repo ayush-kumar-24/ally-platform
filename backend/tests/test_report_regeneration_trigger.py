@@ -117,3 +117,50 @@ def test_founder_with_completed_session_is_found_and_dispatched(founder_id, monk
         assert result["session_id"] == session_id
     finally:
         db.close()
+
+
+# --- whose identity the work runs under --------------------------------------
+
+def test_the_pipeline_runs_as_the_founder_not_as_the_admin(founder_id, monkeypatch):
+    """This runs on the ADMIN's request session, whose founder context is the
+    ADMIN's own uuid. provider_for_task reads the founder a model call belongs
+    to from that context, so every call a regenerated report made was logged
+    against the admin who pressed the button -- a wrong name on the row, which
+    is worse than no name.
+    """
+    from app.db.session import set_founder_rls_context
+
+    admin_uuid = str(uuid4())
+    db = SessionLocal()
+    try:
+        session_id = db.execute(text(
+            "insert into sessions (founder_id, status) "
+            "values (:f, 'completed') returning session_id"
+        ), {"f": founder_id}).scalar()
+        founder_uuid = db.execute(text(
+            "select user_id from founders where founder_id = :f"
+        ), {"f": founder_id}).scalar()
+        db.commit()
+
+        # The admin's own identity, as get_founder_record leaves it.
+        set_founder_rls_context(db, admin_uuid)
+
+        seen = []
+
+        class _StubService:
+            async def analyze_session(self, founder, sid, *, force=False):
+                seen.append(db.info.get("current_founder_uuid"))
+                return None
+
+        import app.api.v1.reasoning.trigger as trigger_module
+        monkeypatch.setattr(trigger_module, "build_reasoning_service",
+                            lambda db: _StubService())
+
+        regenerate_report_for_founder(db, founder_id)
+
+        assert seen == [str(founder_uuid)]
+        # And handed back, because the admin's request goes on using this
+        # session after the regeneration returns.
+        assert db.info.get("current_founder_uuid") == admin_uuid
+    finally:
+        db.close()

@@ -10,6 +10,7 @@ bug.
 from __future__ import annotations
 
 from datetime import date
+from uuid import uuid4
 
 import pytest
 
@@ -230,3 +231,119 @@ def test_the_description_carries_situation_not_identity():
 
 def test_an_empty_profile_still_describes_something():
     assert FounderContext(founder_id=1).describe()
+
+
+# --- the nightly sweep -------------------------------------------------------
+#
+# `assign_daily_quotes` had no test at all, which is how its model call came to
+# be logged against nobody: the sweep builds ONE provider for every founder (a
+# routing query and an HTTP client per founder is four dozen of each for a
+# sentence), so there was no founder on it to log.
+
+class _Inner:
+    """Stands in for the vendor adapter. These tests are about which founder
+    the call is attributed to, not about the call."""
+
+    name = "fake"
+
+    async def generate(self, request):  # pragma: no cover - never reached here
+        raise AssertionError("model_pick is patched in these tests")
+
+
+def _logging_provider():
+    from app.services.llm.telemetry import LoggingLLMProvider
+
+    return LoggingLLMProvider(
+        _Inner(), task="daily_quote_selection", provider="openai",
+        model_id="gpt-4o-mini",
+    )
+
+
+@pytest.fixture
+def sweep_db():
+    """A real session plus two founders to sweep, removed afterwards."""
+    from sqlalchemy import text as sql
+
+    from app.db.session import SessionLocal
+
+    session = SessionLocal()
+    made: list[int] = []
+
+    def founder() -> tuple[int, str]:
+        uid = str(uuid4())
+        session.execute(sql("insert into auth.users (id, email) values (:u, :e)"),
+                        {"u": uid, "e": f"{uid[:8]}@quotes.test"})
+        fid = session.execute(
+            sql("insert into founders (user_id, full_name, email, plan_type) "
+                "values (cast(:u as uuid), 'Quote Sweep', :e, 'free') "
+                "returning founder_id"),
+            {"u": uid, "e": f"{uid[:8]}@quotes.test"},
+        ).scalar_one()
+        session.commit()
+        made.append(fid)
+        return fid, uid
+
+    yield session, founder
+
+    for fid in made:
+        session.execute(sql("delete from founder_daily_quotes where founder_id = :f"),
+                        {"f": fid})
+        session.execute(sql("delete from founders where founder_id = :f"), {"f": fid})
+    session.commit()
+    session.close()
+
+
+def test_the_sweep_names_the_founder_on_each_model_call(sweep_db, monkeypatch):
+    """THE POINT. One provider, but every call carries the founder it was made
+    for -- id AND uuid, because the RLS policy on llm_call_log resolves the
+    founder from the uuid and refuses a row that carries only the id."""
+    from app.quotes import jobs
+
+    session, make_founder = sweep_db
+    a_fid, a_uuid = make_founder()
+    b_fid, b_uuid = make_founder()
+
+    handed: list = []
+    monkeypatch.setattr(jobs.settings, "DAILY_QUOTES_LLM", True)
+    monkeypatch.setattr(jobs, "provider_for_task", lambda *a, **k: _logging_provider())
+    # Returning None sends each founder down the deterministic fallback, so the
+    # sweep completes without a model call actually being made.
+    monkeypatch.setattr(jobs, "model_pick",
+                        lambda provider, *a, **k: handed.append(provider) or None)
+
+    jobs.assign_daily_quotes(session)
+
+    named = {(p._founder_id, p._founder_uuid) for p in handed}
+    assert (a_fid, str(a_uuid)) in named
+    assert (b_fid, str(b_uuid)) in named
+
+
+def test_the_sweep_shares_one_provider_across_founders(sweep_db, monkeypatch):
+    """The reason the founder is attached per call rather than per provider: a
+    provider built per founder costs a routing query and an HTTP client each
+    time, which is what the single build exists to avoid."""
+    from app.quotes import jobs
+
+    session, make_founder = sweep_db
+    make_founder()
+    make_founder()
+
+    builds = []
+    handed = []
+
+    def _build(*a, **k):
+        builds.append(1)
+        return _logging_provider()
+
+    monkeypatch.setattr(jobs.settings, "DAILY_QUOTES_LLM", True)
+    monkeypatch.setattr(jobs, "provider_for_task", _build)
+    monkeypatch.setattr(jobs, "model_pick",
+                        lambda provider, *a, **k: handed.append(provider) or None)
+
+    jobs.assign_daily_quotes(session)
+
+    assert len(builds) == 1
+    assert len(handed) >= 2
+    # Each founder got their own wrapper, all sharing the one vendor client.
+    assert len({id(p) for p in handed}) == len(handed)
+    assert len({id(p._inner) for p in handed}) == 1
