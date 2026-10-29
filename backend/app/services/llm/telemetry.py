@@ -60,6 +60,10 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
 #: wrong. Update it in the same commit as any rate change -- a date that no
 #: longer matches the rates is worse than no date.
 #:
+#: The audio rate in `_AUDIO_PRICING` carries its own read date in its comment,
+#: as gpt-4o-mini does: both were read after this date, and moving this one
+#: would claim the Anthropic rates had been re-checked when they had not.
+#:
 #: Verified 2026-10-26 against platform.claude.com/docs/en/about-claude/pricing:
 #: Sonnet 5 $2/$10 (corrected from $3/$15), Haiku 4.5 $1/$5, cache writes 1.25x
 #: and cache hits 0.10x of base input, both matching the multipliers below.
@@ -71,15 +75,17 @@ PRICES_CHECKED_ON = "2026-10-26"
 #: cannot sit in `_PRICING` without the dollars-per-million arithmetic above
 #: quietly applying to it.
 #:
-#: EMPTY ON PURPOSE. No rate has been read off OpenAI's own pricing page for
-#: whisper-1 yet, and a figure taken from a search result or a comparison site
-#: is indistinguishable in this map from one taken from the provider -- which
-#: is the mistake that put a wrong Sonnet rate in here for weeks. Unpriced is
-#: not free: the call is recorded with its duration, and the panel shows the
-#: minutes with the cost column as "not priced" rather than "$0.00". Add the
-#: rate here, with PRICES_CHECKED_ON updated, and every recorded call becomes
-#: costable -- the durations are already stored.
-_AUDIO_PRICING: dict[str, Decimal] = {}
+#: Read off OpenAI's own pricing page (developers.openai.com/api/docs/pricing)
+#: on 2026-10-29: "Whisper | Transcription | $0.006 / minute". Same rule as the
+#: token rates above -- the provider's own page, never a comparison site.
+#:
+#: A model with no entry stays absent rather than being guessed at. Unpriced is
+#: not free: the call is still recorded with its duration, and the panel shows
+#: the minutes with the cost as "not priced" rather than "$0.00", so adding a
+#: rate later prices every call already stored.
+_AUDIO_PRICING: dict[str, Decimal] = {
+    "whisper-1": Decimal("0.006"),
+}
 
 _MILLION = Decimal("1000000")
 _SECONDS_PER_MINUTE = Decimal("60")
@@ -140,6 +146,16 @@ def estimate_cost(
         total += (Decimal(cache_read_tokens) * in_rate
                   * cache_read_multiplier(model_id))
     return total / _MILLION
+
+
+def audio_rate_per_minute(model_id: str) -> Decimal | None:
+    """The published per-minute rate for a transcription model, or None.
+
+    Exposed because the spend page needs to tell "no rate on file" apart from
+    "no duration recorded" -- `estimate_audio_cost` returns None for both, and
+    they are different things to say on screen.
+    """
+    return _AUDIO_PRICING.get(model_id)
 
 
 def estimate_audio_cost(model_id: str, seconds: float | None) -> Decimal | None:

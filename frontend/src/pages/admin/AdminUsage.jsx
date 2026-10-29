@@ -250,14 +250,13 @@ export default function AdminUsage() {
             </table>
           </div>
         )}
-        {/* Said once, here, rather than repeated as a dash down the column:
-            the reason is one global fact about a missing rate, not something
-            about any of these founders. */}
+        {/* Said once, here, rather than left for a reader to work out from a
+            column that mixes two units. */}
         {top.some(u => u.voice_calls > 0) && (
           <p className="adm-muted" style={{ margin: '10px 0 0' }}>
-            Voice is billed per minute of audio, and no published per-minute
-            rate is on file yet — those minutes are counted but not priced, so
-            a founder who used voice shows no cost figure.
+            Voice is billed per minute of audio rather than by tokens, so those
+            clips are counted in the Voice column and their cost is included in
+            “Cost to serve” — but they add no tokens.
           </p>
         )}
       </div>
