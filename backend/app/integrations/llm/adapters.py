@@ -104,12 +104,66 @@ class OpenAIAdapter(RequestAdapter):
         choice = data["choices"][0]
         text = choice["message"].get("content") or ""
         usage = data.get("usage", {})
+        prompt, cached = _openai_prompt_split(usage)
         token_usage = TokenUsage(
-            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            prompt_tokens=prompt,
             completion_tokens=int(usage.get("completion_tokens", 0)),
             total_tokens=int(usage.get("total_tokens", 0)),
+            cache_read_tokens=cached,
+            # OpenAI has no cache-WRITE concept: caching here is automatic and
+            # carries no store premium, so there is nothing to record. None,
+            # not 0, because 0 would say a store happened and was free.
+            cache_write_tokens=None,
         )
         return text, token_usage, choice.get("finish_reason")
+
+
+def _openai_prompt_split(usage: dict) -> tuple[int, int | None]:
+    """OpenAI's prompt token count, split into (uncached remainder, cached).
+
+    THE TWO VENDORS MEAN OPPOSITE THINGS BY THEIR PROMPT COUNT, and this
+    codebase stores one of them:
+
+      * Anthropic reports `input_tokens` EXCLUDING cached text, and reports the
+        cached part separately. `llm_call_log.input_tokens` is documented as
+        that uncached remainder, and `estimate_cost` adds the cached tokens on
+        top at their own rate.
+      * OpenAI reports `prompt_tokens` INCLUDING cached text, with
+        `prompt_tokens_details.cached_tokens` naming the part of it that was
+        cached (their own example: prompt_tokens 2006, cached_tokens 1920).
+
+    So storing OpenAI's numbers as they arrive would count the cached tokens
+    TWICE -- once inside `input_tokens` at the full rate, once as a cache read
+    at the cached rate -- and overstate every cached chat turn. Subtracting
+    here means the stored columns mean the same thing whoever answered, which
+    is what lets one spend page add them up.
+
+    Caching on OpenAI is automatic (no flag to send) above a 1,024-token
+    prompt, so these numbers can be arriving today on long chat turns and this
+    adapter has simply never looked.
+    """
+    prompt = int(usage.get("prompt_tokens", 0) or 0)
+    details = usage.get("prompt_tokens_details") or {}
+    cached = _int_or_none(details.get("cached_tokens"))
+
+    if cached is None:
+        return prompt, None          # not reported at all -- say nothing
+    if cached == 0:
+        return prompt, 0             # reported, and nothing was cached
+    if 0 < cached <= prompt:
+        return prompt - cached, cached
+
+    # Cached exceeds the prompt it is supposed to be part of. The assumption
+    # above does not hold for whatever answered, and guessing which way to
+    # read it would put a wrong number in the money column -- so record the
+    # prompt as given, say nothing about caching, and make the surprise
+    # visible.
+    logger.warning(
+        "openai usage: cached_tokens (%s) exceeds prompt_tokens (%s); "
+        "recording the prompt as reported and no cache figure",
+        cached, prompt,
+    )
+    return prompt, None
 
 
 class ClaudeAdapter(RequestAdapter):
