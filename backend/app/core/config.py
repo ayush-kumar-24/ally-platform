@@ -654,6 +654,27 @@ class Settings(BaseSettings):
     def email_enabled(self) -> bool:
         return bool(self.EMAIL_HOST)
 
+    # --- Meta Conversions API (server-side ad conversions) ---
+    # OFF by default and OFF until all three are set. Even when on, an event
+    # is only sent for a founder whose latest cookie choice allowed MARKETING
+    # -- see app/integrations/meta_capi.py for the full rule and why this
+    # lives server-side instead of a pixel inside the dashboard. Turning it on
+    # also needs the Privacy Policy updated first (it currently says personal
+    # data is not used for targeted advertising).
+    META_CAPI_ENABLED: bool = False
+    #: The website dataset/pixel id, "GoXL Ally Website" -- public, not a secret.
+    META_PIXEL_ID: str = ""
+    #: Events Manager -> Settings -> Conversions API -> Generate access token.
+    #: A secret: set it in the deploy environment, never in the repo.
+    META_CAPI_ACCESS_TOKEN: str = ""
+    #: Events Manager "Test events" code, to see events live while testing.
+    #: Leave empty in production.
+    META_CAPI_TEST_EVENT_CODE: str = ""
+
+    @property
+    def meta_capi_enabled(self) -> bool:
+        return bool(self.META_CAPI_ENABLED and self.META_PIXEL_ID and self.META_CAPI_ACCESS_TOKEN)
+
     # Admin Panel Phase 3: who gets paged when the health check turns red.
     # Comma-separated, same shape as CORS_ORIGINS below -- deliberately not
     # GOXL_ADMIN_PANEL_USERS (panel *access* and *who gets alerted* are

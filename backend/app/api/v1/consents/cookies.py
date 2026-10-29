@@ -25,16 +25,21 @@ question it is ever asked.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import client_ip, get_founder_record
 from app.db.session import get_db
+from app.integrations import meta_capi
 from app.models import Founder
 from app.models.schema import CookiePreferences
+
+#: A banner answered within this long of the founder row being created is the
+#: signup's own banner, so it may report that signup to Meta (see below).
+_SIGNUP_WINDOW = timedelta(minutes=30)
 
 router = APIRouter(prefix="/cookie-preferences", tags=["consents"])
 
@@ -72,6 +77,7 @@ class CookieChoiceRead(BaseModel):
 @router.post("", response_model=CookieChoiceRead, status_code=status.HTTP_201_CREATED)
 async def record_cookie_choice(
     payload: CookieChoice,
+    request: Request,
     founder: Founder = Depends(get_founder_record),
     db: Session = Depends(get_db),
     ip: str | None = Depends(client_ip),
@@ -102,6 +108,25 @@ async def record_cookie_choice(
     db.add(row)
     db.commit()
     db.refresh(row)
+
+    # The signup's own banner usually reaches us a moment AFTER /auth/session,
+    # so that route found no marketing choice yet. If this is a brand-new
+    # founder who has just allowed marketing, report the signup now; the
+    # shared event id means Meta keeps one even if both routes sent it.
+    # Off unless META_CAPI_* is configured. Never raises.
+    created_at = founder.created_at
+    if row.marketing and created_at is not None:
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - created_at <= _SIGNUP_WINDOW:
+            meta_capi.send_event(
+                db, "CompleteRegistration",
+                event_id=meta_capi.signup_event_id(founder.founder_id),
+                founder_id=founder.founder_id, email=founder.email,
+                client_ip=ip, user_agent=request.headers.get("user-agent"),
+                fbp=request.cookies.get("_fbp"), fbc=request.cookies.get("_fbc"),
+                source_path="/guided/login",
+            )
     return row
 
 

@@ -159,7 +159,15 @@ async function exchangeForBackendSession(supabaseToken, { forMarketplaceLink = f
   // profile to sign into; the caller must show the waitlist state instead of
   // calling finishSignIn, which would otherwise fetch a /profile that is not
   // there.
-  return { ...result.founder, waitlisted: Boolean(result.waitlisted) };
+  // `provisioned`: true only when THIS call created the founder row -- a
+  // genuine first signup (backend schemas/auth.py SessionResponse). Carried
+  // through so the sign-in screen can tell a signup from a login for
+  // analytics; the OTP step alone cannot, since forgot-password uses it too.
+  return {
+    ...result.founder,
+    waitlisted: Boolean(result.waitlisted),
+    provisioned: Boolean(result.provisioned),
+  };
 }
 
 /**

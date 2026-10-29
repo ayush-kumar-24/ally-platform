@@ -48,6 +48,11 @@ jobs:
           # 404'd on a deploy marked SUCCESS and the first ten minutes went on
           # "is it deployed?" rather than on the cause.
           VITE_BUILD_SHA: ${{ github.sha }}
+          # GA4 "GoXL Ally Website" -- the same property as www.goxlally.ai, so
+          # one funnel runs from landing page to purchase. A public id, not a
+          # secret. Loads only after a founder allows analytics in the cookie
+          # banner (utils/cookieUtils.js); no ad tag is loaded either way.
+          VITE_GA_MEASUREMENT_ID: G-MTF6ZR0ZKT
 
       # 5. Configure AWS credentials
       - name: Configure AWS credentials

@@ -30,6 +30,7 @@ from typing import Any
 
 from app.core.logger import error_fields, logger
 from app.coupons.service import CouponService
+from app.integrations import meta_capi
 from app.credits.service import CreditService
 from app.payments.errors import (
     InvalidCheckoutCallbackError,
@@ -406,8 +407,36 @@ class PaymentService:
         logger.info("payments: plan granted from a captured payment",
                     extra={"founder_id": payment.founder_id, "payment_id": payment.payment_id,
                           "plan": tier.value})
+
+        # Report the purchase to Meta for ad optimisation. Placed after the
+        # grant and the idempotency check above, so it runs once per captured
+        # payment whichever caller got here first; the event id is the payment
+        # id, so Meta drops a duplicate anyway. Off unless META_CAPI_* is set,
+        # and only for a founder who allowed marketing. Never raises.
+        self._report_purchase(payment, tier)
+
         return WebhookResult(outcome=WebhookOutcome.CAPTURED, payment_id=payment.payment_id,
                              founder_id=payment.founder_id, plan=tier.value, granted_at=now)
+
+    def _report_purchase(self, payment, tier: PlanTier) -> None:
+        try:
+            if not meta_capi.settings.meta_capi_enabled:
+                return
+            from app.models import Founder  # local: keeps this module's import graph unchanged
+            db = self.repository.db
+            founder = db.get(Founder, payment.founder_id)
+            meta_capi.send_event(
+                db, "Purchase",
+                event_id=f"purchase-{payment.payment_id}",
+                founder_id=payment.founder_id,
+                email=getattr(founder, "email", None),
+                value_inr=float(payment.amount_inr or 0),
+                content_name=tier.value,
+                source_path="/app/billing",
+            )
+        except Exception as exc:  # noqa: BLE001 -- ad reporting must never touch a grant
+            logger.warning("payments: could not report purchase to Meta",
+                           extra={"payment_id": payment.payment_id, **error_fields(exc)})
 
     def _handle_failed(self, entity: dict[str, Any]) -> WebhookResult:
         gateway_order_id = entity.get("order_id")

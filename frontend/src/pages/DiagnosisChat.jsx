@@ -14,6 +14,7 @@ import FeedbackPrompt from '../components/FeedbackPrompt';
 import LiveKnowledgeGraph from '../components/LiveKnowledgeGraph';
 import { FEEDBACK } from '../services/feedback';
 import { clearDraft, DRAFT, readDraft, writeDraft } from '../services/drafts';
+import { track } from '../utils/track';
 
 /* There was a filter bar here: All / Revenue / Strategy / Team / Operations /
    Finance / Market. It filtered nothing -- the click handler set state nothing
@@ -246,6 +247,9 @@ export default function DiagnosisChat() {
       // no report would ever arrive.
       if (state.complete) {
         setDone(true);
+        // The answer that finished it -- the live moment, once. The resume
+        // paths below also set done, but for a diagnosis completed earlier.
+        track('diagnosis_complete');
         setMessages(prev => [...prev, {
           role: 'ally', time: clock(),
           text: 'That completes your diagnosis. I am building your report now.',

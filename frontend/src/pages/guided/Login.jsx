@@ -21,6 +21,7 @@ import AuthTransition from '../../components/AuthTransition';
 import { CURRENT_VERSIONS, flushPendingConsent, recordConsent, savePendingConsent } from '../../services/consents';
 import { sendEmailOtp, signInWithPassword, startDevSession, verifyOtpAndSetPassword } from '../../services/auth';
 import { get } from '../../services/api';
+import { track } from '../../utils/track';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from '../../services/supabaseConfig';
 import { CHAT_FIRST_HOME, resolveLandingPath } from '../../services/journey';
 import { firstSafe } from '../../utils/looksLikeToken';
@@ -186,6 +187,10 @@ export default function Login() {
    * session existed, then play the transition into the app.
    */
   const finishSignIn = async (founder) => {
+    // GA4 only, and only with analytics consent (utils/track.js). A real first
+    // signup is known exactly from `provisioned`; everything else is a login.
+    track(founder?.provisioned ? 'sign_up' : 'login', { method: 'email' });
+
     let profile = null;
     try {
       profile = await get('/profile');
