@@ -25,12 +25,12 @@ const SECTIONS = [
   {
     id: 'how-we-use',
     title: '4. How We Use Your Data',
-    content: `Your data is used to: (a) create and maintain your account; (b) generate your Founder DNA Report and Business DNA analysis; (c) personalise AI-generated recommendations and action plans; (d) provide customer support and respond to your queries; (e) improve the accuracy and reliability of our AI models using anonymised data; (f) send transactional emails related to your account and reports; (g) comply with legal obligations, including data preservation requirements. We do not use your personal data for targeted advertising.`,
+    content: `Your data is used to: (a) create and maintain your account; (b) generate your Founder DNA Report and Business DNA analysis; (c) personalise AI-generated recommendations and action plans; (d) provide customer support and respond to your queries; (e) improve the accuracy and reliability of our AI models using anonymised data; (f) send transactional emails related to your account and reports; (g) comply with legal obligations, including data preservation requirements; (h) only if you allow Marketing & Advertising cookies, measure which of our advertisements bring people to Ally, as described in Section 5(c). We never use your diagnosis answers, reports, conversations with Ally or business details for advertising.`,
   },
   {
     id: 'sharing',
     title: '5. Data Sharing & Disclosure',
-    content: `We do not sell or rent your personal data. We may share data with: (a) Cloud Infrastructure and Service Providers — to host and run the platform, bound by data processing agreements. These are: Amazon Web Services (hosting and database, Mumbai region), Supabase (sign-in), Razorpay (payments), our email delivery provider, and an error-monitoring service. A current list is available on request; (b) AI Processing Services — the answers you give Ally, and the content of your conversations with it, are sent to third-party large language model providers so that Ally can respond. These providers are located OUTSIDE India, primarily in the United States, so this involves a cross-border transfer of your data. They process it only to generate a response for you, under contractual terms that prohibit using it to train their models. Your data is stored in India; this processing step is the exception, and we are naming it here rather than leaving it implied; (c) Analytics Providers — pseudonymised usage data for platform improvements; (d) Legal Authorities — where required by law, court order, or government authority. In all cases, we share the minimum data necessary and ensure adequate contractual protections are in place.`,
+    content: `We do not sell or rent your personal data. We may share data with: (a) Cloud Infrastructure and Service Providers — to host and run the platform, bound by data processing agreements. These are: Amazon Web Services (hosting and database, Mumbai region), Supabase (sign-in), Razorpay (payments), our email delivery provider, and an error-monitoring service. A current list is available on request; (b) AI Processing Services — the answers you give Ally, and the content of your conversations with it, are sent to third-party large language model providers so that Ally can respond. These providers are located OUTSIDE India, primarily in the United States, so this involves a cross-border transfer of your data. They process it only to generate a response for you, under contractual terms that prohibit using it to train their models. Your data is stored in India; this processing step is the exception, and we are naming it here rather than leaving it implied; (c) Analytics and Advertising Measurement — only with your consent, and never your diagnosis answers, reports, conversations or business details. If you allow Analytics cookies, Google Analytics (Google LLC) receives pseudonymised usage events, such as that you started a diagnosis or bought a plan and the plan's price, to help us improve the Platform. If you allow Marketing & Advertising cookies, our server sends Meta Platforms (Facebook and Instagram) two events: that you created an account, and that you bought a plan together with its price. Each event carries a one-way hashed (SHA-256) copy of your email address and a hashed account reference, so that Meta can match it to an advertisement you may have seen; no advertising script runs inside the Platform. You can withdraw either consent at any time from cookie preferences, and we stop sending from that moment; (d) Legal Authorities — where required by law, court order, or government authority. In all cases, we share the minimum data necessary and ensure adequate contractual protections are in place.`,
   },
   {
     id: 'retention',
@@ -54,7 +54,7 @@ If a personal data breach affects your data, we will inform the Data Protection 
   {
     id: 'cookies',
     title: '9. Cookies & Tracking',
-    content: `We use cookies and similar technologies to operate the Platform and, with your consent, to analyse usage patterns. Essential cookies are required for Platform functionality and cannot be disabled. Optional analytics and marketing cookies are only set with your explicit consent via our cookie preference centre. You can update your cookie preferences at any time through the cookie banner. For full details, see our Cookie Notice within the Platform.`,
+    content: `We use cookies and similar technologies to operate the Platform and, with your consent, to analyse usage patterns. Essential cookies are required for Platform functionality and cannot be disabled. Optional analytics and marketing cookies are only set with your explicit consent via our cookie preference centre. Inside the Platform, Marketing & Advertising consent permits only the server-side signup and purchase measurement described in Section 5(c); no advertising tag or pixel is loaded in the Platform. You can update your cookie preferences at any time through the cookie banner. For full details, see our Cookie Notice within the Platform.`,
   },
   {
     id: 'grievance',
@@ -117,11 +117,11 @@ export default function PrivacyPolicy() {
           <div className="legal-meta-row">
             <span className="legal-meta-item">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-              Effective: 6 October 2026
+              Effective: 5 November 2026
             </span>
             <span className="legal-meta-item">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M9 12h6m-3-3v6"/><circle cx="12" cy="12" r="9"/></svg>
-              Version 1.1
+              Version 1.2
             </span>
             <span className="legal-meta-item">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>

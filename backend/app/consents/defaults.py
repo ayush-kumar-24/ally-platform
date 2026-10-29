@@ -10,4 +10,6 @@ Keep these in lockstep with the frontend's `CURRENT_VERSIONS` in
 """
 
 CURRENT_TERMS_VERSION = "1.1"
-CURRENT_PRIVACY_VERSION = "1.1"
+#: 1.2 (effective 5 Nov 2026): adds consented analytics events and server-side
+#: Meta signup/purchase measurement (Section 5(c)). Re-prompts existing founders.
+CURRENT_PRIVACY_VERSION = "1.2"
