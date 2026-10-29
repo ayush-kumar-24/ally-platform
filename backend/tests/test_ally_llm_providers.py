@@ -347,3 +347,82 @@ def test_build_failover_execution_offline_defaults_to_mock():
     svc = build_failover_execution(LLMSettings(env={}))     # no keys -> chain is [mock]
     ai = svc.execute(AIRequest(prompt=_prompt()))
     assert ai.ok and not ai.is_empty
+
+
+# --- prompt-cache counters on the chat path ----------------------------------
+#
+# The chat adapter does not ASK for caching yet. Reading the counters back is
+# the half that has to come first: with a cache in play Anthropic reports
+# `input_tokens` as the UNCACHED REMAINDER, so a chat turn would start
+# reporting a prompt a fraction of its real size with the missing part
+# recorded nowhere -- indistinguishable, in our own telemetry, from founders
+# suddenly sending shorter messages.
+
+def test_claude_reads_cache_counters_back_when_the_provider_reports_them():
+    def handler(request):
+        return httpx.Response(200, json={
+            "content": [{"type": "text", "text": "Cached answer."}],
+            "usage": {
+                "input_tokens": 120,              # the uncached remainder ONLY
+                "output_tokens": 40,
+                "cache_read_input_tokens": 1800,
+                "cache_creation_input_tokens": 0,
+            },
+            "stop_reason": "end_turn",
+        })
+
+    usage = provider_with(handler, cls=ClaudeProvider).generate(req()).token_usage
+
+    assert usage.cache_read_tokens == 1800
+    assert usage.cache_write_tokens == 0
+    # The whole prompt was 1,920 tokens. `prompt_tokens` alone says 120.
+    assert usage.prompt_tokens == 120
+
+
+def test_a_reply_with_no_cache_figures_records_none_not_zero():
+    """Every reply today, because nothing asks to be cached. None says "not
+    reported"; 0 would claim the provider was asked and said nothing was
+    cached, and the spend page reads those differently."""
+    def handler(request):
+        return httpx.Response(200, json={
+            "content": [{"type": "text", "text": "Plain answer."}],
+            "usage": {"input_tokens": 8, "output_tokens": 4},
+            "stop_reason": "end_turn",
+        })
+
+    usage = provider_with(handler, cls=ClaudeProvider).generate(req()).token_usage
+
+    assert usage.cache_read_tokens is None
+    assert usage.cache_write_tokens is None
+
+
+def test_total_tokens_is_unchanged_by_the_new_fields():
+    """`total_tokens` is what the founder's message record and the
+    conversation's running stats already mean by "this turn". Widening it here
+    would change those figures for a reason that has nothing to do with them --
+    the cached part is carried separately instead."""
+    def handler(request):
+        return httpx.Response(200, json={
+            "content": [{"type": "text", "text": "x"}],
+            "usage": {"input_tokens": 10, "output_tokens": 5,
+                      "cache_read_input_tokens": 900},
+            "stop_reason": "end_turn",
+        })
+
+    usage = provider_with(handler, cls=ClaudeProvider).generate(req()).token_usage
+
+    assert usage.total_tokens == 15
+
+
+def test_a_nonsense_cache_figure_is_treated_as_not_reported():
+    def handler(request):
+        return httpx.Response(200, json={
+            "content": [{"type": "text", "text": "x"}],
+            "usage": {"input_tokens": 1, "output_tokens": 1,
+                      "cache_read_input_tokens": "lots"},
+            "stop_reason": "end_turn",
+        })
+
+    usage = provider_with(handler, cls=ClaudeProvider).generate(req()).token_usage
+
+    assert usage.cache_read_tokens is None

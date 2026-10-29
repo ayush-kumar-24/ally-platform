@@ -173,8 +173,35 @@ class ClaudeAdapter(RequestAdapter):
         blocks = data.get("content", [])
         text = "".join(b.get("text", "") for b in blocks if b.get("type", "text") == "text")
         usage = data.get("usage", {})
-        token_usage = TokenUsage.of(int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0)))
+        # Cache counters read back, even though this adapter does not yet ASK
+        # for caching. Reading them is the half that has to come first: with a
+        # cache in play Anthropic reports `input_tokens` as the uncached
+        # remainder only, so a chat turn would start reporting a prompt a
+        # fraction of its real size, with the missing part nowhere -- a
+        # shrinking prompt rather than a working cache. Absent for every reply
+        # today, which is why these stay None rather than 0: nothing was
+        # cached because nothing asked to be.
+        token_usage = TokenUsage.of(
+            int(usage.get("input_tokens", 0)),
+            int(usage.get("output_tokens", 0)),
+            cache_read=_int_or_none(usage.get("cache_read_input_tokens")),
+            cache_write=_int_or_none(usage.get("cache_creation_input_tokens")),
+        )
         return text, token_usage, data.get("stop_reason")
+
+
+def _int_or_none(value) -> int | None:
+    """A reported count, or None when the provider did not report one.
+
+    None and 0 are different answers here -- "we were not told" against "we
+    were told nothing was cached" -- and only the second is a measurement.
+    """
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class GeminiAdapter(RequestAdapter):

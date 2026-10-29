@@ -12,6 +12,8 @@ never break the chat turn it's describing even if it raises).
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.ai_chat import ChatExecutionService, ChatRequest, ContextWindowBuilder, build_conversation_service
 from app.ai_chat.execution.llm_call_logging import record_chat_llm_call
 from app.api.v1.ally.memory.schemas import MemorySearchRequest
@@ -348,3 +350,66 @@ def test_chat_telemetry_applies_founder_rls_context():
 
     assert session.info["current_founder_uuid"] == founder_uuid
     assert session.added[0].founder_id == 7
+
+
+# --- cache counters reach the log row ----------------------------------------
+
+def test_a_cached_chat_turn_records_the_whole_prompt_not_the_remainder():
+    """THE POINT of carrying these through. With a cache in play Anthropic
+    reports `input_tokens` as the uncached remainder, so the row must keep the
+    cached part too -- otherwise the Usage page reads a 1,920-token prompt as
+    120 tokens and a working cache looks like founders typing less."""
+    session = FakeSession()
+    response = AIResponse(
+        ok=True, content=ANSWER, response_type=ResponseType.ANSWER.value,
+        confidence=D("0.8"), citations=(),
+        token_usage=TokenUsage.of(120, 40, cache_read=1800, cache_write=0),
+        metadata=ExecutionMetadata(provider="anthropic", model="claude-sonnet-5",
+                                   temperature=D("0.7"), max_tokens=800,
+                                   attempts=1, succeeded=True),
+    )
+
+    record_chat_llm_call(response, founder_id=7, session_id=1, latency_ms=10,
+                         session_factory=lambda: session)
+
+    row = session.added[0]
+    assert row.input_tokens == 120
+    assert row.cache_read_tokens == 1800
+    assert row.cache_write_tokens == 0
+
+
+def test_a_cached_chat_turn_is_priced_with_the_cache_rate():
+    """A cache read costs a tenth of the input rate on Anthropic. Pricing the
+    row from `input_tokens` alone would undercharge the turn by the whole
+    cached prefix -- which is the part caching exists to make cheap, not
+    free."""
+    session = FakeSession()
+    cached = AIResponse(
+        ok=True, content=ANSWER, response_type=ResponseType.ANSWER.value,
+        confidence=D("0.8"), citations=(),
+        token_usage=TokenUsage.of(0, 0, cache_read=1_000_000),
+        metadata=ExecutionMetadata(provider="anthropic", model="claude-sonnet-5",
+                                   temperature=D("0.7"), max_tokens=800,
+                                   attempts=1, succeeded=True),
+    )
+
+    record_chat_llm_call(cached, founder_id=7, session_id=1, latency_ms=10,
+                         session_factory=lambda: session)
+
+    # A million cached input tokens of Sonnet 5: $2/M input, a tenth cached.
+    assert float(session.added[0].estimated_cost_usd) == pytest.approx(0.20)
+
+
+def test_an_uncached_chat_turn_is_priced_exactly_as_before():
+    """Every turn today. The cache arguments default to None, so nothing about
+    an ordinary turn's cost changes."""
+    session = FakeSession()
+    record_chat_llm_call(_ok_response(), founder_id=7, session_id=1, latency_ms=10,
+                         session_factory=lambda: session)
+
+    row = session.added[0]
+    assert row.cache_read_tokens is None and row.cache_write_tokens is None
+    # 100 in / 40 out of Sonnet 5 at $2/$10 per million.
+    assert float(row.estimated_cost_usd) == pytest.approx(
+        100 * 2.0 / 1_000_000 + 40 * 10.0 / 1_000_000
+    )
