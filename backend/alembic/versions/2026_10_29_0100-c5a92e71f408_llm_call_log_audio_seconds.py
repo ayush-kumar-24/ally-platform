@@ -23,7 +23,7 @@ introduces an error we would have no way to detect later. Three decimals is
 what the provider reports.
 
 Revision ID: c5a92e71f408
-Revises: e4c8a71d6f93
+Revises: b5e1c74a9d30
 Create Date: 2026-10-29 01:00:00.000000
 """
 from typing import Sequence, Union
@@ -32,7 +32,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c5a92e71f408"
-down_revision: Union[str, Sequence[str], None] = "e4c8a71d6f93"
+down_revision: Union[str, Sequence[str], None] = "b5e1c74a9d30"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
