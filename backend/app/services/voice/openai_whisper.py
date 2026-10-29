@@ -13,13 +13,30 @@ import time
 
 from app.core.config import settings
 from app.core.logger import logger
-from app.services.voice.base import TranscriptionError, TranscriptionProvider
+from app.services.voice.base import (
+    Transcript,
+    TranscriptionError,
+    TranscriptionProvider,
+)
 
 _DEFAULT_MODEL = "whisper-1"
 
 
 def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 2)
+
+
+def _seconds(value) -> float | None:
+    """The clip's length, or None if the provider did not give a usable one.
+
+    None rather than 0.0 on anything unreadable: a zero would be recorded as a
+    call that cost nothing, which is the one thing it certainly did not do.
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(seconds, 3) if seconds > 0 else None
 
 
 class OpenAIWhisperProvider(TranscriptionProvider):
@@ -56,10 +73,17 @@ class OpenAIWhisperProvider(TranscriptionProvider):
             backoff=settings.PROVIDER_BACKOFF_SECONDS,
         )
 
-    def transcribe(self, audio: bytes, *, filename: str, content_type: str) -> str:
+    def transcribe(self, audio: bytes, *, filename: str,
+                   content_type: str) -> Transcript:
         url = f"{self.base_url}/v1/audio/transcriptions"
         headers = {"Authorization": f"Bearer {self.api_key}"}
-        data = {"model": self.model}
+        # `verbose_json` rather than the default `json` for one field: the
+        # recording's `duration`. Transcription is billed per minute of audio,
+        # so without it a voice call cannot be costed at all -- and this is the
+        # only AI call in the product whose price has nothing to do with
+        # tokens. Everything else in the body is ignored, and `text` is present
+        # in both formats, so the read below is unchanged.
+        data = {"model": self.model, "response_format": "verbose_json"}
         files = {"file": (filename, audio, content_type or "application/octet-stream")}
 
         last: Exception | None = None
@@ -87,12 +111,15 @@ class OpenAIWhisperProvider(TranscriptionProvider):
             if result.json is None or "text" not in result.json:
                 raise TranscriptionError("openai: response missing 'text'")
 
+            seconds = _seconds(result.json.get("duration"))
             logger.info(
                 "voice transcription ok",
                 extra={"provider": self.name, "model": self.model,
-                       "status": result.status_code, "latency_ms": _ms(start)},
+                       "status": result.status_code, "latency_ms": _ms(start),
+                       "audio_seconds": seconds},
             )
-            return result.json["text"]
+            return Transcript(text=result.json["text"], seconds=seconds,
+                              model=self.model)
 
         raise TranscriptionError(
             f"openai: request failed after {self.max_retries + 1} attempts: {last}"

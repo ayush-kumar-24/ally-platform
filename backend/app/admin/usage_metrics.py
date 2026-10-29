@@ -30,6 +30,13 @@ CALLS WITH NO FOUNDER ARE REAL AND BELONG TO NOBODY. `founder_id` is nullable:
 system work (the daily quote) runs without a founder. Those tokens are neither
 dropped nor spread across founders -- they are reported on their own, because
 either of the alternatives is a quiet lie about who used what.
+
+VOICE IS COUNTED IN MINUTES, SO IT IS COUNTED SEPARATELY. A transcription is a
+paid AI call with no tokens at all -- it is billed per minute of audio. Folding
+those rows into the token figures would drag "average tokens per call" toward
+zero in proportion to how much founders talk rather than type, which is a real
+number made meaningless by mixing two units. They have their own count and
+their own minutes, and are excluded from the token aggregates by task name.
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ from sqlalchemy import text
 
 from app.admin.errors import AdminDataUnavailableError
 from app.core.logger import logger
+from app.services.voice.telemetry import VOICE_TASK
 
 
 def _utc_day_start() -> datetime:
@@ -63,11 +71,14 @@ class UsageSummary:
     #: different sets.
     avg_tokens_per_call: float
     credits_remaining: int | None
-    #: What those calls cost us, summed from the per-call estimate.
+    #: What we paid, summed from the per-call estimate. Spans BOTH units: this
+    #: is money, and a minute of audio costs money the same way a thousand
+    #: tokens do.
     cost_usd: float
-    #: Calls whose model has no published price, so their cost is NOT in
-    #: `cost_usd`. Reported so the figure can be shown as incomplete rather
-    #: than as a total.
+    #: Calls with no price on file, so their cost is NOT in `cost_usd`. Counted
+    #: across both units for the same reason -- a founder who talks has an
+    #: unpriced part to their bill, and `cost_usd` must not be shown as their
+    #: whole cost while that is true.
     calls_without_cost: int
     #: Delivered but never charged, because metering failed after the reply was
     #: already produced. A different table and still the right one to read.
@@ -77,6 +88,12 @@ class UsageSummary:
     #: context. Only meaningful system-wide, so None on a single founder.
     unattributed_calls: int | None = None
     unattributed_tokens: int | None = None
+    #: Voice typing: clips transcribed, and how long they were. Not in any of
+    #: the figures above -- see this module's docstring. The cost is not in
+    #: `cost_usd` either, because no published per-minute rate is on file yet
+    #: (telemetry._AUDIO_PRICING), so pricing it would be a guess.
+    voice_calls: int = 0
+    voice_seconds: float = 0.0
 
 
 class UsageMetricsService:
@@ -121,6 +138,12 @@ class UsageMetricsService:
             return "", {}
         return " and founder_id = :fid", {"fid": founder_id}
 
+    #: Keeps transcriptions out of the token aggregates. By task name rather
+    #: than by "has no tokens", because a text call that errored before the
+    #: vendor answered also has no tokens and genuinely belongs in the token
+    #: population at zero.
+    _TEXT_ONLY = " and task <> :voice_task"
+
     # --- the numbers ------------------------------------------------------
 
     def summary(self, founder_id: int | None = None, *, days: int = 30) -> UsageSummary:
@@ -128,21 +151,31 @@ class UsageMetricsService:
         since = today - timedelta(days=days - 1)
         scope, params = self._scope(founder_id)
 
-        # One statement for the window, so every figure on the page counts the
+        # ONE statement for the window, so every figure on the page counts the
         # same rows. Separate queries drifted apart on the old page: "calls" and
         # "tokens" came from different tables with different filters.
+        #
+        # Voice is filtered INSIDE it rather than by a second query, for the
+        # same reason: tokens and calls are text-only (a transcription has no
+        # tokens, and counting it would drag the average toward zero), minutes
+        # are voice-only, and MONEY SPANS BOTH -- it is what we paid, whatever
+        # the unit. All three from one population, one window, one pass.
         totals = self._one(
             "select"
-            " coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)"
-            "   + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)), 0)"
-            "   as tokens,"
-            " count(*) as calls,"
+            " coalesce(sum(case when task <> :voice_task then"
+            "   coalesce(input_tokens, 0) + coalesce(output_tokens, 0)"
+            "   + coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)"
+            "   else 0 end), 0) as tokens,"
+            " sum(case when task <> :voice_task then 1 else 0 end) as calls,"
             " coalesce(sum(estimated_cost_usd), 0) as cost,"
             " sum(case when estimated_cost_usd is null then 1 else 0 end)"
-            "   as calls_without_cost"
+            "   as calls_without_cost,"
+            " sum(case when task = :voice_task then 1 else 0 end) as voice_calls,"
+            " coalesce(sum(case when task = :voice_task then audio_seconds"
+            "   else 0 end), 0) as voice_seconds"
             " from llm_call_log"
             " where created_at >= :since and status = 'ok'" + scope,
-            {"since": since, **params},
+            {"since": since, "voice_task": VOICE_TASK, **params},
         )
 
         today_totals = self._one(
@@ -152,8 +185,9 @@ class UsageMetricsService:
             "   as tokens,"
             " count(*) as calls"
             " from llm_call_log"
-            " where created_at >= :today and status = 'ok'" + scope,
-            {"today": today, **params},
+            " where created_at >= :today and status = 'ok'"
+            + scope + self._TEXT_ONLY,
+            {"today": today, "voice_task": VOICE_TASK, **params},
         )
 
         tokens_period = int(totals.get("tokens") or 0)
@@ -189,8 +223,8 @@ class UsageMetricsService:
                 "   as tokens"
                 " from llm_call_log"
                 " where created_at >= :since and status = 'ok'"
-                "   and founder_id is null",
-                {"since": since},
+                "   and founder_id is null and task <> :voice_task",
+                {"since": since, "voice_task": VOICE_TASK},
             )
             unattributed_calls = int(row.get("calls") or 0)
             unattributed_tokens = int(row.get("tokens") or 0)
@@ -211,6 +245,8 @@ class UsageMetricsService:
             unbilled_credits=int(unbilled.get("credits") or 0),
             unattributed_calls=unattributed_calls,
             unattributed_tokens=unattributed_tokens,
+            voice_calls=int(totals.get("voice_calls") or 0),
+            voice_seconds=float(totals.get("voice_seconds") or 0),
         )
 
     def daily_series(self, founder_id: int | None = None, *,
@@ -233,9 +269,10 @@ class UsageMetricsService:
             "   as tokens,"
             " count(*) as calls"
             " from llm_call_log"
-            " where created_at >= :since and status = 'ok'" + scope +
+            " where created_at >= :since and status = 'ok'"
+            + scope + self._TEXT_ONLY +
             " group by date(created_at)",
-            {"since": since, **params},
+            {"since": since, "voice_task": VOICE_TASK, **params},
         )
 
         by_day: dict[date, tuple[int, int]] = {}
@@ -267,13 +304,17 @@ class UsageMetricsService:
 
         rows = self._rows(
             "select l.founder_id,"
-            " coalesce(sum(coalesce(l.input_tokens, 0) + coalesce(l.output_tokens, 0)"
-            "   + coalesce(l.cache_read_tokens, 0) + coalesce(l.cache_write_tokens, 0)), 0)"
-            "   as tokens,"
-            " count(*) as calls,"
+            " coalesce(sum(case when l.task <> :voice_task then"
+            "   coalesce(l.input_tokens, 0) + coalesce(l.output_tokens, 0)"
+            "   + coalesce(l.cache_read_tokens, 0) + coalesce(l.cache_write_tokens, 0)"
+            "   else 0 end), 0) as tokens,"
+            " sum(case when l.task <> :voice_task then 1 else 0 end) as calls,"
             " coalesce(sum(l.estimated_cost_usd), 0) as cost,"
             " sum(case when l.estimated_cost_usd is null then 1 else 0 end)"
             "   as calls_without_cost,"
+            " sum(case when l.task = :voice_task then 1 else 0 end) as voice_calls,"
+            " coalesce(sum(case when l.task = :voice_task"
+            "       then l.audio_seconds else 0 end), 0) as voice_seconds,"
             " f.full_name, f.email, f.plan_type"
             " from llm_call_log l"
             " join founders f on f.founder_id = l.founder_id"
@@ -282,7 +323,7 @@ class UsageMetricsService:
             " group by l.founder_id, f.full_name, f.email, f.plan_type"
             " order by tokens desc"
             " limit :lim",
-            {"since": since, "lim": limit},
+            {"since": since, "lim": limit, "voice_task": VOICE_TASK},
         )
 
         return [{
@@ -293,8 +334,14 @@ class UsageMetricsService:
             "tokens": int(r.get("tokens") or 0),
             "calls": int(r.get("calls") or 0),
             "cost_usd": float(round(float(r.get("cost") or 0), 6)),
-            # True when every call this founder made had a priced model, so the
-            # cost beside their name is their whole cost and not part of it.
+            "voice_calls": int(r.get("voice_calls") or 0),
+            "voice_seconds": float(r.get("voice_seconds") or 0),
+            # True when every call this founder made had a price on file, so
+            # the cost beside their name is their whole cost and not part of
+            # it. Voice counts here: a founder who talks has an unpriced part
+            # to their bill until an audio rate is on file, and showing the
+            # text-only figure as their total would be the half-truth this
+            # flag exists to prevent.
             "cost_complete": int(r.get("calls_without_cost") or 0) == 0,
         } for r in rows]
 

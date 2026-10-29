@@ -26,6 +26,13 @@ import { ConfirmDialog, EmptyState, ErrorState, Flash, Loading, useFlash } from 
 import SpendChart from './SpendChart';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
+/** Seconds of audio, read as a person would say it. Voice is billed per minute,
+ *  so minutes are the unit that matters — but a 9-second clip is not "0 min". */
+const mins = (v) => {
+  if (typeof v !== 'number' || v <= 0) return '—';
+  if (v < 60) return `${Math.round(v)} sec`;
+  return `${(v / 60).toFixed(1)} min`;
+};
 /** Two decimals for a headline, four below a cent — the same rule as the AI
  *  spend page, so a figure does not change shape between the two screens. */
 const usd = (v) => {
@@ -94,10 +101,23 @@ export default function AdminUsage() {
       // founders' calls cost US, which is the Usage question. What each
       // provider costs in total is the AI spend page.
       note: s.calls_without_cost
-        ? `${n(s.calls_without_cost)} call(s) used a model with no published price, so this is incomplete`
+        ? `${n(s.calls_without_cost)} call(s) have no published price on file, so this is incomplete`
         : 'Summed from the per-call record',
     },
   ];
+
+  // Voice typing, in its own unit. A transcription has no tokens at all — it is
+  // billed per minute of audio — so folding it into the figures above would
+  // drag "avg tokens / call" toward zero in proportion to how much founders
+  // talk rather than type. Shown only when there is any: an empty card would
+  // imply the feature is unused when it may simply be unrecorded on old rows.
+  if (s.voice_calls) {
+    CARDS.push({
+      label: `Voice typing, last ${days} days`,
+      value: mins(s.voice_seconds),
+      note: `${n(s.voice_calls)} clip(s) transcribed — billed per minute, not by tokens`,
+    });
+  }
 
   // System work with no founder attached -- the daily quote and anything else
   // Ally runs on its own. Shown on its own card because the alternatives are
@@ -199,6 +219,7 @@ export default function AdminUsage() {
                   <th scope="col" className="adm-nosort">Plan</th>
                   <th className="adm-nosort adm-num">Calls</th>
                   <th className="adm-nosort adm-num">Tokens</th>
+                  <th className="adm-nosort adm-num">Voice</th>
                   <th className="adm-nosort adm-num">Cost to serve</th>
                 </tr>
               </thead>
@@ -210,12 +231,16 @@ export default function AdminUsage() {
                     <td>{u.plan_type || '—'}</td>
                     <td className="adm-num">{n(u.calls)}</td>
                     <td className="adm-num">{n(u.tokens)}</td>
+                    <td className="adm-num"
+                        title={u.voice_calls ? `${n(u.voice_calls)} clip(s)` : undefined}>
+                      {mins(u.voice_seconds)}
+                    </td>
                     {/* "—" when any of this founder's calls used a model with
                         no published price: the figure would be part of their
                         cost presented as all of it. */}
                     <td className="adm-num"
                         title={u.cost_complete === false
-                          ? 'Some calls used a model with no published price'
+                          ? 'Some of this founder\u2019s calls have no published price on file'
                           : undefined}>
                       {u.cost_complete === false ? '—' : usd(u.cost_usd)}
                     </td>
@@ -224,6 +249,16 @@ export default function AdminUsage() {
               </tbody>
             </table>
           </div>
+        )}
+        {/* Said once, here, rather than repeated as a dash down the column:
+            the reason is one global fact about a missing rate, not something
+            about any of these founders. */}
+        {top.some(u => u.voice_calls > 0) && (
+          <p className="adm-muted" style={{ margin: '10px 0 0' }}>
+            Voice is billed per minute of audio, and no published per-minute
+            rate is on file yet — those minutes are counted but not priced, so
+            a founder who used voice shows no cost figure.
+          </p>
         )}
       </div>
 

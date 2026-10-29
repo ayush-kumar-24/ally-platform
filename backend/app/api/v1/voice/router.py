@@ -12,6 +12,8 @@ PLAN_ENFORCEMENT_ENABLED (the token-metering rollout switch) is on.
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
@@ -25,6 +27,7 @@ from app.db.session import get_db
 from app.models import Founder
 from app.plans.catalog import Feature
 from app.services.voice.base import TranscriptionError, TranscriptionProvider
+from app.services.voice.telemetry import record_transcription_call
 
 router = APIRouter(prefix="/voice", tags=["voice"])
 
@@ -51,12 +54,39 @@ def transcribe(
     content = file.file.read()
     validate_audio(content)
 
+    # Recorded like every other AI call. This one is billed per minute of audio
+    # rather than by tokens, and used to write no row at all -- so a founder who
+    # talks instead of typing cost real money and appeared on no page.
+    started = time.perf_counter()
+
+    def _elapsed_ms() -> int:
+        return int(round((time.perf_counter() - started) * 1000))
+
     try:
-        text = provider.transcribe(
+        transcript = provider.transcribe(
             content, filename=file.filename or "recording.webm",
             content_type=file.content_type or "audio/webm",
         )
     except TranscriptionError as exc:
+        record_transcription_call(
+            provider=getattr(provider, "name", "unknown"),
+            model_id=getattr(provider, "model", "unknown"),
+            status="error",
+            founder_id=founder.founder_id,
+            founder_uuid=db.info.get("current_founder_uuid"),
+            latency_ms=_elapsed_ms(),
+            error=str(exc),
+        )
         raise TranscriptionUnavailableError(str(exc)) from exc
 
-    return TranscriptionResponse(text=text)
+    record_transcription_call(
+        provider=getattr(provider, "name", "unknown"),
+        model_id=transcript.model or getattr(provider, "model", "unknown"),
+        status="ok",
+        founder_id=founder.founder_id,
+        founder_uuid=db.info.get("current_founder_uuid"),
+        latency_ms=_elapsed_ms(),
+        audio_seconds=transcript.seconds,
+    )
+
+    return TranscriptionResponse(text=transcript.text)

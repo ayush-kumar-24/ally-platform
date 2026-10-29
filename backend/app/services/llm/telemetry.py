@@ -65,7 +65,24 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
 #: and cache hits 0.10x of base input, both matching the multipliers below.
 PRICES_CHECKED_ON = "2026-10-26"
 
+#: USD per MINUTE of audio, per transcription model.
+#:
+#: Its own map because speech-to-text is not billed by tokens at all, so it
+#: cannot sit in `_PRICING` without the dollars-per-million arithmetic above
+#: quietly applying to it.
+#:
+#: EMPTY ON PURPOSE. No rate has been read off OpenAI's own pricing page for
+#: whisper-1 yet, and a figure taken from a search result or a comparison site
+#: is indistinguishable in this map from one taken from the provider -- which
+#: is the mistake that put a wrong Sonnet rate in here for weeks. Unpriced is
+#: not free: the call is recorded with its duration, and the panel shows the
+#: minutes with the cost column as "not priced" rather than "$0.00". Add the
+#: rate here, with PRICES_CHECKED_ON updated, and every recorded call becomes
+#: costable -- the durations are already stored.
+_AUDIO_PRICING: dict[str, Decimal] = {}
+
 _MILLION = Decimal("1000000")
+_SECONDS_PER_MINUTE = Decimal("60")
 
 # Prompt caching multipliers, applied to a model's INPUT rate.
 #
@@ -123,6 +140,20 @@ def estimate_cost(
         total += (Decimal(cache_read_tokens) * in_rate
                   * cache_read_multiplier(model_id))
     return total / _MILLION
+
+
+def estimate_audio_cost(model_id: str, seconds: float | None) -> Decimal | None:
+    """Estimated USD for one transcription, or None if it cannot be known.
+
+    None covers both of the ways that happens, because they are the same answer
+    to the page: no published rate has been recorded for this model, or the
+    provider did not tell us how long the recording was. Either way the honest
+    display is "not priced", never 0.
+    """
+    rate = _AUDIO_PRICING.get(model_id)
+    if rate is None or not seconds or seconds <= 0:
+        return None
+    return Decimal(str(seconds)) / _SECONDS_PER_MINUTE * rate
 
 
 def apply_call_log_rls_context(session, founder_uuid: str | None) -> None:

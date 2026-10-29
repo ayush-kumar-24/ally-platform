@@ -71,6 +71,9 @@ const JOB_NAMES = {
   action_plan_balance: 'Balancing the report\u2019s action plan',
   session_calibration: 'Reviewing a finished session',
   stage_inference: 'Working out the founder\u2019s stage',
+  // Billed per minute of audio, not by tokens -- so it shows calls and no
+  // token counts, which is the truth about it rather than a gap.
+  voice_transcription: 'Voice typing (speech to text)',
 };
 const jobName = (key) => JOB_NAMES[key] || key.replace(/_/g, ' ');
 

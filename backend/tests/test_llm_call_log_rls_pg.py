@@ -202,6 +202,45 @@ def test_one_founders_context_cannot_file_a_call_against_another(engine, AppSess
     assert _rows(engine, "answer_consistency") == []
 
 
+# --- the voice writer, which is a third implementation -------------------------
+
+def test_a_transcription_is_recorded_against_the_founder(engine, AppSession):
+    """Voice is billed per minute, so it has its own writer -- and therefore
+    its own chance to be refused by the same policy."""
+    from app.services.voice.telemetry import VOICE_TASK, record_transcription_call
+
+    fid, uuid = _founder(engine)
+
+    record_transcription_call(
+        provider="openai", model_id="whisper-1", status="ok",
+        founder_id=fid, founder_uuid=uuid, latency_ms=800,
+        audio_seconds=12.5, session_factory=AppSession,
+    )
+
+    assert _rows(engine, VOICE_TASK) == [(fid, "ok")]
+    with engine.connect() as c:
+        seconds = c.execute(text(
+            "SELECT audio_seconds FROM llm_call_log WHERE task = :t"
+        ), {"t": VOICE_TASK}).scalar_one()
+    assert float(seconds) == 12.5
+
+
+def test_a_transcription_with_no_founder_context_is_still_recorded(engine, AppSession):
+    from app.services.voice.telemetry import record_transcription_call
+
+    fid, _ = _founder(engine)
+
+    record_transcription_call(
+        provider="openai", model_id="whisper-1", status="error",
+        founder_id=fid, founder_uuid=None, latency_ms=120,
+        error="openai: HTTP 500", session_factory=AppSession,
+    )
+
+    from app.services.voice.telemetry import VOICE_TASK
+
+    assert (fid, "error") in _rows(engine, VOICE_TASK)
+
+
 # --- the chat writer, which is a second implementation -------------------------
 
 def test_a_chat_turn_is_recorded_against_the_founder(engine, AppSession):

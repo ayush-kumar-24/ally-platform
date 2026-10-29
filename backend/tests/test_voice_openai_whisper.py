@@ -28,8 +28,43 @@ def test_successful_transcription_returns_text():
         return _HttpResult(200, {"text": "Hello Ally"}, "")
 
     provider = _provider(sender)
-    text = provider.transcribe(b"audio-bytes", filename="note.webm", content_type="audio/webm")
-    assert text == "Hello Ally"
+    result = provider.transcribe(b"audio-bytes", filename="note.webm",
+                                 content_type="audio/webm")
+    assert result.text == "Hello Ally"
+
+
+def test_the_clips_length_comes_back_so_the_call_can_be_costed():
+    """Transcription is billed per minute of audio. Without the duration the
+    call is recorded but can never be priced, so this asks the provider for the
+    verbose response purely to get it."""
+    def sender(url, headers, files, data):
+        assert data["response_format"] == "verbose_json"
+        return _HttpResult(200, {"text": "Hello Ally", "duration": 12.345}, "")
+
+    result = _provider(sender).transcribe(b"audio", filename="a.webm",
+                                          content_type="audio/webm")
+    assert result.seconds == 12.345
+    assert result.model == "whisper-1"
+
+
+@pytest.mark.parametrize("duration", [None, 0, 0.0, "", "abc", -3])
+def test_an_unusable_duration_is_recorded_as_not_known(duration):
+    """None, not 0.0. A zero would be stored as a call that cost nothing, which
+    is the one thing a transcription that returned text certainly did not do."""
+    def sender(url, headers, files, data):
+        return _HttpResult(200, {"text": "Hello Ally", "duration": duration}, "")
+
+    assert _provider(sender).transcribe(b"audio", filename="a.webm",
+                                        content_type="audio/webm").seconds is None
+
+
+def test_text_still_comes_back_when_the_provider_omits_a_duration():
+    def sender(url, headers, files, data):
+        return _HttpResult(200, {"text": "Hello Ally"}, "")
+
+    result = _provider(sender).transcribe(b"audio", filename="a.webm",
+                                          content_type="audio/webm")
+    assert result.text == "Hello Ally" and result.seconds is None
 
 
 def test_missing_text_field_raises():
@@ -64,8 +99,8 @@ def test_5xx_retries_then_succeeds():
         return _HttpResult(200, {"text": "recovered"}, "")
 
     provider = _provider(sender)
-    text = provider.transcribe(b"audio", filename="a.webm", content_type="audio/webm")
-    assert text == "recovered"
+    result = provider.transcribe(b"audio", filename="a.webm", content_type="audio/webm")
+    assert result.text == "recovered"
     assert len(calls) == 2
 
 

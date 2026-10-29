@@ -249,6 +249,106 @@ def test_a_fully_priced_founder_is_not_flagged(db):
     assert row["cost_usd"] == pytest.approx(0.004)
 
 
+# --- voice: a paid call with no tokens -------------------------------------------
+
+def _voice(db, **kw):
+    """A transcription row, as app/services/voice/telemetry.py writes one."""
+    from app.services.voice.telemetry import VOICE_TASK
+
+    return _call(db, task=VOICE_TASK, provider="openai", model_id="whisper-1",
+                 input_tokens=None, output_tokens=None, **kw)
+
+
+def test_voice_clips_are_counted_in_minutes_not_tokens(db):
+    """THE POINT. Voice typing used to write no row at all. It is a paid call,
+    billed per minute of audio, so it is counted -- in its own unit."""
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("12.5"))
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("7.5"))
+
+    s = UsageMetricsService(db).summary(days=30)
+
+    assert s.voice_calls == 2
+    assert s.voice_seconds == pytest.approx(20.0)
+
+
+def test_a_voice_clip_does_not_dilute_the_tokens_per_call_average(db):
+    """A transcription has no prompt. Counting it among the token calls would
+    pull "average tokens per call" toward zero in proportion to how much
+    founders talk rather than type -- a real number made meaningless."""
+    _call(db, founder_id=FOUNDER_ID, input_tokens=1000, output_tokens=0)
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("30"))
+
+    s = UsageMetricsService(db).summary(days=30)
+
+    assert s.calls_period == 1
+    assert s.tokens_period == 1000
+    assert s.avg_tokens_per_call == pytest.approx(1000.0)
+
+
+def test_an_unpriced_voice_clip_keeps_the_cost_from_reading_as_complete(db):
+    """No published per-minute rate is on file yet, so a founder who talks has
+    an unpriced part to their bill. The page must not show the text-only figure
+    as their whole cost."""
+    _call(db, founder_id=FOUNDER_ID, input_tokens=1000, output_tokens=0,
+          estimated_cost_usd=Decimal("0.004"))
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("30"),
+           estimated_cost_usd=None)
+
+    s = UsageMetricsService(db).summary(days=30)
+
+    assert s.cost_usd == pytest.approx(0.004)
+    assert s.calls_without_cost == 1
+    assert UsageMetricsService(db).top_consumers(days=30)[0]["cost_complete"] is False
+
+
+def test_a_priced_voice_clip_is_counted_as_money_like_any_other_call(db):
+    """When the rate goes in, nothing else has to change: cost spans both units
+    because it is what we paid, whatever was being billed."""
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("60"),
+           estimated_cost_usd=Decimal("0.006"))
+
+    s = UsageMetricsService(db).summary(days=30)
+
+    assert s.cost_usd == pytest.approx(0.006)
+    assert s.calls_without_cost == 0
+    assert s.calls_period == 0  # still not a token call
+
+
+def test_voice_appears_against_the_founder_in_the_per_founder_table(db):
+    _call(db, founder_id=FOUNDER_ID, input_tokens=1000, output_tokens=0,
+          estimated_cost_usd=Decimal("0.004"))
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("45"),
+           estimated_cost_usd=Decimal("0.0045"))
+
+    row = UsageMetricsService(db).top_consumers(days=30)[0]
+
+    assert row["calls"] == 1              # token calls
+    assert row["voice_calls"] == 1
+    assert row["voice_seconds"] == pytest.approx(45.0)
+    assert row["tokens"] == 1000
+
+
+def test_voice_is_left_out_of_the_tokens_per_day_chart(db):
+    """The chart is drawn in tokens. A transcription would plot as a call with
+    no tokens, which reads as a quiet day rather than as a different unit."""
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=Decimal("30"))
+
+    series = UsageMetricsService(db).daily_series(days=2)
+
+    assert [d["calls"] for d in series] == [0, 0]
+
+
+def test_a_voice_clip_with_no_duration_still_counts_as_a_call(db):
+    """The provider does not always report a duration. The call still happened
+    and was still billed -- it is the minutes that are unknown, not the call."""
+    _voice(db, founder_id=FOUNDER_ID, audio_seconds=None)
+
+    s = UsageMetricsService(db).summary(days=30)
+
+    assert s.voice_calls == 1
+    assert s.voice_seconds == pytest.approx(0.0)
+
+
 # --- the window ------------------------------------------------------------------
 
 def test_the_daily_series_has_no_gaps(db):

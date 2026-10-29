@@ -538,7 +538,9 @@ def system_usage(days: int = Query(default=30, ge=1, le=90),
         "source_note": (
             "Every AI call Ally makes, recorded in production as it returns. "
             "Tokens are the whole prompt plus the reply: uncached input, cache "
-            "reads, cache writes and output."
+            "reads, cache writes and output. Voice typing is counted "
+            "separately, in minutes of audio, because that is how it is "
+            "billed."
         ),
         "summary": {
             "tokens_today": s.tokens_today,
@@ -559,6 +561,11 @@ def system_usage(days: int = Query(default=30, ge=1, le=90),
             # spread across founders.
             "unattributed_calls": s.unattributed_calls,
             "unattributed_tokens": s.unattributed_tokens,
+            # Voice typing, in its own unit: transcription is billed per minute
+            # of audio and has no tokens at all. Counted here for the first
+            # time -- it used to write no row anywhere.
+            "voice_calls": s.voice_calls,
+            "voice_seconds": s.voice_seconds,
         },
         "daily": svc.daily_series(days=days),
         "top_consumers": svc.top_consumers(limit=10, days=days),
@@ -588,6 +595,8 @@ def founder_usage(founder_id: int, days: int = Query(default=30, ge=1, le=90),
         "credits_remaining": s.credits_remaining,
         "cost_usd": s.cost_usd,
         "calls_without_cost": s.calls_without_cost,
+        "voice_calls": s.voice_calls,
+        "voice_seconds": s.voice_seconds,
         "unbilled_tokens": s.unbilled_tokens,
         "daily": svc.daily_series(founder_id, days=days),
     }
