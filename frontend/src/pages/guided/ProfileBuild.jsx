@@ -25,6 +25,7 @@ import {
   STAGE_BY_NAME,
 } from '../../data/onboardingQuestions';
 import { createReplyPicker } from '../../data/onboardingReplies';
+import { clearDraft, DRAFT, readDraft, writeDraft } from '../../services/drafts';
 
 /* Onboarding is deliberately offline: every question, option and reply is
    defined in src/data/onboarding*.js. Nothing here calls an LLM. Two network
@@ -154,7 +155,20 @@ function resumePoint(active, path, answers, stageOrder) {
   return { startAt, startPart, buf };
 }
 
-export default function ProfileBuild() {
+/**
+ * @param {object}   props
+ * @param {boolean} [props.embedded]   rendered inside the platform workspace
+ *                                     (pages/AllyStart.jsx) rather than as the
+ *                                     /guided/profile screen. It changes the
+ *                                     outer box and where "Continue" goes --
+ *                                     nothing about the questions, the answers
+ *                                     or how they are saved, which is the whole
+ *                                     reason the chat-first entry embeds this
+ *                                     component instead of reimplementing it.
+ * @param {Function} [props.onComplete] called instead of navigating onwards,
+ *                                     when embedded.
+ */
+export default function ProfileBuild({ embedded = false, onComplete } = {}) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   /* Arrived from the profile page's completeness ring rather than from
@@ -170,7 +184,10 @@ export default function ProfileBuild() {
   const [messages, setMessages] = useState([]);
   const [typing, setTyping] = useState(false);
   const [activeQ, setActiveQ] = useState(-1);      // question awaiting an answer
-  const [input, setInput] = useState('');
+  /* Seeded from the draft store, so leaving for the Compass part-way through
+     a typed answer and coming back does not lose it. Unsent text only --
+     every answer already given is on the server. See services/drafts.js. */
+  const [input, setInput] = useState(() => readDraft(DRAFT.ONBOARDING));
   const [fields, setFields] = useState({});
   const [sectionsOpen, setSectionsOpen] = useState({});
   const [emptyGone, setEmptyGone] = useState(false);
@@ -344,6 +361,10 @@ export default function ProfileBuild() {
     setOtherText('');
     setSearch('');
     setInput('');
+    /* A new question is on screen, so a draft written against the PREVIOUS
+       one must not be carried into it -- that is how an answer ends up
+       scored against the wrong question. */
+    clearDraft(DRAFT.ONBOARDING);
     setYesNo({});
   }, []);
 
@@ -723,6 +744,7 @@ export default function ProfileBuild() {
 
     addMe(shown, ctl.key);
     setInput('');
+    clearDraft(DRAFT.ONBOARDING);
     if (taRef.current) taRef.current.style.height = 'auto';
 
     // Each part lands in the DNA panel as it is given -- the panel lists facts
@@ -1013,6 +1035,7 @@ export default function ProfileBuild() {
 
   const onInput = (e) => {
     setInput(e.target.value);
+    writeDraft(DRAFT.ONBOARDING, e.target.value);
     sizeTa();
   };
 
@@ -1026,7 +1049,13 @@ export default function ProfileBuild() {
       // Sizing and focus both wait for the effect below: at this point the
       // field is still display:none (status is 'transcribing'), where
       // scrollHeight reads 0 and focus() is a no-op.
-      setInput((prev) => (prev ? `${prev} ${text}` : text));
+      setInput((prev) => {
+        const next = prev ? `${prev} ${text}` : text;
+        /* Dictated text is a draft like any other -- it must survive the
+           same round trip to the Compass that typed text does. */
+        writeDraft(DRAFT.ONBOARDING, next);
+        return next;
+      });
     },
     onError: () => showToast('Could not access the microphone — check your browser permissions.'),
     inputRef: taRef,
@@ -1452,7 +1481,15 @@ export default function ProfileBuild() {
        review mode -- puts a control back underneath it, with its last row of
        options and its Continue button sitting under the bar and unclickable.
        The padding gives the control somewhere to be. */
-    <section className={`view chat-view active${showBar ? ' has-jbar' : ''}`} id="v-profile">
+    /* Embedded, the guided shell's `view ... active` box is wrong twice over:
+       it is display:none until `.active`, and `.active` carries the guided
+       flow's own scroll ownership and enter animation, which #main-content
+       (PlatformLayout) already owns. `.chat-view` stays either way -- the
+       has-jbar padding rules below are keyed on it. */
+    <section
+      className={`${embedded ? 'as-embed chat-view' : 'view chat-view active'}${showBar ? ' has-jbar' : ''}`}
+      id="v-profile"
+    >
       {/* This step had no h1 at all — every sibling guided page has one, so a
           screen-reader user landing here got no page title. */}
       <h1 className="sr-only">Building your founder profile</h1>
@@ -1584,7 +1621,20 @@ export default function ProfileBuild() {
                       const val = status === 'on' ? f.text : status === 'building' ? 'Building…' : 'Waiting…';
                       const tag = status === 'on' ? 'Learned' : status === 'building' ? 'Building' : '';
                       return (
-                        <div key={item.key} className={cls}>
+                        /* NOT `item.key` alone. Part keys are not unique
+                           across paths -- Q4 declares `buildingName` twice,
+                           once per path ("What You're Building" on Path 2,
+                           "Idea Name" on Path 1) -- and before the stage
+                           question is answered the path is null, so
+                           activeParts fails open and returns BOTH. React then
+                           sees two siblings with one key and drops or
+                           duplicates a row, which is a panel every founder
+                           passes through on their first three questions.
+                           The label is what distinguishes them, so it is what
+                           makes the key unique. `fields` is still keyed by
+                           item.key, which is correct: the two parts write the
+                           same column. */
+                        <div key={`${item.key}-${item.label}`} className={cls}>
                           <div className="pf-l">
                             <span className="pf-ck"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg></span>
                             {item.label}
@@ -1609,7 +1659,15 @@ export default function ProfileBuild() {
       </div>
 
       {showBar && (
-        <div className="j-bar on" style={{ position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}>
+        /* Fixed to the viewport in the guided shell, which owns the whole
+           screen. Embedded it must not be: the workspace has a sidebar and a
+           topbar, and a fixed bar would lie across both. Sticky keeps it at
+           the bottom of this pane instead -- which is what .j-bar's own rule
+           already does, so the override is simply dropped. */
+        <div
+          className="j-bar on"
+          style={embedded ? undefined : { position: 'fixed', bottom: 0, left: 0, width: '100%', zIndex: 100 }}
+        >
           <span className="jb-note">
             {review ? 'Every change is saved as you make it.' : 'Your Founder DNA is ready.'}
           </span>
@@ -1621,7 +1679,13 @@ export default function ProfileBuild() {
           <button
             className="btn btn-em cta-pulse"
             type="button"
-            onClick={() => navigate(review ? '/app/profile' : '/guided/tour')}
+            onClick={() => {
+              /* Embedded, the workspace page that mounted this decides what
+                 comes next -- it re-reads the journey state from the server
+                 rather than assuming the profile is now complete. */
+              if (embedded && onComplete) { onComplete(); return; }
+              navigate(review ? '/app/profile' : '/guided/tour');
+            }}
           >
             {review ? 'Back to my profile' : 'Continue'} <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block ml-1" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
           </button>

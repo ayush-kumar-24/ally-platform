@@ -156,6 +156,18 @@ export default defineConfig({
         },
       }
     : {}),
+  /* Vitest's scope, stated rather than inherited.
+   *
+   * Its default include is `**​/*.{test,spec}.?(c|m)[jt]s?(x)`, which also
+   * matches the Playwright specs in ./e2e -- and those import
+   * `@playwright/test`, so `npm test` collected them and failed four files
+   * before running a single unit test. Pinning the include to src/ keeps the
+   * two runners from reaching into each other: `npm test` is the fast unit
+   * suite, `npm run test:e2e` drives a browser (see e2e/README.md).
+   */
+  test: {
+    include: ['src/**/*.{test,spec}.{js,jsx,ts,tsx}'],
+  },
   server: {
     // Proxy API calls to the FastAPI backend so the browser talks same-origin
     // (no CORS in dev). With this, VITE_API_URL can be the relative "/api/v1".

@@ -15,6 +15,14 @@
     {
       "files": ["scripts/**"],
       "env": { "node": true, "es2024": true }
+    },
+    // The E2E suite and its config run under Node, not in the page: they read
+    // process.env for the port and the Chromium override. Same treatment as
+    // scripts/** rather than a new mechanism. The browser globals stay on
+    // too -- page.evaluate() callbacks are real browser code.
+    {
+      "files": ["playwright.config.js", "e2e/**"],
+      "env": { "node": true, "browser": true, "es2024": true }
     }
   ]
 }

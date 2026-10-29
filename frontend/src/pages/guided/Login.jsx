@@ -22,6 +22,7 @@ import { CURRENT_VERSIONS, flushPendingConsent, recordConsent, savePendingConsen
 import { sendEmailOtp, signInWithPassword, startDevSession, verifyOtpAndSetPassword } from '../../services/auth';
 import { get } from '../../services/api';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from '../../services/supabaseConfig';
+import { CHAT_FIRST_HOME, resolveLandingPath } from '../../services/journey';
 import { firstSafe } from '../../utils/looksLikeToken';
 
 const AWS_MARKETPLACE_LINK_PATH = '/aws-marketplace/link';
@@ -62,7 +63,12 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   // Where they were going before the session ran out, if anywhere.
-  const returnTo = location.state?.from || '/guided/welcome';
+  /* CHAT_FIRST_HOME, not '/guided/welcome'. Signing in used to drop a new
+     founder onto a full-screen "here is how the next ~21 minutes work" page
+     outside the workspace; they land in Ally's conversation now, which decides
+     for itself what to ask first. The guided screens are still there and still
+     reachable -- they are just no longer what sign-in means. */
+  const returnTo = location.state?.from || CHAT_FIRST_HOME;
   // Signing in to finish an AWS Marketplace link: exchange at the Marketplace
   // session endpoint, which the server may let a verified paid buyer past
   // signup capacity. Only which endpoint is called depends on this; whether
@@ -71,6 +77,13 @@ export default function Login() {
   const { setUser } = useApp();
 
   const [step, setStep] = useState('email');
+  /* Resetting a forgotten password, not signing up. The code step is shared by
+     both -- the same OTP, the same Supabase updateUser -- but what it may ask
+     for is not. A founder who already has an account has already given us
+     their name, and asking for it again at the one moment they are trying to
+     recover access reads as "start over", which is exactly what a password
+     reset must not be. See the name field in the 'code' step. */
+  const [isReset, setIsReset] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -203,7 +216,18 @@ export default function Login() {
       // Marketplace buyer signed in to confirm a link, and dropping them on the
       // dashboard would silently abandon it. Every other return-to keeps the
       // behaviour described above.
-      navigate(returnTo === AWS_MARKETPLACE_LINK_PATH ? returnTo : '/app', { replace: true });
+      if (returnTo === AWS_MARKETPLACE_LINK_PATH) {
+        navigate(returnTo, { replace: true });
+        return;
+      }
+      /* Not always the conversation. A founder part-way through a diagnosis,
+         or one who already has a report, lands on the dashboard -- the first
+         carrying a Resume Diagnosis action, the second carrying the report
+         itself. Only someone with nothing started goes to the journey home.
+         The answer comes from /dashboard/overview, which derives it from the
+         database; `profile_completed` alone cannot tell those three apart.
+         See services/journey.js::landingPath. */
+      navigate(await resolveLandingPath(), { replace: true });
       return;
     }
 
@@ -353,7 +377,7 @@ export default function Login() {
       setValidationError('Please enter the full code from your email.');
       return;
     }
-    if (!fullName.trim()) {
+    if (!isReset && !fullName.trim()) {
       setValidationError('Please tell us your name.');
       return;
     }
@@ -371,7 +395,12 @@ export default function Login() {
     setNotice('');
 
     try {
-      const founder = await verifyOtpAndSetPassword(email, code, newPassword, fullName, sessionOptions);
+      /* '' on a reset: verifyOtpAndSetPassword skips the user_metadata write
+         and the token refresh entirely when the name is blank, so an existing
+         founder's name is left exactly as it is rather than being overwritten
+         by whatever the recovery form happened to hold. */
+      const founder = await verifyOtpAndSetPassword(
+        email, code, newPassword, isReset ? '' : fullName, sessionOptions);
       // Registration is open at the client, so the code just verified and the
       // password just chosen both worked -- Supabase created the identity the
       // moment the code was sent. Whether it comes with a founders row is a
@@ -549,9 +578,16 @@ export default function Login() {
               Sign in
             </button>
             <p className="auth-alt">
-              First time here, or forgotten your password?{' '}
+              First time here?{' '}
               <button type="button" className="auth-link-btn" disabled={submitting}
-                      onClick={() => goToStep('email')}>
+                      onClick={() => { setIsReset(false); goToStep('email'); }}>
+                Create your account
+              </button>
+            </p>
+            <p className="auth-alt">
+              Forgotten your password?{' '}
+              <button type="button" className="auth-link-btn" disabled={submitting}
+                      onClick={() => { setIsReset(true); goToStep('email'); }}>
                 Email me a code
               </button>
             </p>
@@ -619,13 +655,19 @@ export default function Login() {
             {/* Google used to supply this. Nothing else in onboarding asks for
                 it, and provisioning.py names the founder row from it — without
                 this field every new founder is provisioned, and greeted, as the
-                local part of their email address. */}
+                local part of their email address.
+
+                Not shown on a reset: that founder already has a name on their
+                founders row, and re-asking for it is what made a password
+                reset feel like signing up again. */}
+            {!isReset && (
             <label className="auth-field">
               <span className="auth-label">Your name</span>
               <input className="auth-input" type="text" name="name" autoComplete="name"
                      placeholder="Priya Sharma" value={fullName} disabled={submitting}
                      onChange={(e) => { setFullName(e.target.value); setValidationError(''); }} />
             </label>
+            )}
             <label className="auth-field">
               <span className="auth-label">Choose a password</span>
               <input className="auth-input" type="password" name="new-password"

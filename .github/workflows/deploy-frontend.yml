@@ -1,4 +1,21 @@
-name: Deploy Frontend to AWS S3
+name: Deploy Frontend to AWS (S3 + CloudFront)
+
+# Builds frontend/, tests it, uploads it to the frontend S3 bucket, invalidates
+# the frontend CloudFront distribution, and then CHECKS that the distribution
+# is serving the commit it just built. A green run means "this SHA is live on
+# CloudFront", not "the upload command exited 0".
+#
+# The bucket and distribution come from infra/frontend-hosting/template.yaml.
+# Setup, cutover and rollback: DEPLOY.md, "Frontend on AWS".
+#
+# WHAT THIS DOES NOT DO: change DNS. Until the app.goxlally.ai record in
+# Route 53 is pointed at the distribution, the public site keeps being served
+# by Vercel and this workflow only updates the CloudFront copy. The last step
+# reports which build app.goxlally.ai is actually serving.
+#
+# ROLLBACK: Actions -> this workflow -> Run workflow, with `ref` set to the
+# last good commit on main. Old bundles are never deleted, so this is safe for
+# tabs that are already open.
 
 on:
   push:
@@ -11,20 +28,88 @@ on:
       # frontend change -- and then breaks THAT deploy instead of its own.
       - ".github/workflows/deploy-frontend.yml"
 
-  # Allow manual trigger from GitHub Actions tab
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit on main to deploy. Empty = tip of main. An older SHA rolls back to it."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# One production deploy at a time, and never cancel one halfway through an
+# upload. A newer push waits for the running deploy to finish.
+concurrency:
+  group: frontend-production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    name: Build & Deploy
+    name: Build, test & deploy
+    # Production comes from main only. A manual run started from any other
+    # branch does nothing.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      PUBLIC_DOMAIN: app.goxlally.ai
+      S3_BUCKET: ${{ secrets.S3_BUCKET_NAME }}
+      CF_DIST_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
 
     steps:
-      # 1. Checkout the repository
+      # Fail before building or touching AWS if anything is missing. The old
+      # workflow built without the Supabase keys and uploaded a site that
+      # loaded and did nothing, and skipped invalidation when the distribution
+      # id was unset -- both green. Missing configuration is now red.
+      - name: Check required secrets are set
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          missing=""
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION S3_BUCKET \
+                      CF_DIST_ID VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            # S3_BUCKET and CF_DIST_ID are the S3_BUCKET_NAME and
+            # CLOUDFRONT_DISTRIBUTION_ID secrets.
+            echo "::error::Missing GitHub secrets:${missing}. Nothing was built or uploaded. See DEPLOY.md, 'Frontend on AWS'."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Push: the pushed commit. Manual run: the requested commit, if any.
+          ref: ${{ inputs.ref || github.sha }}
+          # Full history, so the next step can prove the commit is on main.
+          fetch-depth: 0
+          persist-credentials: false
 
-      # 2. Set up Node.js
+      - name: Resolve the commit and check it is on main
+        run: |
+          sha=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$sha is not on main. Only reviewed, merged commits are deployed."
+            exit 1
+          fi
+          tip=$(git rev-parse origin/main)
+          if [ "$sha" != "$tip" ]; then
+            echo "::warning::Deploying $sha, which is OLDER than the tip of main ($tip). This is a rollback."
+          fi
+          echo "DEPLOY_SHA=$sha" >> "$GITHUB_ENV"
+          echo "Deploying $sha"
+
+      # Node 20 and the npm cache keyed on the lockfile, matching
+      # frontend-ci.yml so the pull request checks and the deploy build the
+      # same way.
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -32,24 +117,64 @@ jobs:
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      # 3. Install dependencies
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
 
-      # 4. Build the React/Vite app
+      # The same gates as frontend-ci.yml, repeated here because a push to
+      # main does not wait for that workflow, and a manual rollback run never
+      # triggers it at all.
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
       - name: Build
         working-directory: frontend
         run: npm run build
         env:
           NODE_ENV: production
-          # Baked into the bundle and shown in the admin bar, so anyone can
-          # see WHICH build is live instead of guessing. Yesterday a new page
-          # 404'd on a deploy marked SUCCESS and the first ten minutes went on
-          # "is it deployed?" rather than on the cause.
-          VITE_BUILD_SHA: ${{ github.sha }}
+          # vite.config.js stamps this into the admin bar (first 7 chars).
+          VITE_BUILD_SHA: ${{ env.DEPLOY_SHA }}
+          # Public by design -- the anon key is shipped to every browser and
+          # Supabase's row-level security is what protects data. Kept in
+          # secrets so they live in one place, not in the repository.
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          # VITE_API_BASE_URL is deliberately NOT set: the app calls the
+          # relative /api/v1, which CloudFront proxies to the backend, the
+          # same as vercel.json does.
 
-      # 5. Configure AWS credentials
+      # Prove the build is the one we mean to ship before uploading it.
+      # grep -q prints nothing, so no configuration value reaches the log.
+      - name: Check the build output
+        working-directory: frontend
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+        run: |
+          test -s dist/index.html || { echo "::error::dist/index.html is missing"; exit 1; }
+          if ! grep -rqF -- "$VITE_SUPABASE_URL" dist/assets; then
+            echo "::error::The Supabase URL is not in the bundle, so sign-in would not work. Not deploying."
+            exit 1
+          fi
+          # As a quoted string literal -- the minifier may use ", ' or `.
+          if ! grep -rqE -- "[\"'\`]${DEPLOY_SHA:0:7}[\"'\`]" dist/assets; then
+            echo "::error::The build SHA ${DEPLOY_SHA:0:7} is not stamped into the bundle. Not deploying."
+            exit 1
+          fi
+          # ?dpl= stamps only make sense on Vercel (Skew Protection).
+          if grep -q 'dpl=' dist/index.html; then
+            echo "::error::index.html carries Vercel ?dpl= stamps; VERCEL_DEPLOYMENT_ID leaked into the build."
+            exit 1
+          fi
+          # What the verification step reads back from CloudFront.
+          printf '{"sha":"%s"}\n' "$DEPLOY_SHA" > dist/version.json
+
+      # Long-lived keys, as before. Moving to the OIDC role the backend uses
+      # (ally-github-deploy) is a separate change; see DEPLOY.md.
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -57,46 +182,172 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      # 6. Sync /dist to S3 bucket
-      - name: Deploy to S3
+      # Refuse to upload to, or invalidate, a distribution that does not serve
+      # the frontend bucket. A distribution id pasted from the API's CloudFront
+      # (or any other) stops the run here, before anything is written.
+      - name: Check the distribution is the frontend's
         run: |
-          # Sync files (HTML, JS, CSS, assets) to S3 bucket
-          aws s3 sync frontend/dist/ s3://${{ secrets.S3_BUCKET_NAME }}/ --delete
-
-      # 7. Tell the CDN the files changed.
-      #
-      # WITHOUT THIS THE DEPLOY LOOKS LIKE IT WORKED AND CHANGES NOTHING.
-      # Vite fingerprints every asset (index-CP0Hg8LA.js), so the JS and CSS
-      # are safe to cache forever -- but `index.html` is NOT fingerprinted, and
-      # it is the file that names which bundle to load. A cached index.html
-      # keeps pointing at yesterday's bundle, so a visitor runs the old app on
-      # top of a fully updated bucket.
-      #
-      # That is exactly how a new admin page at /admin/ai-spend returned the
-      # app's own 404 on the day it shipped: the files were in S3, the workflow
-      # was green, and the browser was running a build that had never heard of
-      # the route.
-      #
-      # Only index.html needs purging. Invalidating /* costs more and buys
-      # nothing, because every other path is content-addressed.
-      #
-      # SKIPPED, NOT FAILED, when the distribution id is not configured. If the
-      # domain turns out to be served some other way, a missing secret must not
-      # start failing a deploy that is otherwise fine -- it should say so and
-      # carry on.
-      # The id is read through `env`, not `secrets`, because GitHub does NOT
-      # expose the `secrets` context to a step's `if:`. Written that way first,
-      # this step would have been skipped on every run, forever, while the
-      # workflow stayed green -- the same class of silent no-op it exists to
-      # fix.
-      - name: Invalidate CDN cache for index.html
-        env:
-          CF_DIST_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
-        run: |
-          if [ -z "$CF_DIST_ID" ]; then
-            echo "::warning::CLOUDFRONT_DISTRIBUTION_ID is not set, so no cache was invalidated. If app.goxlally.ai is served through CloudFront, visitors will keep loading the previous build until the cached index.html expires."
-            exit 0
+          info="$RUNNER_TEMP/distribution.json"
+          aws cloudfront get-distribution --id "$CF_DIST_ID" \
+            --query '{domain: Distribution.DomainName, origins: Distribution.DistributionConfig.Origins.Items[].DomainName, aliases: Distribution.DistributionConfig.Aliases.Items}' \
+            --output json > "$info"
+          if ! jq -e --arg b "$S3_BUCKET" \
+               'any(.origins[]; startswith($b + ".s3.") and endswith(".amazonaws.com"))' "$info" > /dev/null; then
+            echo "::error::CLOUDFRONT_DISTRIBUTION_ID does not have the S3_BUCKET_NAME bucket as an origin. It is not the frontend distribution (it may be the API's). Nothing was uploaded or invalidated."
+            exit 1
           fi
-          aws cloudfront create-invalidation \
-            --distribution-id "$CF_DIST_ID" \
-            --paths "/index.html" "/"
+          if ! jq -e --arg d "$PUBLIC_DOMAIN" '(.aliases // []) | index($d)' "$info" > /dev/null; then
+            echo "::warning::The distribution does not list $PUBLIC_DOMAIN as an alternate domain name, so it cannot serve that domain after DNS cutover."
+          fi
+          echo "CF_DOMAIN=$(jq -r .domain "$info")" >> "$GITHUB_ENV"
+
+      # ORDER MATTERS: bundles first, index.html last. index.html names the
+      # bundles; uploading it first would let a visitor fetch an index.html
+      # whose JS is not in the bucket yet.
+      #
+      # NO --delete. The previous workflow ran `s3 sync --delete`, which
+      # removed the previous build's bundles the moment a new one landed. A
+      # tab opened before the deploy then 404s on its next lazy-loaded page --
+      # the stale-chunk error DEPLOY.md describes, which Vercel's Skew
+      # Protection exists to prevent and CloudFront has no equivalent for. It
+      # would also leave nothing to roll back to. Old files cost cents a month
+      # (DEPLOY.md, cost); pruning them is a separate, deliberate job.
+      #
+      # Cache-Control mirrors frontend/vercel.json, with one deliberate
+      # difference: images under /assets/ are immutable like the rest of that
+      # folder, because their names are content hashes too.
+      - name: Upload bundles (hashed names, cached for a year)
+        run: |
+          # --size-only: a hashed name always holds the same bytes, so an
+          # existing file is never re-uploaded.
+          aws s3 sync frontend/dist/assets "s3://$S3_BUCKET/assets" \
+            --size-only --no-progress --only-show-errors \
+            --cache-control "public, max-age=31536000, immutable"
+
+      - name: Upload other static files
+        run: |
+          cd frontend/dist
+          # vercel.json: mp4/png/svg/webmanifest cached for a day.
+          aws s3 sync . "s3://$S3_BUCKET" --no-progress --only-show-errors \
+            --exclude "*" --include "*.png" --include "*.svg" --include "*.mp4" \
+            --exclude "assets/*" \
+            --cache-control "public, max-age=86400, stale-while-revalidate=604800"
+          # The manifest needs its content type set by hand; the CLI does not
+          # know .webmanifest and would label it binary.
+          for f in $(find . -name '*.webmanifest' -not -path './assets/*' | sed 's|^\./||'); do
+            aws s3 cp "$f" "s3://$S3_BUCKET/$f" --only-show-errors \
+              --content-type "application/manifest+json" \
+              --cache-control "public, max-age=86400, stale-while-revalidate=604800"
+          done
+          # Everything else outside /assets/: revalidate every time.
+          aws s3 sync . "s3://$S3_BUCKET" --no-progress --only-show-errors \
+            --exclude "assets/*" --exclude "*.png" --exclude "*.svg" --exclude "*.mp4" \
+            --exclude "*.webmanifest" --exclude "index.html" --exclude "version.json" \
+            --cache-control "public, max-age=0, must-revalidate"
+
+      - name: Upload index.html, then version.json
+        run: |
+          aws s3 cp frontend/dist/index.html "s3://$S3_BUCKET/index.html" --only-show-errors \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "public, max-age=0, must-revalidate"
+          aws s3 cp frontend/dist/version.json "s3://$S3_BUCKET/version.json" --only-show-errors \
+            --content-type "application/json" \
+            --cache-control "no-store"
+
+      # Only these need purging. Every app route is rewritten to /index.html
+      # BEFORE the cache lookup, so this one path covers all of them; the
+      # bundles are content-addressed and never change under the same name.
+      - name: Invalidate index.html on CloudFront
+        run: |
+          id=$(aws cloudfront create-invalidation --distribution-id "$CF_DIST_ID" \
+                 --paths "/index.html" "/" "/version.json" \
+                 --query 'Invalidation.Id' --output text)
+          echo "Invalidation $id created; waiting for it to finish"
+          aws cloudfront wait invalidation-completed --distribution-id "$CF_DIST_ID" --id "$id"
+
+      # The deploy is only green if CloudFront demonstrably serves this build
+      # AND every route vercel.json defines still works through it.
+      - name: Verify CloudFront serves this build
+        run: |
+          base="https://$CF_DOMAIN"
+          tmp="$RUNNER_TEMP/verify"; mkdir -p "$tmp"
+          fail() { echo "::error::$1"; exit 1; }
+
+          # 1. The build SHA, retried while the edge settles.
+          served=""
+          for _ in $(seq 1 12); do
+            served=$(curl -fsS "$base/version.json" | jq -r '.sha // empty' || true)
+            [ "$served" = "$DEPLOY_SHA" ] && break
+            sleep 10
+          done
+          [ "$served" = "$DEPLOY_SHA" ] || fail "CloudFront serves build '${served:-none}', expected $DEPLOY_SHA"
+          echo "ok  version.json reports $DEPLOY_SHA"
+
+          # 2. index.html is byte-for-byte the one just built.
+          curl -fsS -D "$tmp/index.headers" -o "$tmp/index.html" "$base/"
+          cmp -s "$tmp/index.html" frontend/dist/index.html || fail "CloudFront's index.html differs from this build"
+          grep -qi '^x-content-type-options: nosniff' "$tmp/index.headers" || fail "security headers are missing from responses"
+          echo "ok  index.html matches the build; security headers present"
+
+          # 3. Every JS/CSS file index.html names is reachable.
+          grep -oE '/assets/[^"?]+\.(js|css)' frontend/dist/index.html | sort -u > "$tmp/bundles.txt"
+          [ -s "$tmp/bundles.txt" ] || fail "index.html references no bundles"
+          while read -r path; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$base$path")
+            [ "$code" = "200" ] || fail "$path returned $code"
+          done < "$tmp/bundles.txt"
+          echo "ok  every bundle index.html references returns 200"
+
+          # 4. SPA routing: a deep link serves the app, not a 404.
+          curl -fsS -o "$tmp/deep.html" "$base/app/report" || fail "/app/report did not return 200"
+          cmp -s "$tmp/deep.html" frontend/dist/index.html || fail "/app/report is not served the app's index.html"
+          echo "ok  /app/report serves the app"
+
+          # 5. API proxy: /api/v1/health answers from the backend (JSON), not
+          #    from S3. 503 means the backend is up but its database is not;
+          #    that is the backend's problem, not this deploy's.
+          code=$(curl -sS -o "$tmp/health.json" -w '%{http_code}' "$base/api/v1/health")
+          jq -e . "$tmp/health.json" > /dev/null 2>&1 || fail "/api/v1/health (HTTP $code) did not come from the backend"
+          [ "$code" = "200" ] || echo "::warning::/api/v1/health reached the backend but returned $code"
+          echo "ok  /api/* reaches the backend (HTTP $code)"
+
+          # 6. /r/<token> goes to the backend, not the SPA. A made-up token
+          #    should be refused by the backend (4xx), never served index.html.
+          code=$(curl -sS -o "$tmp/r.html" -w '%{http_code}' "$base/r/deploy-check-not-a-real-token")
+          cmp -s "$tmp/r.html" frontend/dist/index.html && fail "/r/<token> was served the SPA instead of the backend"
+          case "$code" in 5*) fail "/r/<token> returned $code";; esac
+          echo "ok  /r/<token> reaches the backend (HTTP $code)"
+
+          # 7. /aws-marketplace/register: the backend answers a GET with a 303
+          #    to the SPA's /aws-marketplace/link page.
+          loc=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$base/aws-marketplace/register")
+          case "$loc" in
+            303\ *"/aws-marketplace/link"*) echo "ok  /aws-marketplace/register reaches the backend ($loc)";;
+            *) fail "/aws-marketplace/register returned '$loc', expected a 303 to /aws-marketplace/link";;
+          esac
+
+      # Informational until DNS cutover: before it, app.goxlally.ai is Vercel
+      # and will not have version.json. After cutover, set the repository
+      # VARIABLE (not secret) FRONTEND_REQUIRE_PUBLIC_DOMAIN to "true" to make
+      # a mismatch fail the run.
+      - name: Report what app.goxlally.ai serves
+        env:
+          REQUIRE_PUBLIC: ${{ vars.FRONTEND_REQUIRE_PUBLIC_DOMAIN }}
+        run: |
+          served=$(curl -fsS "https://$PUBLIC_DOMAIN/version.json" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)
+          if [ "$served" = "$DEPLOY_SHA" ]; then
+            msg="$PUBLIC_DOMAIN serves $DEPLOY_SHA from CloudFront."
+            echo "::notice::$msg"
+          elif [ "$REQUIRE_PUBLIC" = "true" ]; then
+            echo "::error::$PUBLIC_DOMAIN serves '${served:-not this CloudFront build}', expected $DEPLOY_SHA"
+            exit 1
+          else
+            msg="$PUBLIC_DOMAIN is not serving this CloudFront build yet (expected until the DNS cutover; it is still on Vercel)."
+            echo "::notice::$msg"
+          fi
+          {
+            echo "### Frontend deploy"
+            echo "- Commit: \`$DEPLOY_SHA\`"
+            echo "- CloudFront: https://$CF_DOMAIN (verified)"
+            echo "- $msg"
+          } >> "$GITHUB_STEP_SUMMARY"

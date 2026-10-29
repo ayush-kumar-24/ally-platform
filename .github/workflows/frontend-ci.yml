@@ -1,0 +1,83 @@
+name: Frontend CI
+
+# WHY THIS EXISTS. Until this file, nothing ran the frontend's tests. The only
+# frontend workflow was deploy-frontend.yml, which runs `npm ci` and
+# `npm run build` and then syncs to S3 -- so a failing test or a lint error
+# could not stop a deploy, and the 30 unit tests added with the chat-first
+# work (services/journey.js, services/drafts.js) ran on nobody's machine but
+# the author's. A test that never runs is documentation, not a safeguard.
+#
+# SEPARATE FROM THE DEPLOY WORKFLOW, DELIBERATELY. Adding these steps to
+# deploy-frontend.yml would have put them on the path that touches S3 and
+# CloudFront; a mistake here would then be a mistake in production delivery.
+# This job only ever reads the repository and builds into a throwaway runner.
+#
+# The build step is not redundant with the deploy's own build: this one runs on
+# the pull request, where it can still prevent the breakage, rather than at the
+# moment of shipping it.
+
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      # Watch itself, the way backend-ci.yml and deploy-frontend.yml do.
+      # Without this, a mistake in these steps stays invisible until the next
+      # real frontend change -- and then breaks THAT pull request instead of
+      # its own.
+      - ".github/workflows/frontend-ci.yml"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-checks:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Node 20 and the npm cache keyed on the lockfile, matching
+      # deploy-frontend.yml so CI and the deploy build the same way.
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Tests first: they are the fastest signal and the one this file exists
+      # for. `vitest run`, not watch mode -- `npm test` is already the
+      # non-interactive form in package.json.
+      - name: Unit tests
+        run: npm test
+
+      # oxlint exits 0 on warnings and non-zero on errors, and the repository
+      # currently carries 11 warnings. This step therefore catches NEW errors,
+      # not the existing warning baseline. Turning warnings into failures is a
+      # separate decision about 11 pre-existing lines, not something to smuggle
+      # in with a CI file.
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+        env:
+          NODE_ENV: production

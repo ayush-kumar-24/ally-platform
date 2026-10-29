@@ -36,6 +36,7 @@ export const TITLES = {
   '/guided/problem': 'The perceived problem',
 
   '/app': 'Compass',
+  '/app/start': 'Ally',
   '/app/ally-chat': 'Talk to Ally',
   '/app/founder-dna-journey': 'Mapping your Founder DNA',
   '/app/current-problem': 'The problem as you see it',
