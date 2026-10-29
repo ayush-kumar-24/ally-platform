@@ -63,6 +63,14 @@ const JOB_NAMES = {
   support_answer: 'Help bot — writing a reply',
   daily_quote_selection: 'Daily line on the dashboard',
   action_plan_method: 'How to do a next step',
+  ally_chat: 'Talking to Ally',
+  // Four jobs used to arrive here as one line called "Working out the
+  // diagnosis", because they share a routing row (see LLMJob, backend). They
+  // are logged under their own names now, so each can be read on its own.
+  recommendation_fallback: 'Advice for an uncovered root cause',
+  action_plan_balance: 'Balancing the report\u2019s action plan',
+  session_calibration: 'Reviewing a finished session',
+  stage_inference: 'Working out the founder\u2019s stage',
 };
 const jobName = (key) => JOB_NAMES[key] || key.replace(/_/g, ' ');
 

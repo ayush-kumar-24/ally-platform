@@ -206,3 +206,57 @@ def test_provider_for_task_propagates_founder_identity(monkeypatch):
 
     assert wrapped._founder_id == 42
     assert wrapped._founder_uuid == founder_uuid
+
+
+# --- what a call was for, vs which row routed it -----------------------------
+
+def test_a_job_can_be_logged_under_its_own_name_while_sharing_a_routing_row(monkeypatch):
+    """Four jobs share the `diagnosis_reasoning` routing row -- each for a
+    reason (a new routing key has to be seeded before it resolves). The spend
+    report groups by the LOGGED name, so sharing the row meant they arrived as
+    one line and it could not say which of them was spending."""
+    from app.services.llm import tasks as tasks_module
+    from app.services.llm.router import LLMJob, TaskModel
+
+    routed = []
+
+    def _resolve(db, task):
+        routed.append(task)
+        return TaskModel(task=task, provider="anthropic", model_id="claude-sonnet-5")
+
+    monkeypatch.setattr(tasks_module, "resolve_task_model", _resolve)
+    monkeypatch.setattr(tasks_module, "get_provider", lambda provider: _FakeProvider())
+
+    wrapped = tasks_module.provider_for_task(
+        _FakeDB(None), LLMTask.DIAGNOSIS_REASONING,
+        logged_as=LLMJob.STAGE_INFERENCE,
+    )
+
+    # Routed by the shared row...
+    assert routed == [LLMTask.DIAGNOSIS_REASONING]
+    # ...and recorded as the job it actually was.
+    assert wrapped._task == "stage_inference"
+
+
+def test_without_a_label_a_call_is_logged_under_its_routing_task(monkeypatch):
+    """Every existing caller keeps its current behaviour."""
+    from app.services.llm import tasks as tasks_module
+    from app.services.llm.router import TaskModel
+
+    monkeypatch.setattr(tasks_module, "resolve_task_model",
+                        lambda db, task: TaskModel(task=task, provider="anthropic",
+                                                   model_id="claude-sonnet-5"))
+    monkeypatch.setattr(tasks_module, "get_provider", lambda provider: _FakeProvider())
+
+    wrapped = tasks_module.provider_for_task(_FakeDB(None), LLMTask.REPORT_NARRATIVE)
+
+    assert wrapped._task == LLMTask.REPORT_NARRATIVE
+
+
+def test_log_labels_are_not_routing_tasks():
+    """LLMTask.ALL is what seeds model_task_routing. A label added there would
+    demand a routing row that is not supposed to exist -- and the four jobs
+    these name resolve through `diagnosis_reasoning` on purpose."""
+    from app.services.llm.router import LLMJob
+
+    assert not set(LLMJob.ALL) & set(LLMTask.ALL)

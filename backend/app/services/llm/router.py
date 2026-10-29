@@ -60,6 +60,39 @@ class LLMTask:
     )
 
 
+class LLMJob:
+    """What a call was FOR, as written to `llm_call_log.task`.
+
+    NOT the same thing as LLMTask, which is the ROUTING key -- the name of a
+    `model_task_routing` row that says which model answers. Four different jobs
+    share the `diagnosis_reasoning` routing row, each deliberately (see
+    build_stage_detector and its neighbours in reasoning/deps.py: a new routing
+    key has to have a row seeded before it resolves, so introducing one there
+    would make the feature fail for a reason unrelated to what it does).
+
+    The cost of that sharing landed on the spend report, which groups by this
+    column: four jobs with different prompts, different sizes and different
+    switches showed up as one line called "Working out the diagnosis", so
+    "which of these is spending the money" had no answer. These labels are what
+    the row says it was for, while routing stays exactly where it was.
+
+    DELIBERATELY NOT IN `LLMTask.ALL`: that tuple is what seeds
+    model_task_routing, and these have no row of their own on purpose.
+    """
+
+    #: Advice for a root cause the intervention library does not cover.
+    RECOMMENDATION_FALLBACK = "recommendation_fallback"
+    #: Filling the empty half of the free report's 3+3 plan.
+    ACTION_PLAN_BALANCE = "action_plan_balance"
+    #: Reviewing a whole session's grades once it is finished.
+    SESSION_CALIBRATION = "session_calibration"
+    #: Inferring the founder's stage when they did not declare one.
+    STAGE_INFERENCE = "stage_inference"
+
+    ALL = (RECOMMENDATION_FALLBACK, ACTION_PLAN_BALANCE, SESSION_CALIBRATION,
+           STAGE_INFERENCE)
+
+
 @dataclass(frozen=True)
 class TaskModel:
     task: str
