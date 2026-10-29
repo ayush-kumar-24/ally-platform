@@ -1,0 +1,475 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  GoXL Ally frontend hosting: a private S3 bucket behind a NEW CloudFront
+  distribution for app.goxlally.ai. Reproduces frontend/vercel.json (API
+  proxy, /r/<token>, /aws-marketplace/register, SPA fallback, security
+  headers). Creating this stack does not move any traffic: app.goxlally.ai
+  keeps pointing at Vercel until its Route 53 record is changed by hand.
+
+# ---------------------------------------------------------------------------
+# HOW TO DEPLOY (AWS administrator) -- full checklist in DEPLOY.md.
+#
+#   aws cloudformation deploy \
+#     --region us-east-1 \
+#     --stack-name goxl-ally-frontend \
+#     --template-file infra/frontend-hosting/template.yaml \
+#     --capabilities CAPABILITY_IAM \
+#     --parameter-overrides HostedZoneId=<goxlally.ai zone id>
+#
+# us-east-1 is required when this stack creates the certificate: CloudFront
+# only accepts ACM certificates from us-east-1. To deploy the stack in another
+# region, create the certificate there first and pass ExistingCertificateArn.
+#
+# WHAT THIS STACK DOES NOT TOUCH: the app.goxlally.ai DNS record, the API and
+# any CloudFront distribution in front of it, the backend's ALB/WAF, and the
+# S3 bucket the old workflow synced to. The only write to Route 53 is the ACM
+# validation record (_<hash>.app.goxlally.ai), which does not change how
+# app.goxlally.ai resolves.
+# ---------------------------------------------------------------------------
+
+Parameters:
+  AppDomainName:
+    Type: String
+    Default: app.goxlally.ai
+    Description: Public hostname of the app. Added to the distribution as an alternate domain name.
+
+  ApiOriginDomainName:
+    Type: String
+    Default: api.goxlally.ai
+    Description: >-
+      Backend hostname that /api/*, /r/* and /aws-marketplace/register are
+      proxied to, exactly as vercel.json does. It must present a TLS
+      certificate valid for this name. If this name is itself behind a
+      CloudFront distribution, the backend sees one more proxy hop -- check
+      TRUSTED_PROXY_HOPS (DEPLOY.md).
+
+  ExistingCertificateArn:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional. ARN of an ISSUED us-east-1 ACM certificate covering
+      AppDomainName. Leave empty to have this stack request one (requires
+      HostedZoneId and deploying in us-east-1).
+
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: >-
+      Route 53 hosted zone ID for goxlally.ai. Used ONLY to add the ACM DNS
+      validation record. Required when ExistingCertificateArn is empty.
+
+  PriceClass:
+    Type: String
+    Default: PriceClass_200
+    AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
+    Description: >-
+      CloudFront edge coverage. PriceClass_200 includes India, where most
+      users are; PriceClass_All adds South America and Oceania.
+
+  ApiOriginReadTimeoutSeconds:
+    Type: Number
+    Default: 60
+    MinValue: 1
+    MaxValue: 180
+    Description: >-
+      Seconds CloudFront waits for the backend to respond. 60 is the most
+      allowed without a quota increase; up to 180 needs an AWS Support
+      request first. Requests slower than this get a 504 from CloudFront.
+
+  NoncurrentVersionRetentionDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    Description: Days an overwritten object version (for example a previous index.html) is kept for manual restore.
+
+Rules:
+  CertificateNeedsUsEast1AndZone:
+    RuleCondition: !Equals [!Ref ExistingCertificateArn, ""]
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: >-
+          Creating the certificate requires deploying in us-east-1. Deploy
+          there, or pass ExistingCertificateArn.
+      - Assert: !Not [!Equals [!Ref HostedZoneId, ""]]
+        AssertDescription: HostedZoneId is required when ExistingCertificateArn is empty.
+
+Conditions:
+  CreateCertificate: !Equals [!Ref ExistingCertificateArn, ""]
+
+Resources:
+  # -------------------------------------------------------------------------
+  # Storage. A NEW private bucket rather than the one the old workflow synced
+  # to: attaching CloudFront to that bucket would mean replacing its bucket
+  # policy, and nobody here has seen what that policy currently allows.
+  # -------------------------------------------------------------------------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # Every overwrite of index.html keeps the previous version, so a bad
+      # deploy can also be undone object-by-object (DEPLOY.md, rollback).
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-overwritten-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref NoncurrentVersionRetentionDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - Key: project
+          Value: goxl-ally
+        - Key: component
+          Value: frontend
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowThisDistributionToRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          # ListBucket lets S3 answer 404 (not 403) for a missing file, as
+          # Vercel does. It reveals file names only to this distribution.
+          - Sid: AllowThisDistributionToList
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:ListBucket
+            Resource: !GetAtt FrontendBucket.Arn
+            Condition:
+              StringEquals:
+                "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt FrontendBucket.Arn
+              - !Sub "${FrontendBucket.Arn}/*"
+            Condition:
+              Bool:
+                "aws:SecureTransport": "false"
+
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-s3"
+        Description: GoXL Ally frontend bucket, readable only through CloudFront
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # -------------------------------------------------------------------------
+  # vercel.json's rewrites, as CloudFront Functions (viewer request).
+  #
+  # The code below is executed by infra/frontend-hosting/test-functions.mjs
+  # against the same cases vercel.json handles. Change one, run the other.
+  # -------------------------------------------------------------------------
+
+  # vercel.json:  "/((?!.*\\.).*)" -> "/index.html"
+  # Any path with no "." in it is a react-router route. Done here rather than
+  # with CloudFront custom error responses because those apply to the whole
+  # distribution and would turn the API's own 403/404 replies into the SPA.
+  SpaRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-spa-rewrite"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: "Serve index.html for app routes (vercel.json SPA catch-all)"
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          if (request.uri.indexOf('.') === -1) {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  # vercel.json:  "/r/:token" -> "<api>/api/v1/reports/shared/:token/view"
+  # :token is a single path segment. Anything else under /r/ is not a share
+  # link and gets a plain 404 instead of being sent to the backend.
+  SharedReportRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-shared-report-rewrite"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: "/r/<token> -> /api/v1/reports/shared/<token>/view"
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var match = request.uri.match(/^\/r\/([^\/]+)\/?$/);
+          if (!match) {
+            return { statusCode: 404, statusDescription: 'Not Found' };
+          }
+          request.uri = '/api/v1/reports/shared/' + match[1] + '/view';
+          return request;
+        }
+
+  # vercel.json:  "/aws-marketplace/register" -> "<api>/api/v1/aws-marketplace/register"
+  # AWS Marketplace POSTs the registration form here; every method is passed.
+  MarketplaceRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-marketplace-rewrite"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: "/aws-marketplace/register -> /api/v1/aws-marketplace/register"
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          request.uri = '/api/v1/aws-marketplace/register';
+          return request;
+        }
+
+  # vercel.json's "/(.*)" headers. OVERRIDE IS FALSE so a header the backend
+  # sets itself (for example on the shared-report page) still wins; S3 sets
+  # none, so static files always get these. Cache-Control is NOT set here --
+  # the deploy workflow writes it onto each object.
+  SecurityHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-security-headers"
+        Comment: Security headers copied from frontend/vercel.json
+        SecurityHeadersConfig:
+          ContentTypeOptions:
+            Override: false
+          FrameOptions:
+            FrameOption: SAMEORIGIN
+            Override: false
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: false
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 63072000
+            IncludeSubdomains: true
+            Preload: false
+            Override: false
+        CustomHeadersConfig:
+          Items:
+            - Header: X-Robots-Tag
+              Value: "noindex, nofollow, noarchive"
+              Override: false
+            - Header: Permissions-Policy
+              Value: "camera=(), microphone=(self), geolocation=()"
+              Override: false
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin-allow-popups
+              Override: false
+
+  # API traffic is never shared between users. Why not the managed
+  # CachingDisabled policy: CloudFront forwards the Authorization header on
+  # GET/HEAD only when it is part of the cache key, and a policy with every
+  # TTL at 0 cannot have a cache key -- so authenticated GETs could reach the
+  # backend without their bearer token. Putting Authorization (and all
+  # cookies and query strings) in the key forwards them, and keys anything
+  # the backend does mark cacheable to the exact caller, for at most 1 second.
+  ApiPassthroughCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-api-passthrough"
+        Comment: Forward Authorization, cookies and query strings; effectively no caching
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 1
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          HeadersConfig:
+            HeaderBehavior: whitelist
+            Headers:
+              - Authorization
+          CookiesConfig:
+            CookieBehavior: all
+          QueryStringsConfig:
+            QueryStringBehavior: all
+
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: CreateCertificate
+    Properties:
+      DomainName: !Ref AppDomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref AppDomainName
+          HostedZoneId: !Ref HostedZoneId
+      Tags:
+        - Key: project
+          Value: goxl-ally
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub "GoXL Ally frontend (${AppDomainName}) - stack ${AWS::StackName}"
+        Enabled: true
+        Aliases:
+          - !Ref AppDomainName
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: !Ref PriceClass
+        ViewerCertificate:
+          AcmCertificateArn: !If [CreateCertificate, !Ref Certificate, !Ref ExistingCertificateArn]
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: frontend-s3
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt OriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            DomainName: !Ref ApiOriginDomainName
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              HTTPSPort: 443
+              OriginSSLProtocols:
+                - TLSv1.2
+              OriginReadTimeout: !Ref ApiOriginReadTimeoutSeconds
+              OriginKeepaliveTimeout: 5
+
+        # Static files and every app route (via the SPA function).
+        DefaultCacheBehavior:
+          TargetOriginId: frontend-s3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # Managed "CachingOptimized": follows each object's Cache-Control.
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+
+        CacheBehaviors:
+          # vercel.json: "/api/:path*" -> "<api>/api/:path*"
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            # Off so Server-Sent Events (chat streaming) are passed through
+            # as they arrive; the backend compresses on its own if it wants.
+            Compress: false
+            CachePolicyId: !Ref ApiPassthroughCachePolicy
+            # Managed "AllViewerExceptHostHeader": every header, cookie and
+            # query string, but Host is the origin's own name -- what the
+            # backend's certificate and ALB rules expect, and what Vercel's
+            # rewrite sends today.
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+
+          - PathPattern: /r/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: !Ref ApiPassthroughCachePolicy
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt SharedReportRewriteFunction.FunctionMetadata.FunctionARN
+
+          - PathPattern: /aws-marketplace/register
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: !Ref ApiPassthroughCachePolicy
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt MarketplaceRewriteFunction.FunctionMetadata.FunctionARN
+      Tags:
+        - Key: project
+          Value: goxl-ally
+        - Key: component
+          Value: frontend
+
+  # Least privilege for the GitHub Actions deploy (deploy-frontend.yml).
+  # Created here, NOT attached: attach it to the IAM user whose keys are in
+  # the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY secrets.
+  # No s3:DeleteObject on purpose -- the workflow never deletes, so old
+  # bundles stay available to tabs opened before a deploy, and to rollbacks.
+  FrontendDeployPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Lets the GoXL Ally frontend workflow upload to its bucket and invalidate its distribution, nothing else.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ListFrontendBucket
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt FrontendBucket.Arn
+          - Sid: UploadFrontendFiles
+            Effect: Allow
+            Action: s3:PutObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+          - Sid: ReadAndInvalidateThisDistributionOnly
+            Effect: Allow
+            Action:
+              - cloudfront:GetDistribution
+              - cloudfront:CreateInvalidation
+              - cloudfront:GetInvalidation
+            Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+Outputs:
+  BucketName:
+    Description: "Set as the GitHub secret S3_BUCKET_NAME"
+    Value: !Ref FrontendBucket
+  BucketRegion:
+    Description: "Set as the GitHub secret AWS_REGION (the bucket's region)"
+    Value: !Ref "AWS::Region"
+  DistributionId:
+    Description: "Set as the GitHub secret CLOUDFRONT_DISTRIBUTION_ID"
+    Value: !Ref Distribution
+  DistributionDomainName:
+    Description: "Test the site here before any DNS change; later the Route 53 alias target"
+    Value: !GetAtt Distribution.DomainName
+  CloudFrontAliasHostedZoneId:
+    Description: "Hosted zone ID to use in the Route 53 alias record (fixed for all CloudFront distributions)"
+    Value: Z2FDTNDATAQYW2
+  CertificateArn:
+    Value: !If [CreateCertificate, !Ref Certificate, !Ref ExistingCertificateArn]
+  DeployPolicyArn:
+    Description: "Attach to the IAM user the deploy workflow signs in as"
+    Value: !Ref FrontendDeployPolicy

@@ -26,6 +26,14 @@ from app.models.llm import LLMCallLog
 
 MODEL = "claude-sonnet-5"      # $2 / $10 per million, per telemetry._PRICING
 
+#: A model that is NOT in telemetry._PRICING and never will be, because it does
+#: not exist. The tests about unpriced models were written against gpt-4o-mini,
+#: then moved to gpt-5.4-nano when that rate was read, then had to move again
+#: when THAT rate was read -- each time proving nothing about pricing and
+#: breaking a test about something else. A name no vendor will ever publish
+#: keeps those tests about what they are about.
+UNPRICED_MODEL = "test-unpriced-model-v0"
+
 
 @pytest.fixture
 def db():
@@ -208,11 +216,9 @@ def test_a_status_we_have_never_seen_counts_as_failed_not_successful(db):
 
 
 def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
-    """A rate for gpt-4o-mini was briefly taken off a comparison site and put in
-    the price map. It came back out: the panel is only worth trusting if every
-    number on it is real. So the money is reported as UNKNOWN -- which is what we
-    have -- and never as zero, which is a claim."""
-    _call(db, task="support_answer", model_id="gpt-4o-mini",
+    """The money is reported as UNKNOWN -- which is what we have -- never as
+    zero, which would be a claim."""
+    _call(db, task="daily_quote_selection", model_id=UNPRICED_MODEL,
           input_tokens=1_000_000, output_tokens=500)
 
     report = LLMSpendService(db).report(days=30)
@@ -224,7 +230,7 @@ def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
     assert row.calls == 1
     assert row.input_tokens == 1_000_000
     assert row.output_tokens == 500
-    assert any("gpt-4o-mini" in note for note in report.notes)
+    assert any(UNPRICED_MODEL in note for note in report.notes)
 
 
 def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
@@ -296,7 +302,7 @@ def test_a_provider_with_no_calls_gets_no_tab(db):
 
 
 def test_a_tab_with_an_unpriced_model_does_not_present_a_partial_total(db):
-    _call(db, provider="openai", model_id="gpt-4o-mini",
+    _call(db, provider="openai", model_id=UNPRICED_MODEL,
           input_tokens=500_000, output_tokens=0)
 
     report = LLMSpendService(db).report(days=30)
@@ -344,3 +350,205 @@ def test_the_prices_carry_the_date_they_were_last_checked():
     from app.services.llm.telemetry import PRICES_CHECKED_ON
 
     assert date.fromisoformat(PRICES_CHECKED_ON) <= date.today()
+
+
+# --- a chain provider is not a vendor -----------------------------------------
+#
+# `auto` is the failover provider: it tries several vendors in order, so a row
+# logged against it says nothing about who served the call. Left alone it put a
+# tab literally named "auto" next to "Anthropic" on the live page, with a
+# gpt-4o-mini call under a provider nobody has an account with.
+
+def test_a_call_served_through_the_failover_chain_is_credited_to_its_vendor(db):
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.by_task[0].provider == "openai"
+    assert [p.provider for p in report.providers] == ["openai"]
+
+
+def test_a_claude_model_on_the_chain_is_credited_to_anthropic(db):
+    _call(db, provider="auto", model_id=MODEL, input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30).by_task[0].provider == "anthropic"
+
+
+def test_the_openai_tab_finds_calls_stored_against_the_chain(db):
+    """The filter has to resolve the same way the label does, or clicking the
+    tab returns nothing because the stored provider is "auto"."""
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+    _call(db, provider="anthropic", model_id=MODEL,
+          input_tokens=1000, output_tokens=100)
+
+    openai = LLMSpendService(db).report(days=30, provider="openai")
+
+    assert openai.calls_month == 1
+    assert [t.model_id for t in openai.by_task] == ["gpt-4o-mini"]
+
+
+def test_an_anthropic_tab_does_not_pick_up_an_openai_call_on_the_chain(db):
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30, provider="anthropic").calls_month == 0
+
+
+def test_an_unresolvable_chain_row_keeps_its_own_name(db):
+    """A vendor under its own odd name is a visible prompt to fix the routing.
+    A silent catch-all bucket is how it stays wrong for months."""
+    _call(db, provider="auto", model_id="some-unknown-model",
+          input_tokens=1000, output_tokens=100)
+
+    assert LLMSpendService(db).report(days=30).by_task[0].provider == "auto"
+
+
+# --- the daily series the chart draws ------------------------------------------
+
+def test_the_daily_series_includes_days_with_no_calls(db):
+    """THE POINT. A chart drawn only from days that had spending joins 20
+    October to 27 October with a straight diagonal, which reads as a week of
+    steady cost. The flat run along the baseline is the honest shape."""
+    now = datetime.now(timezone.utc)
+    _call(db, input_tokens=1000, output_tokens=10, created_at=now)
+    _call(db, input_tokens=1000, output_tokens=10,
+          created_at=now - timedelta(days=4))
+
+    report = LLMSpendService(db).report(days=5)
+
+    assert len(report.daily) == 5
+    # Oldest first, so the chart does not have to sort it.
+    assert report.daily[0].spend_date < report.daily[-1].spend_date
+    assert [p.calls for p in report.daily] == [1, 0, 0, 0, 1]
+
+
+def test_the_daily_series_is_scoped_to_the_selected_tab(db):
+    now = datetime.now(timezone.utc)
+    _call(db, provider="anthropic", model_id=MODEL,
+          input_tokens=1000, output_tokens=10, created_at=now)
+    _call(db, provider="auto", model_id="gpt-4o-mini",
+          input_tokens=1000, output_tokens=10, created_at=now)
+
+    openai = LLMSpendService(db).report(days=3, provider="openai")
+
+    assert sum(p.calls for p in openai.daily) == 1
+
+
+def test_a_window_with_no_calls_still_returns_every_day(db):
+    """So the chart can say "no spend recorded" over a real axis, rather than
+    rendering nothing and leaving the reader to guess whether it is broken."""
+    report = LLMSpendService(db).report(days=7)
+
+    assert len(report.daily) == 7
+    assert all(p.calls == 0 and p.estimated_usd == 0 for p in report.daily)
+
+
+# --- cache rates differ by provider -------------------------------------------
+
+def test_an_openai_cache_read_is_priced_at_its_own_rate(db):
+    """OpenAI's table lists cached input at $0.075 against $0.15 input -- HALF
+    the input rate, where Anthropic charges a tenth. One global 0.10 would have
+    understated a cached OpenAI prompt fivefold. It bites nothing today, since
+    OpenAI reports no cache tokens for our traffic, which is exactly why it
+    would have gone unnoticed."""
+    _call(db, provider="openai", model_id="gpt-4o-mini",
+          input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    # 1M cached tokens at half of $0.15.
+    assert row.estimated_usd == pytest.approx(0.075)
+    # And the saving is the other half, not nine tenths.
+    assert row.cache_saved_usd == pytest.approx(0.075)
+
+
+def test_an_anthropic_cache_read_keeps_the_tenth_rate(db):
+    _call(db, input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+
+    row = LLMSpendService(db).report(days=30).by_task[0]
+
+    assert row.estimated_usd == pytest.approx(0.2)      # 1M at a tenth of $2
+    assert row.cache_saved_usd == pytest.approx(1.8)    # nine tenths saved
+
+
+# --- voice, which is billed by the minute ------------------------------------
+#
+# Every other figure on this page comes out of tokens x a per-million rate. A
+# transcription has no tokens, so that arithmetic prices it at $0.00 -- a real
+# cost rendered as free, on the one page whose whole job is what we are paying.
+
+def _voice(db, **kw):
+    from app.services.voice.telemetry import VOICE_TASK
+
+    return _call(db, task=VOICE_TASK, provider="openai", model_id="whisper-1",
+                 input_tokens=None, output_tokens=None, **kw)
+
+
+def test_a_voice_job_is_priced_by_the_minute(db):
+    """Ten minutes of audio at the published $0.006/minute."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.estimated_usd == pytest.approx(0.06)
+    assert row.input_tokens == 0 and row.output_tokens == 0
+
+
+def test_a_priced_voice_job_is_not_reported_as_unpriced(db):
+    """It has no token rate and never will. Marking it unpriced because of that
+    would put "No price on file for whisper-1" on a page that just priced it,
+    and would mark the provider's whole total incomplete."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.priced is True
+    assert all("whisper-1" not in note for note in report.notes)
+    assert all(tab.fully_priced for tab in report.providers)
+
+
+def test_voice_minutes_land_in_the_providers_total(db):
+    """The founder-facing question is "what does OpenAI cost us", and voice is
+    part of that bill."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    openai = [t for t in report.providers if t.provider.lower() == "openai"][0]
+
+    assert openai.estimated_usd == pytest.approx(0.06)
+
+
+def test_a_voice_call_with_no_duration_adds_nothing_rather_than_guessing(db):
+    _voice(db, audio_seconds=None)
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.estimated_usd == pytest.approx(0.0)
+    assert row.calls == 1
+
+
+def test_the_daily_quote_model_is_priced(db):
+    """It is the one call Ally makes for EVERY active founder every night, and
+    it read as "no price on file" for as long as its rate had not been read.
+    Pinned so a silent removal from the price list shows up here rather than as
+    a quiet hole in the nightly spend."""
+    from app.services.llm.telemetry import _PRICING
+
+    assert "gpt-5.4-nano" in _PRICING
+    # $0.20 / $1.25 per million, read off OpenAI's own table on 2026-10-29.
+    assert _PRICING["gpt-5.4-nano"] == (Decimal("0.20"), Decimal("1.25"))
+
+
+def test_a_cached_quote_token_costs_a_tenth_not_a_half(db):
+    """OpenAI's cached-input rate is PER MODEL: $0.02 against $0.20 here (a
+    tenth), $0.075 against $0.15 for gpt-4o-mini (a half). Applying one
+    vendor-wide ratio would misprice one of them by five times."""
+    from app.services.llm.telemetry import cache_read_multiplier
+
+    assert cache_read_multiplier("gpt-5.4-nano") == Decimal("0.10")
+    assert cache_read_multiplier("gpt-4o-mini") == Decimal("0.50")

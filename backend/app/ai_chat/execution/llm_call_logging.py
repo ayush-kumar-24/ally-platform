@@ -25,7 +25,7 @@ from __future__ import annotations
 from app.api.v1.ally.execution.schemas import AIResponse
 from app.core.logger import logger
 from app.models.llm import LLMCallLog
-from app.services.llm.telemetry import estimate_cost
+from app.services.llm.telemetry import apply_call_log_rls_context, estimate_cost
 
 CHAT_TASK = "ally_chat"
 
@@ -54,10 +54,21 @@ def record_chat_llm_call(
         status=status,
         input_tokens=ai.token_usage.prompt_tokens if ai.ok else None,
         output_tokens=ai.token_usage.completion_tokens if ai.ok else None,
+        # Recorded whether or not the provider cached anything: None when it
+        # said nothing, which is every reply today. Without these two the
+        # column `input_tokens` would be the only record of prompt size, and
+        # with a cache in play that is the uncached remainder alone -- so a
+        # working cache would read as a prompt that shrank.
+        cache_read_tokens=ai.token_usage.cache_read_tokens if ai.ok else None,
+        cache_write_tokens=ai.token_usage.cache_write_tokens if ai.ok else None,
         latency_ms=latency_ms,
         estimated_cost_usd=(
             estimate_cost(
-                model_id, ai.token_usage.prompt_tokens, ai.token_usage.completion_tokens
+                model_id,
+                ai.token_usage.prompt_tokens,
+                ai.token_usage.completion_tokens,
+                ai.token_usage.cache_write_tokens,
+                ai.token_usage.cache_read_tokens,
             )
             if status == "ok"
             else None
@@ -75,9 +86,10 @@ def record_chat_llm_call(
     try:
         session = factory()
         try:
-            if founder_uuid:
-                from app.db.session import set_founder_rls_context
-                set_founder_rls_context(session, founder_uuid)
+            # Same identity rule as the reasoning-side writer, from the same
+            # function: without it the RLS policy on llm_call_log refuses the
+            # insert on any turn we cannot name a founder for.
+            apply_call_log_rls_context(session, founder_uuid)
             session.add(row)
             session.commit()
         finally:

@@ -53,6 +53,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.services import embeddings
 from app.services.llm import LLMTask, get_provider, provider_for_task
+from app.services.llm.router import LLMJob
 from app.services.retrieval import RetrievalEngine
 
 
@@ -287,7 +288,8 @@ def _build_recommendation_fallback(db: Session):
         return None
     from app.api.v1.reasoning.engines.recommendation_llm import LLMRecommendationFallback
     return LLMRecommendationFallback(
-        provider_for_task(db, LLMTask.DIAGNOSIS_REASONING),
+        provider_for_task(db, LLMTask.DIAGNOSIS_REASONING,
+                          logged_as=LLMJob.RECOMMENDATION_FALLBACK),
     )
 
 
@@ -303,7 +305,8 @@ def _build_action_plan_balancer(db: Session):
         return None
     from app.api.v1.reasoning.engines.action_plan_llm import LLMActionPlanBalancer
     return LLMActionPlanBalancer(
-        provider_for_task(db, LLMTask.DIAGNOSIS_REASONING),
+        provider_for_task(db, LLMTask.DIAGNOSIS_REASONING,
+                          logged_as=LLMJob.ACTION_PLAN_BALANCE),
     )
 
 
@@ -317,12 +320,17 @@ def build_session_calibrator(db: Session):
     Reuses DIAGNOSIS_REASONING rather than introducing a new LLMTask, matching
     build_recommendation_fallback and build_stage_detector: a new task value
     needs a model_task_routing row to exist before it resolves, and adding one
-    here would make this fail for a reason unrelated to what it does.
+    here would make this fail for a reason unrelated to what it does. It is
+    LOGGED under its own name (`logged_as`), so sharing the routing row no
+    longer means sharing a line in the spend report.
     """
     if not settings.SESSION_CALIBRATION_LLM:
         return None
     from app.api.v1.reasoning.engines.calibration import SessionCalibrator
-    return SessionCalibrator(provider_for_task(db, LLMTask.DIAGNOSIS_REASONING))
+    return SessionCalibrator(
+        provider_for_task(db, LLMTask.DIAGNOSIS_REASONING,
+                          logged_as=LLMJob.SESSION_CALIBRATION)
+    )
 
 
 def build_stage_detector(db: Session, repository: ReasoningRepository) -> StageDetector:
@@ -336,7 +344,9 @@ def build_stage_detector(db: Session, repository: ReasoningRepository) -> StageD
     Reuses DIAGNOSIS_REASONING rather than introducing a new LLMTask, matching
     build_recommendation_fallback: a new task value needs a model_task_routing
     row to exist before it resolves, and adding one here would make this fail
-    for a reason unrelated to what it does.
+    for a reason unrelated to what it does. It is LOGGED under its own name
+    (`logged_as`), so sharing the routing row no longer means sharing a line in
+    the spend report.
     """
     if not settings.STAGE_INFERENCE_LLM:
         return StageDetector(repository)
@@ -344,7 +354,8 @@ def build_stage_detector(db: Session, repository: ReasoningRepository) -> StageD
     return StageDetector(
         repository,
         strategy=LLMStageInferenceStrategy(
-            provider_for_task(db, LLMTask.DIAGNOSIS_REASONING)
+            provider_for_task(db, LLMTask.DIAGNOSIS_REASONING,
+                              logged_as=LLMJob.STAGE_INFERENCE)
         ),
     )
 

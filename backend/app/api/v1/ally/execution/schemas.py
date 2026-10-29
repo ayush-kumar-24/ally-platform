@@ -28,10 +28,32 @@ class TokenUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    #: Prompt text served from, and stored in, the provider's prompt cache.
+    #:
+    #: NONE MEANS NOT REPORTED, not zero: most providers here say nothing about
+    #: caching, and a 0 would claim we asked and were told nothing was cached.
+    #:
+    #: These exist separately from `prompt_tokens` because a vendor reports
+    #: `prompt_tokens` as the UNCACHED REMAINDER once a cache is in play. Read
+    #: alone it would make a cached prompt look like a shrinking one -- the
+    #: prompt appears to halve while the bill stays flat and nothing explains
+    #: it. The whole prompt is the sum of all three.
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
     @classmethod
-    def of(cls, prompt: int, completion: int) -> "TokenUsage":
-        return cls(prompt, completion, prompt + completion)
+    def of(cls, prompt: int, completion: int, *,
+           cache_read: int | None = None,
+           cache_write: int | None = None) -> "TokenUsage":
+        """`total_tokens` stays prompt + completion deliberately.
+
+        It is what the founder's message record and the conversation's running
+        stats already mean by "this turn's tokens", and widening it here would
+        change those figures for a reason that has nothing to do with them. The
+        cached part is carried on its own, which is how `llm_call_log` stores it
+        and how the Usage page adds it back up.
+        """
+        return cls(prompt, completion, prompt + completion, cache_read, cache_write)
 
 
 class MediaKind(str, Enum):

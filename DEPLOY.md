@@ -1,14 +1,15 @@
 # Deploying Ally
 
-Frontend on Vercel, backend on a persistent host. **In that order — the frontend
-is useless until the backend has a URL.**
+Frontend on Vercel today, moving to AWS S3 + CloudFront (section 3); backend on
+a persistent host. **Backend first — the frontend is useless until the backend
+has a URL.**
 
-Last checked against the repo: 18 October 2026.
+Last checked against the repo: 27 October 2026.
 
 | | Today |
 |---|---|
 | Backend | Docker on one AWS EC2 instance, behind WAF + the ALB at `https://api.goxlally.ai`. Deployed by `.github/workflows/backend-deploy.yml` (ECR → SSM → EC2). Full detail: `backend/DEPLOY_AWS.md` |
-| Frontend | `app.goxlally.ai`, served through **Vercel** using `frontend/vercel.json` (updated 16 October 2026). `.github/workflows/deploy-frontend.yml` **also** builds the app and syncs it to an S3 bucket on every push to `main`. Which of the two the domain actually serves should be confirmed by the AWS team; see "The existing S3 workflow" below |
+| Frontend | `app.goxlally.ai` is served by **Vercel** (`go-xl1/ally-platform`, deployment `dpl_8j7zKJpRshJkdHmo529RLrKRroom`, commit `d866a6f`). Vercel blocks newer production deploys (Hobby plan; see section 3). Replacement prepared: S3 + CloudFront via `infra/frontend-hosting/template.yaml` and `.github/workflows/deploy-frontend.yml`, not live until the DNS cutover in section 3 |
 | Login | Supabase Auth |
 | Database | AWS RDS PostgreSQL (not Supabase) |
 
@@ -59,7 +60,7 @@ that era still holds: never put `alembic upgrade head` in the container's
 startup command, or every container that starts will race the same
 migration.
 
-## 2. Frontend on Vercel
+## 2. Frontend on Vercel (current host; the rollback target after cutover)
 
 1. **Import the repo** in Vercel → New Project.
 2. Set **Root Directory** to `frontend`. Everything else is read from
@@ -148,53 +149,255 @@ bandwidth counting against your Vercel plan. The alternative is pointing
 `VITE_API_BASE_URL` at the backend directly and adding the Vercel domain to
 `CORS_ORIGINS` — fewer hops, more moving parts.
 
-## Which one actually serves the domain
+## 3. Frontend on AWS (S3 + CloudFront) — replacing Vercel
 
-**21 Oct 2026 — VERCEL. Confirmed by the AWS team.** `app.goxlally.ai` is
-served by the Vercel project `go-xl1/ally-platform`. There is no CloudFront in
-front of it.
+**Status, 27 Oct 2026: prepared, not live.** Production is still Vercel
+deployment `dpl_8j7zKJpRshJkdHmo529RLrKRroom` (commit `d866a6f`, PR #302). Until
+the Route 53 record for `app.goxlally.ai` changes, nothing below affects what
+visitors see.
 
-The S3 workflow therefore publishes a copy nobody serves, and should be deleted
-or disabled -- see "The existing S3 workflow" below, which has been asking this
-since 16 October.
+### Why
 
-An earlier note here said "probably S3". That was wrong, and worth recording
-why: it was inferred from the Vercel account this repo's tooling could see,
-which holds one unrelated project. The real project lives on a different Vercel
-account, which only became visible later from a commit status URL. Inferring
-from what you can see, when you cannot see everything, is how that happens.
+Vercel blocks every production deploy from `main` merged by anyone other than
+the Vercel account owner: the project is on **Hobby**, and Hobby does not allow
+collaborators on private repositories. Every merge since 26 Oct (PRs #318–#323,
+merged by `aarya-1424`) is `BLOCKED`. Hobby is also limited to personal,
+non-commercial use, which a paid product does not fit. So the options were
+Vercel Pro or AWS, and AWS is close to free at our traffic (see Cost).
 
-What prompted the check: a new admin page shipped, the S3 workflow went green,
-and the page still returned the app's own 404 -- because `index.html` was served
-from cache and still named the previous JS bundle. The workflow had no cache
-invalidation step at all. It has one now (`CLOUDFRONT_DISTRIBUTION_ID`, which
-warns and carries on when unset), but the underlying question -- whether a CDN
-sits in front of the bucket, and which distribution -- is still the AWS team's
-to answer.
+*History, kept because it was wrong once:* a note here used to say the domain
+was "probably S3". On 21 Oct the AWS team confirmed it is Vercel, with no
+CloudFront in front of it. That conclusion had been drawn from the one Vercel
+account the tooling could see; the real project was on another. Don't infer
+the hosting from what you can see. Check DNS (`app` is a CNAME to
+`*.vercel-dns-017.com` today) and the response's `server` header.
 
-## The existing S3 workflow
+### What it is
 
-`.github/workflows/deploy-frontend.yml` pushes `frontend/dist` to S3 on every
-push to `main` that touches `frontend/`. It passes only `NODE_ENV`, so its
-builds have no Supabase keys and no API URL — a site that loads and does
-nothing — and it signs in to AWS with stored access keys rather than OIDC.
+| Piece | Where |
+|---|---|
+| Bucket, distribution, edge functions, security headers, certificate, deploy IAM policy | `infra/frontend-hosting/template.yaml` (CloudFormation, one stack) |
+| Tests for the edge functions | `node infra/frontend-hosting/test-functions.mjs` |
+| Build, test, upload, invalidate, verify | `.github/workflows/deploy-frontend.yml` (every push to `main` touching `frontend/`, or run by hand) |
+| PR checks for the two above | `.github/workflows/frontend-hosting-ci.yml` |
 
-Vercel (above) and this workflow are both still in the repo. **Confirm with
-the AWS team which one `app.goxlally.ai` serves.** If it is Vercel, delete this
-workflow or it will keep publishing a broken copy alongside. If it is S3, the
-workflow needs the `VITE_*` variables, and the Vercel-only parts of this file
-(rewrites, Skew Protection) need replacing.
+The stack creates a **new** private bucket and a **new** distribution. It does
+not touch the API, any CloudFront distribution in front of the API, or the
+bucket the old workflow synced to. That bucket only ever held builds without
+the Supabase keys, and it can be retired once this is live.
 
-It also gates on nothing but a successful build. If you keep any CI, add:
+**`vercel.json`, route by route.** Everything it does has an equivalent:
 
-```yaml
-      - run: npm ci && npm run lint
-        working-directory: frontend
+| `vercel.json` | CloudFront | Notes |
+|---|---|---|
+| `/api/:path*` → `api.goxlally.ai/api/:path*` | Behavior `/api/*` → origin `api.goxlally.ai` | All methods. Authorization, cookies and query strings forwarded; nothing cached. `Host` is the API's own name, as with Vercel |
+| `/aws-marketplace/register` → `/api/v1/aws-marketplace/register` | Behavior + function `marketplace-rewrite` | AWS's form POST and the backend's 303 pass through unchanged |
+| `/r/:token` → `/api/v1/reports/shared/:token/view` | Behavior `/r/*` + function `shared-report-rewrite` | `/r/a/b` (not a token) is a plain 404 instead of the SPA |
+| `/((?!.*\.).*)` → `/index.html` | Default behavior + function `spa-rewrite` | Not custom error pages, which would hide the API's own 403/404 |
+| Security headers on `/(.*)` | Response headers policy | Same values. Backend-set headers win |
+| Cache-Control per path | Written on each S3 object by the workflow | `/assets/*` one year immutable; png/svg/mp4/webmanifest one day; the rest, including `index.html`, revalidated every time |
+
+**Sign-in:** unchanged. The Supabase URL and anon key are baked in at build
+time from GitHub secrets, and the workflow refuses to deploy a bundle that
+doesn't contain them. Supabase redirect URLs need no change because the domain
+stays `app.goxlally.ai`. The refresh cookie is host-only
+(`REFRESH_COOKIE_DOMAIN` empty) and goes through `/api` exactly as before.
+
+**Client IPs:** CloudFront appends the visitor's address to `X-Forwarded-For`
+and the ALB appends CloudFront's: two hops, the same shape Vercel's proxy
+produces today. This matches the backend default `TRUSTED_PROXY_HOPS=2`. **If
+`api.goxlally.ai` is itself behind a CloudFront distribution, there are three
+hops, and rate limits would key on a CloudFront edge address.** The AWS team
+confirms which (step A1).
+
+### Who does what
+
+**AWS administrator**
+
+- **A1. Confirm before building.** Answers go in the cutover ticket.
+  1. What `api.goxlally.ai` resolves to: the ALB directly, or a CloudFront
+     distribution? This decides `TRUSTED_PROXY_HOPS` (above). Do not reuse or
+     invalidate the API's distribution for the frontend.
+  2. CAA records on `goxlally.ai`, if any, must allow `amazon.com`, or ACM
+     cannot issue the certificate.
+  3. The ALB/WAF must accept requests from CloudFront. If anything allow-lists
+     Vercel's addresses, add the CloudFront origin-facing managed prefix list.
+  4. Optional: an AWS Support quota increase for the origin response timeout
+     (default limit 60 s, up to 180 s). See Risks.
+- **A2. Deploy the stack.** It lands in us-east-1 because it creates the
+  certificate, and CloudFront only accepts us-east-1 certificates:
+
+  ```bash
+  aws cloudformation deploy --region us-east-1 \
+    --stack-name goxl-ally-frontend \
+    --template-file infra/frontend-hosting/template.yaml \
+    --capabilities CAPABILITY_IAM \
+    --parameter-overrides HostedZoneId=<goxlally.ai hosted zone id>
+  ```
+
+  Route 53 only gets the ACM validation record (`_<hash>.app.goxlally.ai`).
+  `app.goxlally.ai` keeps resolving to Vercel.
+- **A3. Attach** the stack output `DeployPolicyArn` to the IAM user whose keys
+  are in the `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` secrets. The policy
+  allows List and Put on the new bucket, and Get, CreateInvalidation and
+  GetInvalidation on the new distribution. Nothing else, and no delete.
+- **A4. Hand over** the outputs `BucketName`, `BucketRegion`, `DistributionId`
+  and `DistributionDomainName`. None of them is a credential.
+
+**GitHub / Vercel owner**
+
+- **G1. Set or update the repository secrets.** Values never go in the repo:
+
+  | Secret | Value | Status |
+  |---|---|---|
+  | `S3_BUCKET_NAME` | stack output `BucketName` | update (points at the old bucket today) |
+  | `AWS_REGION` | stack output `BucketRegion` (`us-east-1`) | update. Only this workflow uses it |
+  | `CLOUDFRONT_DISTRIBUTION_ID` | stack output `DistributionId` | new |
+  | `VITE_SUPABASE_URL` | same value as the Vercel project's | new |
+  | `VITE_SUPABASE_ANON_KEY` | same value as the Vercel project's | new |
+  | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | unchanged | existing |
+
+  Until all of these are set, the workflow fails at its first step, before it
+  builds or uploads anything.
+- **G2. Merge the PR.** The merge runs the workflow, which deploys
+  `main` to CloudFront only and verifies it (below). The public site is still
+  Vercel.
+- **Vercel: change nothing.** Keep the project, the `app.goxlally.ai` domain
+  and deployment `dpl_8j7z…` as they are. They are the rollback.
+
+### What a deploy does, and what "green" means
+
+1. Checks the secrets, then that the commit is on `main`. A manual run may
+   name an older commit on `main`, which is how you roll back.
+2. Runs `npm ci`, unit tests, lint, and a production build with the
+   Supabase config and `VITE_BUILD_SHA`.
+3. Checks the bundle contains the Supabase URL and the build SHA, and no
+   Vercel `?dpl=` stamps. Writes `version.json` with the SHA.
+4. Refuses to continue unless the distribution has the frontend bucket as an
+   origin. A wrong ID, such as the API's distribution, stops here, before any
+   upload or invalidation.
+5. Uploads `/assets/*`, then other static files, then `index.html`, then
+   `version.json`. **Nothing is deleted** (below).
+6. Invalidates `/index.html`, `/` and `/version.json`, and waits. That covers
+   every app route, because they are all rewritten to `/index.html` before
+   the cache lookup.
+7. Verifies against the distribution's own domain. Any failure turns the
+   run red:
+   - `version.json` reports this SHA
+   - `index.html` is byte-identical to the build
+   - every bundle it names returns 200
+   - `/app/report` serves the app
+   - `/api/v1/health` answers JSON from the backend
+   - `/r/<made-up token>` reaches the backend
+   - `/aws-marketplace/register` 303s to `/aws-marketplace/link`
+   - security headers are present
+8. Reports which build `app.goxlally.ai` serves. Before cutover that is
+   informational. After cutover, set the repository **variable**
+   `FRONTEND_REQUIRE_PUBLIC_DOMAIN=true` so a mismatch fails the run.
+
+**Why no `--delete`.** The old workflow deleted the previous build's bundles
+as soon as a new one landed. A tab opened before the deploy then 404s on its
+next lazy-loaded page, which is the stale-chunk failure described under Skew
+Protection above. Vercel prevents that with Skew Protection, and CloudFront has
+no equivalent. Keeping old bundles gives the same result, and it means a
+rollback has files to roll back to. The deploy policy has no delete permission
+at all. Pruning, if it is ever worth it (about 4 MB per build), should be its
+own reviewed job that keeps at least the last few releases.
+
+### Staged cutover
+
+| Stage | Who | Production impact |
+|---|---|---|
+| 0. Merge-ready PR (this change) | Claude / owner | none |
+| 1. A1–A4: confirm, deploy stack, attach policy, hand over outputs | AWS | none: new resources only |
+| 2. G1–G2: secrets, merge, first workflow run green | owner | none: CloudFront copy only |
+| 3. Pre-cutover QA with the real hostname | owner + AWS | none |
+| 4. DNS cutover | AWS, with owner present | **yes**: the switch |
+| 5. Watch, then enforce | owner | none |
+
+**Stage 3.** Test on the real hostname without changing DNS:
+
+```bash
+ip=$(dig +short <DistributionDomainName> | head -1)
+curl -sS --resolve app.goxlally.ai:443:$ip https://app.goxlally.ai/version.json
 ```
 
-Several bugs found in development built cleanly and failed at runtime — a
-missing import, buttons with no handler. `no-undef` is enabled in
-`.oxlintrc.json` and catches the first class.
+For a browser, map that IP to `app.goxlally.ai` in your hosts file. The
+certificate and alias are already on the distribution, so sign-in, cookies and
+Google redirects behave exactly as they will after cutover. Plain
+`*.cloudfront.net` cannot test Google sign-in, because Supabase only redirects
+to listed URLs. Walk `MANUAL_QA_CHECKLIST.md`: email OTP and Google sign-in,
+token refresh after reload, a chat stream, a shared `/r/<token>` link, the
+admin bar build SHA, and an AWS Marketplace registration if one can be
+triggered. Remove the hosts entry afterwards.
+
+**Stage 4.**
+1. At least one old-TTL ahead, lower the `app.goxlally.ai` record's TTL to
+   60 s.
+2. In one Route 53 change batch, delete the CNAME and create `A` + `AAAA`
+   alias records: target `DistributionDomainName`, hosted zone
+   `Z2FDTNDATAQYW2`.
+3. Confirm:
+   - `curl -sI https://app.goxlally.ai` shows `server: CloudFront` (or
+     `x-cache` / `via ... cloudfront`)
+   - `https://app.goxlally.ai/version.json` returns the expected SHA
+   - a sign-in works
+
+**Stage 5.**
+- Set `FRONTEND_REQUIRE_PUBLIC_DOMAIN=true`.
+- Watch `/frontend-errors` for `chunk_load` spikes and the API for 504s.
+- Keep the Vercel project and domain for at least two weeks before
+  disconnecting or pausing it.
+
+### Rollback
+
+| Situation | Action | Time |
+|---|---|---|
+| Before stage 4 | Nothing to undo. Vercel still serves | — |
+| A bad build is live on CloudFront | Actions → *Deploy Frontend to AWS* → Run workflow, `ref` = last good SHA on `main`. Old bundles are still there | ~5 min |
+| One file needs restoring | The bucket is versioned: restore the previous version of e.g. `index.html`, then invalidate it | minutes |
+| CloudFront hosting itself is broken | Put the Route 53 record back to the Vercel CNAME `c346160e72170054.vercel-dns-017.com` | TTL (60 s if lowered) |
+
+The last row serves Vercel's **current production**, which is `d866a6f`, the
+build from before this migration. It is not `main`, because Vercel cannot
+deploy aarya's merges. Vercel's certificate for the domain renews over HTTP
+validation, so if DNS has pointed away for more than about two months, expect
+a short certificate re-issue after rolling back.
+
+### Cost (to be confirmed by the AWS administrator)
+
+| Item | Expected |
+|---|---|
+| CloudFront | Always-free tier: 1 TB transfer, 10 M requests and 2 M function invocations a month. Beyond: roughly $0.085–0.11/GB and ~$0.01 per 10 k requests, varying by region. **API traffic through `/api` counts too** |
+| Invalidations | First 1,000 paths a month free; a deploy uses 3 |
+| S3 | A few MB per build plus 90 days of overwritten versions: cents a month |
+| ACM certificate | Free |
+| Route 53 | The zone already exists; alias queries to CloudFront are free |
+| Not used, on purpose | Dedicated-IP TLS ($600/month: `sni-only` is set), CloudFront WAF, access logs. Add them deliberately if wanted |
+
+Expected total at current traffic: **about $0/month**.
+
+### Risks and known differences
+
+- **Long requests: a decision is needed before stage 4.** CloudFront waits at
+  most 60 s for the backend to respond (180 s with a quota increase). Admin
+  *Regenerate report* runs synchronously for about 203 s
+  (`frontend/src/services/admin.js`). Through CloudFront it will return a 504
+  while the backend carries on and finishes, which is the same "it said it
+  failed but it worked" bug that file documents. Everything else in the app
+  times out at 20–45 s, and chat streams send data as they go, so they are
+  unaffected. Options: make that endpoint asynchronous (backend change), or
+  accept and document it for admins.
+- **Client IPs:** see above. Settle `TRUSTED_PROXY_HOPS` in A1.
+- **CAA / certificate:** if issuance stalls, check CAA first.
+- **No Skew Protection.** Covered by retaining old bundles, and by
+  `loadChunk.js` and `ErrorBoundary` for anything left.
+- **Secrets are long-lived access keys**, as before. Moving this workflow to
+  the OIDC role the backend uses (`ally-github-deploy`) is a recommended
+  follow-up.
+- **Manual runs** can only deploy commits on `main`, and only from `main`. A
+  GitHub environment with required reviewers would add an approval gate if
+  wanted.
 
 ## Report PDFs need a second container
 
@@ -291,6 +494,8 @@ different calendar, different auth model — do not reuse credentials between th
       on container start)
 - [ ] Google sign-in completes and lands on `/guided/welcome`
 - [ ] A deep link (`/app/report`) survives a hard refresh
+- [ ] After the AWS cutover: `https://app.goxlally.ai/version.json` reports the
+      commit you expect, and the response comes from CloudFront (section 3)
 - [ ] The onboarding → diagnosis → report → tour → dashboard journey completes
 - [ ] Sign out returns you to the landing page and a refresh does not restore
       the session

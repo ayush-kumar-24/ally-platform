@@ -38,14 +38,15 @@ and `failed_usd` rather than being folded into a total nobody can decompose.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
 
 from app.core.logger import logger
 from app.services.llm.telemetry import (
-    _CACHE_READ_MULTIPLIER, _PRICING, _MILLION,
+    _PRICING, _MILLION, _SECONDS_PER_MINUTE, audio_rate_per_minute,
+    cache_read_multiplier,
 )
 
 
@@ -97,6 +98,20 @@ class TaskSpend:
 
 
 @dataclass(frozen=True)
+class DayPoint:
+    """One day's spend, for the chart.
+
+    Computed in SQL from the per-call log rather than derived from `by_task`,
+    which is already summed over the whole window and cannot be taken apart
+    again.
+    """
+
+    spend_date: date
+    estimated_usd: float
+    calls: int
+
+
+@dataclass(frozen=True)
 class WasteRow:
     """Money that bought nothing, by job."""
 
@@ -122,6 +137,10 @@ class SpendReport:
     #: others and there would be no way back.
     providers: list[ProviderTab] = field(default_factory=list)
     by_task: list[TaskSpend] = field(default_factory=list)
+    #: Oldest first. Days with no calls are present with zero, so the chart has
+    #: no gaps to interpolate across -- a line that skips a quiet day implies
+    #: spending continued through it.
+    daily: list[DayPoint] = field(default_factory=list)
     waste: list[WasteRow] = field(default_factory=list)
     #: Calls with no attempt count at all -- made before counting shipped.
     #: Counted over the SAME population as `calls_month` (successful calls), so
@@ -135,8 +154,78 @@ class SpendReport:
     notes: list[str] = field(default_factory=list)
 
 
+#: Providers that are a CHAIN, not a vendor. `auto` is the failover provider
+#: (integrations/llm/routing.py): it tries several vendors in order, so a row
+#: logged against it says nothing about who actually served the call. Left as-is
+#: these show up as a tab literally named "auto" next to "Anthropic", which is
+#: how a gpt-4o-mini call came to sit under a provider nobody has an account
+#: with.
+_CHAIN_PROVIDERS = {"auto", "failover"}
+
+#: Model-id prefix -> the vendor that owns it. This is not a guess: a model id
+#: names its vendor, and no other vendor serves a `claude-` or `gpt-` model.
+_VENDOR_BY_PREFIX = (
+    ("claude-", "anthropic"),
+    ("gpt-", "openai"),
+    ("o1-", "openai"),
+    ("o3-", "openai"),
+    ("gemini-", "gemini"),
+)
+
+
+def _vendor(provider: str, model_id: str) -> str:
+    """Who actually served this call.
+
+    A row logged against a chain provider is resolved from its model id. A
+    provider we cannot resolve is returned UNCHANGED rather than bucketed into
+    "other": a vendor appearing under its own odd name is a visible prompt to
+    fix the routing, while a silent catch-all is how it stays wrong for months.
+    """
+    if provider not in _CHAIN_PROVIDERS:
+        return provider
+    model = (model_id or "").lower()
+    for prefix, vendor in _VENDOR_BY_PREFIX:
+        if model.startswith(prefix):
+            return vendor
+    return provider
+
+
+def _as_date(value) -> date | None:
+    """A grouped date, whatever the driver returned for it.
+
+    Postgres gives a real date for `cast(created_at as date)`; SQLite gives a
+    string. Normalised here, where rows become objects, so no reader has to
+    re-handle it -- the same reason provider_spend.py does it.
+    """
+    if value is None or (isinstance(value, date) and not isinstance(value, datetime)):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        logger.warning("llm spend: undatable day value %r", value)
+        return None
+
+
 def _rate(model_id: str) -> tuple[Decimal, Decimal] | None:
     return _PRICING.get(model_id)
+
+
+def _audio_cost(model_id: str, seconds) -> Decimal | None:
+    """What a group's recorded audio cost, or None when there is no rate.
+
+    Transcription is billed per MINUTE, so its cost cannot come out of the
+    token arithmetic the rest of this module does -- a voice row has no tokens
+    at all and would price as $0.00 while really costing money. None here means
+    "no rate on file", which is a different thing from "no audio", and the
+    caller has to keep them apart: one makes the tab's total incomplete, the
+    other is simply a row with nothing to add.
+    """
+    rate = audio_rate_per_minute(model_id)
+    if rate is None:
+        return None
+    return Decimal(str(seconds or 0)) / _SECONDS_PER_MINUTE * rate
 
 
 def _usd(value: Decimal) -> float:
@@ -168,7 +257,7 @@ class LLMSpendService:
         by_task = [self._to_task_spend(r) for r in rows]
         by_task.sort(key=lambda t: t.estimated_usd, reverse=True)
 
-        unpriced = sorted({t.model_id for t in by_task if _rate(t.model_id) is None})
+        unpriced = sorted({t.model_id for t in by_task if not t.priced})
         if unpriced:
             # Said out loud rather than quietly counting those calls as free.
             notes.append(
@@ -207,6 +296,7 @@ class LLMSpendService:
             provider=provider,
             providers=providers,
             by_task=by_task,
+            daily=self._daily(since, today, provider),
             waste=self._waste(since, provider),
             unmeasured_calls=self._unmeasured(since, provider),
             failed_calls=failed_calls,
@@ -221,10 +311,29 @@ class LLMSpendService:
 
         One helper rather than the clause written out per query, because the
         failure this guards against is a tab where ONE figure forgot to filter.
+
+        A vendor tab also matches rows logged against a CHAIN provider whose
+        model belongs to that vendor -- otherwise clicking "OpenAI" returns
+        nothing, because those rows are stored as "auto" and only their model id
+        says who served them. The prefixes come from _VENDOR_BY_PREFIX so the
+        filter and the labelling can never disagree.
         """
         if provider is None:
             return "", {}
-        return " and provider = :provider", {"provider": provider}
+
+        prefixes = [p for p, vendor in _VENDOR_BY_PREFIX if vendor == provider]
+        if not prefixes:
+            return " and provider = :provider", {"provider": provider}
+
+        chain = ", ".join(f":chain{i}" for i in range(len(_CHAIN_PROVIDERS)))
+        like = " or ".join(f"lower(model_id) like :pfx{i}" for i in range(len(prefixes)))
+        params: dict = {"provider": provider}
+        for i, name in enumerate(sorted(_CHAIN_PROVIDERS)):
+            params[f"chain{i}"] = name
+        for i, prefix in enumerate(prefixes):
+            params[f"pfx{i}"] = f"{prefix}%"
+        return (f" and (provider = :provider"
+                f" or (provider in ({chain}) and ({like})))"), params
 
     def _provider_tabs(self, since: datetime) -> list[ProviderTab]:
         """The tab strip: every provider with calls in the window.
@@ -237,7 +346,8 @@ class LLMSpendService:
             "select provider, model_id, count(*) as calls,"
             " coalesce(sum(input_tokens), 0) as input_tokens,"
             " coalesce(sum(output_tokens), 0) as output_tokens,"
-            " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens"
+            " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,"
+            " coalesce(sum(audio_seconds), 0) as audio_seconds"
             " from llm_call_log"
             " where created_at >= :since and status = 'ok'"
             " group by provider, model_id"
@@ -246,21 +356,38 @@ class LLMSpendService:
         tabs: dict[str, dict] = {}
         for raw in rows:
             r = dict(raw)
-            name = str(r["provider"])
+            name = _vendor(str(r["provider"]), str(r["model_id"]))
             tab = tabs.setdefault(name, {"calls": 0, "usd": Decimal("0"),
                                          "fully_priced": True})
             tab["calls"] += int(r["calls"])
+
+            # Audio first, and on its own terms: a transcription is billed per
+            # minute and has no tokens, so the token arithmetic below would
+            # price it at $0.00 -- a real cost rendered as free.
+            seconds = float(r["audio_seconds"] or 0)
+            if seconds > 0:
+                audio = _audio_cost(str(r["model_id"]), seconds)
+                if audio is None:
+                    tab["fully_priced"] = False
+                else:
+                    tab["usd"] += audio
+
             price = _rate(str(r["model_id"]))
             if price is None:
                 # The tab's total is now short by this model's cost, and the tab
                 # has to say so rather than presenting a partial sum as a total.
-                tab["fully_priced"] = False
+                # Not for an audio-only model, though: it has no token cost to
+                # be short OF, and saying "no price on file" for a model we
+                # just priced by the minute would be plainly wrong.
+                if seconds <= 0:
+                    tab["fully_priced"] = False
                 continue
             in_rate, out_rate = price
+            read_multiplier = cache_read_multiplier(str(r["model_id"]))
             tab["usd"] += (
                 Decimal(r["input_tokens"]) * in_rate
                 + Decimal(r["output_tokens"]) * out_rate
-                + Decimal(r["cache_read_tokens"]) * in_rate * _CACHE_READ_MULTIPLIER
+                + Decimal(r["cache_read_tokens"]) * in_rate * read_multiplier
             ) / _MILLION
 
         return sorted(
@@ -279,6 +406,7 @@ class LLMSpendService:
             " coalesce(sum(output_tokens), 0) as output_tokens,"
             " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,"
             " coalesce(sum(cache_write_tokens), 0) as cache_write_tokens,"
+            " coalesce(sum(audio_seconds), 0) as audio_seconds,"
             " round(avg(latency_ms)) as avg_ms"
             " from llm_call_log"
             " where created_at >= :since and status = 'ok'" + only +
@@ -291,12 +419,24 @@ class LLMSpendService:
         price = _rate(model_id)
         cost = Decimal("0")
         saved = Decimal("0")
+
+        # Minutes of audio, costed per minute. Kept out of the token
+        # arithmetic below rather than folded into it: the two are billed on
+        # different units and only the dollars are comparable.
+        seconds = float(r.get("audio_seconds") or 0)
+        audio = _audio_cost(model_id, seconds) if seconds > 0 else None
+        if audio is not None:
+            cost += audio
+
         if price is not None:
             in_rate, out_rate = price
+            # Per MODEL, not one global ratio: Anthropic charges a tenth of the
+            # input rate for a cache read, OpenAI half.
+            read_multiplier = cache_read_multiplier(model_id)
             cost = (
                 Decimal(r["input_tokens"]) * in_rate
                 + Decimal(r["output_tokens"]) * out_rate
-                + Decimal(r["cache_read_tokens"]) * in_rate * _CACHE_READ_MULTIPLIER
+                + Decimal(r["cache_read_tokens"]) * in_rate * read_multiplier
                 # The write premium is deliberately NOT added into `cost` here:
                 # it is already in the per-call estimated_cost_usd column, and
                 # this figure exists to be comparable with it.
@@ -306,10 +446,10 @@ class LLMSpendService:
             # caching work set out to produce.
             saved = (
                 Decimal(r["cache_read_tokens"]) * in_rate
-                * (Decimal("1") - _CACHE_READ_MULTIPLIER)
+                * (Decimal("1") - read_multiplier)
             ) / _MILLION
         return TaskSpend(
-            provider=str(r["provider"]),
+            provider=_vendor(str(r["provider"]), model_id),
             task=str(r["task"]),
             model_id=model_id,
             calls=int(r["calls"]),
@@ -320,8 +460,56 @@ class LLMSpendService:
             estimated_usd=_usd(cost),
             cache_saved_usd=_usd(saved),
             avg_ms=int(r["avg_ms"]) if r.get("avg_ms") is not None else None,
-            priced=price is not None,
+            # Priced if everything this row actually consumed has a rate. An
+            # audio-only row is priced by its per-minute rate and has no tokens
+            # to price, so demanding a token rate of it would mark a row we
+            # costed correctly as unpriced.
+            priced=(audio is not None) if seconds > 0 else (price is not None),
         )
+
+    def _daily(self, since: datetime, today: datetime,
+               provider: str | None = None) -> list[DayPoint]:
+        """Spend per day across the window, oldest first, with no gaps.
+
+        `date(created_at)` rather than `cast(created_at as date)`: CAST to DATE
+        has NUMERIC affinity in SQLite and returns the leading number (2026),
+        not a date, so every group key failed to parse and the series came back
+        all zeroes. Postgres handles the cast fine -- which is the dangerous
+        part, since CI would have passed and the chart would have been flat in
+        production. `date(x)` is a function in both.
+
+        Both read the day in the session timezone, which is UTC for this app, in
+        line with the UTC day boundaries the rest of this module uses.
+        """
+        only, params = self._only(provider)
+        rows = self._rows(text(
+            "select date(created_at) as day,"
+            " coalesce(sum(estimated_cost_usd), 0) as usd,"
+            " count(*) as calls"
+            " from llm_call_log"
+            " where created_at >= :since and status = 'ok'" + only +
+            " group by date(created_at)"
+        ), {"since": since, **params})
+
+        by_day: dict[date, tuple[float, int]] = {}
+        for raw in rows:
+            r = dict(raw)
+            day = _as_date(r["day"])
+            if day is not None:
+                by_day[day] = (float(r["usd"] or 0), int(r["calls"] or 0))
+
+        # Every day in the window, including the quiet ones. A chart drawn only
+        # from days that had calls would join 3 October to 11 October with a
+        # straight line, which reads as a week of steady spending.
+        out: list[DayPoint] = []
+        day = since.date()
+        last = today.date()
+        while day <= last:
+            usd, calls = by_day.get(day, (0.0, 0))
+            out.append(DayPoint(spend_date=day, estimated_usd=round(usd, 6),
+                                calls=calls))
+            day += timedelta(days=1)
+        return out
 
     def _waste(self, since: datetime, provider: str | None = None) -> list[WasteRow]:
         """Retries we were billed for, and replies we could not use.

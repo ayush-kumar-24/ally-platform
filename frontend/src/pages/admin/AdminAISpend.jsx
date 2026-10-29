@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getLlmSpend, getProviderSpend } from '../../services/admin';
 import { EmptyState, ErrorState, Loading } from './AdminUI';
+import SpendChart from './SpendChart';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
 const pct = (v) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—');
@@ -62,6 +63,17 @@ const JOB_NAMES = {
   support_answer: 'Help bot — writing a reply',
   daily_quote_selection: 'Daily line on the dashboard',
   action_plan_method: 'How to do a next step',
+  ally_chat: 'Talking to Ally',
+  // Four jobs used to arrive here as one line called "Working out the
+  // diagnosis", because they share a routing row (see LLMJob, backend). They
+  // are logged under their own names now, so each can be read on its own.
+  recommendation_fallback: 'Advice for an uncovered root cause',
+  action_plan_balance: 'Balancing the report\u2019s action plan',
+  session_calibration: 'Reviewing a finished session',
+  stage_inference: 'Working out the founder\u2019s stage',
+  // Billed per minute of audio, not by tokens -- so it shows calls and no
+  // token counts, which is the truth about it rather than a gap.
+  voice_transcription: 'Voice typing (speech to text)',
 };
 const jobName = (key) => JOB_NAMES[key] || key.replace(/_/g, ' ');
 
@@ -89,6 +101,19 @@ const providerName = (key) => PROVIDER_NAMES[key] || key;
  *  no AI calls, so it has no per-job breakdown and never appears in
  *  `llm_call_log`; its tab is driven entirely by the provider-spend endpoint. */
 const AWS = 'aws';
+
+/** The tabs, ALWAYS all of them, in this order.
+ *
+ *  Built from data at first: a tab appeared only once its provider had rows, on
+ *  the reasoning that a permanently empty tab teaches a reader that empty might
+ *  mean broken. That was wrong here, for two reasons. It made the navigation
+ *  unpredictable — the row of buttons changed shape depending on the period, so
+ *  there was no fixed place to click for AWS. And it answered the wrong worry:
+ *  the fix for "is this empty or broken?" is to SAY which, inside the tab, not
+ *  to remove the tab and leave the reader unable to ask at all.
+ *
+ *  So these three are always shown, and an empty one explains itself. */
+const PROVIDER_TABS = ['anthropic', 'openai', AWS];
 
 export default function AdminAISpend() {
   const [data, setData] = useState(null);
@@ -121,15 +146,28 @@ export default function AdminAISpend() {
       .then(([spend, invoice]) => {
         setData(spend);
         setBilled(invoice);
-        // AWS is appended to the strip rather than coming from llm_call_log,
-        // which has no AWS rows and never will.
-        const awsTab = (invoice?.by_provider ?? []).find((p) => p.provider === AWS);
-        setTabs([
-          ...(spend?.providers ?? []),
-          ...(awsTab ? [{ provider: AWS, calls: null,
-                          estimated_usd: awsTab.amount_usd,
-                          fully_priced: true }] : []),
-        ]);
+        // One entry per fixed tab, whether or not it has data, plus any provider
+        // that turned up in the log and isn't on the list — an unexpected vendor
+        // is worth seeing, not hiding.
+        const fromCalls = spend?.providers ?? [];
+        const fromInvoice = invoice?.by_provider ?? [];
+        const extras = fromCalls
+          .map((p) => p.provider)
+          .filter((p) => !PROVIDER_TABS.includes(p));
+
+        setTabs([...PROVIDER_TABS, ...extras].map((name) => {
+          const calls = fromCalls.find((p) => p.provider === name);
+          const billed = fromInvoice.find((p) => p.provider === name);
+          return {
+            provider: name,
+            calls: calls?.calls ?? null,
+            // AWS has no entry in `fromCalls` and never will, so its figure
+            // comes from the invoice side only.
+            estimated_usd: calls?.estimated_usd ?? billed?.amount_usd ?? null,
+            fully_priced: calls ? calls.fully_priced !== false : true,
+            hasData: Boolean(calls || billed),
+          };
+        }));
       })
       .catch(setError)
       .finally(() => setLoading(false));
@@ -147,6 +185,16 @@ export default function AdminAISpend() {
   // AWS's own figures, pulled out once. `by_provider` is a list even on a
   // single-provider tab, so the row is looked up rather than assumed first.
   const awsTotal = (billed?.by_provider ?? []).find((p) => p.provider === AWS);
+  // OpenAI reports its invoice too. Fetched all along and shown only on the AWS
+  // tab, which meant the page stored a real figure and displayed an estimate
+  // instead — the exact thing it tells the reader it does not do.
+  const openaiBilled = (billed?.by_provider ?? []).find((p) => p.provider === 'openai');
+  // How much of the requested period we actually hold. The sync's default
+  // window is 14 days, so asking for 90 returns the same 14 and a card headed
+  // "last 90 days" overstates what it is a total OF. The figure was never
+  // wrong; the label was.
+  const awsCovered = awsTotal?.days_covered ?? 0;
+  const awsShort = Boolean(awsTotal) && awsCovered > 0 && awsCovered < days;
   const awsServices = (billed?.by_service ?? []).filter((s) => s.provider === AWS);
 
   const CARDS = [
@@ -182,17 +230,70 @@ export default function AdminAISpend() {
     },
   ];
 
+  // The provider's OWN figure, shown next to ours rather than instead of it.
+  // Both on screen is the point: the gap between them is the only signal we get
+  // that our costing has drifted — a model we are not pricing, calls nobody
+  // logged. Showing one would lose that; replacing ours with theirs would lose
+  // the per-job breakdown an invoice cannot give.
+  if (provider === 'openai' && openaiBilled) {
+    CARDS.push({
+      label: `Billed by OpenAI, last ${days} days`,
+      value: usdBig(openaiBilled.amount_usd),
+      note: 'Their invoice figure, not ours',
+    });
+  }
+
+  // On "All", AWS is added as its own card and then as a combined total. It is
+  // not folded into "Spend" above, because that figure is our estimate of AI
+  // calls and AWS is a measured bill for servers — one number covering both
+  // would be neither.
+  if (!provider && awsTotal) {
+    const combined = (data?.spend_month_usd ?? 0) + (awsTotal.amount_usd ?? 0)
+      + (openaiBilled?.amount_usd ?? 0);
+    CARDS.push({
+      label: awsShort
+        ? `AWS bill, ${awsCovered} day${awsCovered === 1 ? '' : 's'} stored`
+        : `AWS bill, last ${days} days`,
+      value: usdBig(awsTotal.amount_usd),
+      note: awsShort
+        ? `Only ${awsCovered} of the ${days} days asked for are stored`
+        : 'Real charges, per AWS Cost Explorer',
+    });
+    CARDS.push({
+      label: `Everything, last ${days} days`,
+      value: usdBig(combined),
+      // Named out loud when the windows differ. Adding 90 days of AI spend to
+      // 14 days of AWS spend and printing one figure is the kind of total
+      // someone takes to a meeting.
+      note: awsShort
+        ? `Mixes ${days} days of AI spend with only ${awsCovered} days of AWS — not a like-for-like total`
+        : 'Our AI estimate plus the real AWS and OpenAI bills — a mix of both kinds',
+    });
+  }
+
   return (
     <>
       <h1 className="adm-h1">AI spend</h1>
-      <p className="adm-sub">
-        What {provider ? providerName(provider) : 'the model'} costs us, per job,
-        over the last {days} days.{' '}
-        <strong>These are our own figures, counted from every call Ally makes —
-        not the provider&apos;s invoice.</strong>{' '}
-        They cover Ally only, so they will not match a console total that also
-        includes the playground and anything else on the same account.
-      </p>
+      {/* Branched per tab. The AWS tab previously carried the AI-call wording —
+          "not the provider's invoice" — directly above a panel stating "these
+          are the real bill". Two contradictory claims about the same number, on
+          one screen, is worse than either alone. */}
+      {provider === AWS ? (
+        <p className="adm-sub">
+          What AWS charges us, by service, over the last {days} days.{' '}
+          <strong>These are the real bill, read from AWS Cost Explorer.</strong>{' '}
+          The only figures on this page that are not our own arithmetic.
+        </p>
+      ) : (
+        <p className="adm-sub">
+          What {provider ? providerName(provider) : 'the model'} costs us, per job,
+          over the last {days} days.{' '}
+          <strong>These are our own figures, counted from every call Ally makes —
+          not the provider&apos;s invoice.</strong>{' '}
+          They cover Ally only, so they will not match a console total that also
+          includes the playground and anything else on the same account.
+        </p>
+      )}
 
       {/* Tabs, not a dropdown: the whole point is seeing one provider at a time
           AND seeing at a glance that the others exist. A provider appears here
@@ -201,7 +302,7 @@ export default function AdminAISpend() {
       <div className="adm-panel" style={{ paddingBottom: 12 }}>
         <div role="tablist" aria-label="Provider"
              style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          {[{ provider: null, calls: data?.calls_month }, ...tabs].map((t) => {
+          {[{ provider: null, hasData: true }, ...tabs].map((t) => {
             const selected = (t.provider ?? null) === provider;
             return (
               <button
@@ -211,11 +312,20 @@ export default function AdminAISpend() {
                 aria-selected={selected}
                 className={selected ? 'adm-btn adm-btn--primary' : 'adm-btn'}
                 onClick={() => setProvider(t.provider ?? null)}
+                title={t.hasData === false
+                  ? 'Nothing recorded for this provider in this period'
+                  : undefined}
               >
                 {t.provider ? providerName(t.provider) : 'All'}
                 {t.provider && (
                   <span className="adm-muted" style={{ marginLeft: 6 }}>
-                    {t.fully_priced === false ? '—' : usdBig(t.estimated_usd)}
+                    {/* Three different states, three different marks, because
+                        collapsing them is what made this page hard to read:
+                        "—" = a model with no published price, "·" = nothing
+                        recorded at all, a figure = real. */}
+                    {t.fully_priced === false ? '—'
+                      : t.hasData === false ? '·'
+                        : usdBig(t.estimated_usd)}
                   </span>
                 )}
               </button>
@@ -226,6 +336,8 @@ export default function AdminAISpend() {
         <label htmlFor="spend-days" className="adm-muted">Period</label>{' '}
         <select id="spend-days" value={days} className="adm-input"
                 onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Today</option>
+          <option value={2}>Last 2 days</option>
           <option value={7}>Last 7 days</option>
           <option value={30}>Last 30 days</option>
           <option value={90}>Last 90 days</option>
@@ -266,12 +378,18 @@ export default function AdminAISpend() {
 
           <div className="adm-grid">
             <div className="adm-panel">
-              <h2>AWS bill, last {days} days</h2>
+              <h2>
+                {awsShort
+                  ? `AWS bill, ${awsCovered} day${awsCovered === 1 ? '' : 's'} stored`
+                  : `AWS bill, last ${days} days`}
+              </h2>
               <div className="adm-stat">
                 {billed?.unavailable ? '—' : usdBig(billed?.total_usd)}
               </div>
               <p className="adm-muted" style={{ margin: '6px 0 0' }}>
-                Actual charges, per AWS
+                {awsShort
+                  ? `You asked for ${days} days; only ${awsCovered} are stored, so this is their total and not a ${days}-day figure. To backfill: python -m app.jobs.aws_cost_sync --days ${days}`
+                  : 'Actual charges, per AWS'}
               </p>
             </div>
             <div className="adm-panel">
@@ -279,6 +397,13 @@ export default function AdminAISpend() {
               <div className="adm-stat">{n(awsServices.length)}</div>
             </div>
           </div>
+
+          {(billed?.daily ?? []).length > 1 && (
+            <div className="adm-panel">
+              <h2>AWS per day</h2>
+              <SpendChart points={billed.daily} label="Billed" valueKey="amount_usd" />
+            </div>
+          )}
 
           <div className="adm-panel">
             <h2>Where the money goes</h2>
@@ -321,6 +446,16 @@ export default function AdminAISpend() {
 
       {provider !== AWS && (
       <>
+      {/* The shape of the spend over time, which no table shows. Placed above
+          the per-job breakdown because "is this going up" is the first question
+          and "which job" is the second. */}
+      {(data?.daily ?? []).length > 1 && (
+        <div className="adm-panel">
+          <h2>{provider ? `${providerName(provider)} per day` : 'Spend per day'}</h2>
+          <SpendChart points={data.daily} label="Estimated spend" />
+        </div>
+      )}
+
       {/* Where the numbers come from, on the page itself.
           Asked for directly: "how will a person seeing them rely on it?" A
           figure with no stated source is just a number on a screen, and the
@@ -352,12 +487,47 @@ export default function AdminAISpend() {
             playground and anything else on the same account, so its total will
             be higher. That is not a disagreement.
           </li>
-          <li>
-            <strong>Not here:</strong> the provider&apos;s invoice and credits
-            remaining. Anthropic does not make either available to us.
-          </li>
+          {/* Was hardcoded to Anthropic on every tab, asserting the invoice is
+              unavailable — which is false for OpenAI and AWS, both of which
+              answer their cost APIs. A page that misstates what it knows about
+              itself cannot be trusted on anything else. */}
+          {provider === 'openai' ? (
+            <li>
+              <strong>OpenAI&apos;s own billed figure</strong> is shown above,
+              read from their cost API. Credits remaining is not available from
+              any provider.
+            </li>
+          ) : provider === 'anthropic' ? (
+            <li>
+              <strong>Not here:</strong> Anthropic&apos;s invoice and credits
+              remaining. Anthropic withholds its cost API from an individual
+              organization, so this tab is our arithmetic and nothing else.
+            </li>
+          ) : (
+            <li>
+              <strong>Invoices:</strong> OpenAI and AWS both report theirs, and
+              those figures are shown beside ours. Anthropic does not, so its tab
+              is our arithmetic only. No provider reports credits remaining.
+            </li>
+          )}
         </ul>
       </div>
+
+      {/* An empty tab SAYS which kind of empty it is. Hiding the tab was the
+          first attempt and it only moved the problem: the reader lost the
+          button and still could not tell whether the provider cost nothing or
+          nobody had fetched it. */}
+      {provider && provider !== AWS
+        && tabs.find((t) => t.provider === provider)?.hasData === false && (
+        <div className="adm-panel">
+          <h2>Nothing recorded for {providerName(provider)}</h2>
+          <p className="adm-muted" style={{ margin: '8px 0 0' }}>
+            No calls to {providerName(provider)} in the last {days} days. That is
+            what our call log says, not a failure to read it — if this provider
+            should be serving traffic, the routing table is where to look.
+          </p>
+        </div>
+      )}
 
       {tabs.some((t) => t.fully_priced === false) && (
         <div className="adm-panel">

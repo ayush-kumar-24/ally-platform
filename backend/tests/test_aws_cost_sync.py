@@ -32,7 +32,7 @@ create table provider_spend_daily (
     provider text not null,
     usage_date date not null,
     service text not null,
-    amount_usd numeric(14, 6) not null,
+    amount_usd numeric(20, 12) not null,
     currency text not null default 'USD',
     fetched_at timestamp not null,
     primary key (provider, usage_date, service)

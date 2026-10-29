@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker, declarative_base
@@ -212,6 +214,41 @@ def set_admin_rls_context(db: Session) -> None:
 
     if db.in_transaction():
         db.execute(text("SELECT set_config('app.current_admin', 'true', true)"))
+
+
+@contextmanager
+def acting_for_founder(db: Session, founder_uuid: str):
+    """Run a block as one founder, then put the session's identity back.
+
+    For the two places a server-initiated job works through founders one at a
+    time on a session that already belongs to somebody else:
+
+      * the report reconciliation sweep, which needs the admin context to FIND
+        orphaned sessions and the founder's own context to analyse one;
+      * the admin panel's "regenerate this founder's report", which runs on the
+        ADMIN's request session -- so without this the work is done under the
+        admin's identity, and every model call it makes is logged against the
+        admin rather than the founder it was for.
+
+    Restoring matters because the session outlives the block: the request that
+    owns it goes on to read and write under its own identity afterwards, and a
+    switch left in place would quietly re-scope that.
+    """
+    previous = db.info.get(_FOUNDER_UUID_KEY)
+    set_founder_rls_context(db, founder_uuid)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            set_founder_rls_context(db, previous)
+        else:
+            # Nobody to go back to. Clear it rather than leave the last
+            # founder's identity on a session that had none.
+            db.info.pop(_FOUNDER_UUID_KEY, None)
+            if db.in_transaction():
+                db.execute(text(
+                    "SELECT set_config('app.current_founder_uuid', '', true)"
+                ))
 
 
 def get_db():
