@@ -46,11 +46,16 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
     # record of PUBLISHED prices, and a figure off an aggregator is
     # indistinguishable in it from one off the provider.
     "gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")),
-    # gpt-5.4-nano (daily_quote_selection's routing row) stays ABSENT -- no
-    # published rate has been read for it, and a guess here would be
-    # indistinguishable from a sourced one. Unpriced is not free:
-    # `admin/llm_spend.py` carries a `priced` flag so the page renders "—"
-    # rather than "$0.00", and names the model in a note.
+    # Read off OpenAI's own pricing table on 2026-10-29: $0.20 input, $1.25
+    # output, $0.02 cached input. This is daily_quote_selection's routing row,
+    # so until now the nightly quote -- one call per founder per night -- was
+    # the one job on the spend page showing "no price on file".
+    #
+    # Its cached-input rate is a TENTH of input ($0.02 against $0.20), which is
+    # the default multiplier below, so it needs no entry in the by-model map.
+    # Worth stating rather than leaving to be noticed: gpt-4o-mini's is a half,
+    # so "OpenAI charges half" is not a rule, it is per model.
+    "gpt-5.4-nano": (Decimal("0.20"), Decimal("1.25")),
 }
 
 #: When every rate above was last checked against the provider's own pricing

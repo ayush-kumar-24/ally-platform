@@ -54,10 +54,21 @@ def record_chat_llm_call(
         status=status,
         input_tokens=ai.token_usage.prompt_tokens if ai.ok else None,
         output_tokens=ai.token_usage.completion_tokens if ai.ok else None,
+        # Recorded whether or not the provider cached anything: None when it
+        # said nothing, which is every reply today. Without these two the
+        # column `input_tokens` would be the only record of prompt size, and
+        # with a cache in play that is the uncached remainder alone -- so a
+        # working cache would read as a prompt that shrank.
+        cache_read_tokens=ai.token_usage.cache_read_tokens if ai.ok else None,
+        cache_write_tokens=ai.token_usage.cache_write_tokens if ai.ok else None,
         latency_ms=latency_ms,
         estimated_cost_usd=(
             estimate_cost(
-                model_id, ai.token_usage.prompt_tokens, ai.token_usage.completion_tokens
+                model_id,
+                ai.token_usage.prompt_tokens,
+                ai.token_usage.completion_tokens,
+                ai.token_usage.cache_write_tokens,
+                ai.token_usage.cache_read_tokens,
             )
             if status == "ok"
             else None
