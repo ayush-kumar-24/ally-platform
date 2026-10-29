@@ -26,6 +26,14 @@ from app.models.llm import LLMCallLog
 
 MODEL = "claude-sonnet-5"      # $2 / $10 per million, per telemetry._PRICING
 
+#: A model that is NOT in telemetry._PRICING and never will be, because it does
+#: not exist. The tests about unpriced models were written against gpt-4o-mini,
+#: then moved to gpt-5.4-nano when that rate was read, then had to move again
+#: when THAT rate was read -- each time proving nothing about pricing and
+#: breaking a test about something else. A name no vendor will ever publish
+#: keeps those tests about what they are about.
+UNPRICED_MODEL = "test-unpriced-model-v0"
+
 
 @pytest.fixture
 def db():
@@ -208,11 +216,9 @@ def test_a_status_we_have_never_seen_counts_as_failed_not_successful(db):
 
 
 def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
-    """gpt-5.4-nano is routed to by daily_quote_selection and has no published
-    rate anyone has read, so it stands in for the real case. (gpt-4o-mini used to
-    sit here, until its rate was read off OpenAI's own table.) The money is
-    reported as UNKNOWN -- what we have -- never as zero, which is a claim."""
-    _call(db, task="daily_quote_selection", model_id="gpt-5.4-nano",
+    """The money is reported as UNKNOWN -- which is what we have -- never as
+    zero, which would be a claim."""
+    _call(db, task="daily_quote_selection", model_id=UNPRICED_MODEL,
           input_tokens=1_000_000, output_tokens=500)
 
     report = LLMSpendService(db).report(days=30)
@@ -224,7 +230,7 @@ def test_a_model_with_no_published_price_reads_as_unknown_not_free(db):
     assert row.calls == 1
     assert row.input_tokens == 1_000_000
     assert row.output_tokens == 500
-    assert any("gpt-5.4-nano" in note for note in report.notes)
+    assert any(UNPRICED_MODEL in note for note in report.notes)
 
 
 def test_a_model_with_a_published_price_is_not_flagged_unpriced(db):
@@ -296,7 +302,7 @@ def test_a_provider_with_no_calls_gets_no_tab(db):
 
 
 def test_a_tab_with_an_unpriced_model_does_not_present_a_partial_total(db):
-    _call(db, provider="openai", model_id="gpt-5.4-nano",
+    _call(db, provider="openai", model_id=UNPRICED_MODEL,
           input_tokens=500_000, output_tokens=0)
 
     report = LLMSpendService(db).report(days=30)
@@ -524,3 +530,25 @@ def test_a_voice_call_with_no_duration_adds_nothing_rather_than_guessing(db):
 
     assert row.estimated_usd == pytest.approx(0.0)
     assert row.calls == 1
+
+
+def test_the_daily_quote_model_is_priced(db):
+    """It is the one call Ally makes for EVERY active founder every night, and
+    it read as "no price on file" for as long as its rate had not been read.
+    Pinned so a silent removal from the price list shows up here rather than as
+    a quiet hole in the nightly spend."""
+    from app.services.llm.telemetry import _PRICING
+
+    assert "gpt-5.4-nano" in _PRICING
+    # $0.20 / $1.25 per million, read off OpenAI's own table on 2026-10-29.
+    assert _PRICING["gpt-5.4-nano"] == (Decimal("0.20"), Decimal("1.25"))
+
+
+def test_a_cached_quote_token_costs_a_tenth_not_a_half(db):
+    """OpenAI's cached-input rate is PER MODEL: $0.02 against $0.20 here (a
+    tenth), $0.075 against $0.15 for gpt-4o-mini (a half). Applying one
+    vendor-wide ratio would misprice one of them by five times."""
+    from app.services.llm.telemetry import cache_read_multiplier
+
+    assert cache_read_multiplier("gpt-5.4-nano") == Decimal("0.10")
+    assert cache_read_multiplier("gpt-4o-mini") == Decimal("0.50")
