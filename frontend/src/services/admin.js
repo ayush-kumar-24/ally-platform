@@ -193,14 +193,16 @@ export function couponRedemptions(couponId, { limit = 200 } = {}) {
   return get(`/admin/coupons/${couponId}/redemptions`, { params: { limit } });
 }
 
-/** System-wide token usage, estimated cost and the unbilled backlog. */
+/** What founders consumed, per founder, plus the unbilled backlog. Reads the
+ *  per-call log, so it covers every AI call and not just chat. */
 export function getUsage(days = 30) {
   return get('/admin/usage', { params: { days } });
 }
 
 /** What the model costs us, per job -- cache saving and wasted spend included.
- *  Distinct from getUsage(): that reads the daily token meter and a blended
- *  rate, this reads the per-call log. Same table family, different question. */
+ *  Distinct from getUsage(): both read the per-call log now, but this one asks
+ *  "what is it costing us, by job and provider" and that one asks "what did
+ *  founders consume, and were they charged". */
 /** What the providers themselves say we spent. A different endpoint from
  *  getLlmSpend on purpose: those are our own counts priced by us, these are
  *  figures a provider issued. Only AWS supplies any today. */

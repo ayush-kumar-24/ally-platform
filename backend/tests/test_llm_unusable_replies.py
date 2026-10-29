@@ -47,6 +47,12 @@ class _FakeSession:
         self.committed = False
         self.closed = False
         self.added = []
+        # The writer sets an RLS context on its own session before adding the
+        # row -- see telemetry.apply_call_log_rls_context.
+        self.info = {}
+
+    def in_transaction(self):
+        return False
 
     def query(self, *a, **k):
         if self.fail:

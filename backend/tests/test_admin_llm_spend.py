@@ -465,3 +465,62 @@ def test_an_anthropic_cache_read_keeps_the_tenth_rate(db):
 
     assert row.estimated_usd == pytest.approx(0.2)      # 1M at a tenth of $2
     assert row.cache_saved_usd == pytest.approx(1.8)    # nine tenths saved
+
+
+# --- voice, which is billed by the minute ------------------------------------
+#
+# Every other figure on this page comes out of tokens x a per-million rate. A
+# transcription has no tokens, so that arithmetic prices it at $0.00 -- a real
+# cost rendered as free, on the one page whose whole job is what we are paying.
+
+def _voice(db, **kw):
+    from app.services.voice.telemetry import VOICE_TASK
+
+    return _call(db, task=VOICE_TASK, provider="openai", model_id="whisper-1",
+                 input_tokens=None, output_tokens=None, **kw)
+
+
+def test_a_voice_job_is_priced_by_the_minute(db):
+    """Ten minutes of audio at the published $0.006/minute."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.estimated_usd == pytest.approx(0.06)
+    assert row.input_tokens == 0 and row.output_tokens == 0
+
+
+def test_a_priced_voice_job_is_not_reported_as_unpriced(db):
+    """It has no token rate and never will. Marking it unpriced because of that
+    would put "No price on file for whisper-1" on a page that just priced it,
+    and would mark the provider's whole total incomplete."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.priced is True
+    assert all("whisper-1" not in note for note in report.notes)
+    assert all(tab.fully_priced for tab in report.providers)
+
+
+def test_voice_minutes_land_in_the_providers_total(db):
+    """The founder-facing question is "what does OpenAI cost us", and voice is
+    part of that bill."""
+    _voice(db, audio_seconds=Decimal("600"))
+
+    report = LLMSpendService(db).report(days=30)
+    openai = [t for t in report.providers if t.provider.lower() == "openai"][0]
+
+    assert openai.estimated_usd == pytest.approx(0.06)
+
+
+def test_a_voice_call_with_no_duration_adds_nothing_rather_than_guessing(db):
+    _voice(db, audio_seconds=None)
+
+    report = LLMSpendService(db).report(days=30)
+    row = [t for t in report.by_task if t.task == "voice_transcription"][0]
+
+    assert row.estimated_usd == pytest.approx(0.0)
+    assert row.calls == 1

@@ -45,7 +45,8 @@ from sqlalchemy import text
 
 from app.core.logger import logger
 from app.services.llm.telemetry import (
-    _PRICING, _MILLION, cache_read_multiplier,
+    _PRICING, _MILLION, _SECONDS_PER_MINUTE, audio_rate_per_minute,
+    cache_read_multiplier,
 )
 
 
@@ -211,6 +212,22 @@ def _rate(model_id: str) -> tuple[Decimal, Decimal] | None:
     return _PRICING.get(model_id)
 
 
+def _audio_cost(model_id: str, seconds) -> Decimal | None:
+    """What a group's recorded audio cost, or None when there is no rate.
+
+    Transcription is billed per MINUTE, so its cost cannot come out of the
+    token arithmetic the rest of this module does -- a voice row has no tokens
+    at all and would price as $0.00 while really costing money. None here means
+    "no rate on file", which is a different thing from "no audio", and the
+    caller has to keep them apart: one makes the tab's total incomplete, the
+    other is simply a row with nothing to add.
+    """
+    rate = audio_rate_per_minute(model_id)
+    if rate is None:
+        return None
+    return Decimal(str(seconds or 0)) / _SECONDS_PER_MINUTE * rate
+
+
 def _usd(value: Decimal) -> float:
     return float(round(value, 6))
 
@@ -240,7 +257,7 @@ class LLMSpendService:
         by_task = [self._to_task_spend(r) for r in rows]
         by_task.sort(key=lambda t: t.estimated_usd, reverse=True)
 
-        unpriced = sorted({t.model_id for t in by_task if _rate(t.model_id) is None})
+        unpriced = sorted({t.model_id for t in by_task if not t.priced})
         if unpriced:
             # Said out loud rather than quietly counting those calls as free.
             notes.append(
@@ -329,7 +346,8 @@ class LLMSpendService:
             "select provider, model_id, count(*) as calls,"
             " coalesce(sum(input_tokens), 0) as input_tokens,"
             " coalesce(sum(output_tokens), 0) as output_tokens,"
-            " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens"
+            " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,"
+            " coalesce(sum(audio_seconds), 0) as audio_seconds"
             " from llm_call_log"
             " where created_at >= :since and status = 'ok'"
             " group by provider, model_id"
@@ -342,11 +360,27 @@ class LLMSpendService:
             tab = tabs.setdefault(name, {"calls": 0, "usd": Decimal("0"),
                                          "fully_priced": True})
             tab["calls"] += int(r["calls"])
+
+            # Audio first, and on its own terms: a transcription is billed per
+            # minute and has no tokens, so the token arithmetic below would
+            # price it at $0.00 -- a real cost rendered as free.
+            seconds = float(r["audio_seconds"] or 0)
+            if seconds > 0:
+                audio = _audio_cost(str(r["model_id"]), seconds)
+                if audio is None:
+                    tab["fully_priced"] = False
+                else:
+                    tab["usd"] += audio
+
             price = _rate(str(r["model_id"]))
             if price is None:
                 # The tab's total is now short by this model's cost, and the tab
                 # has to say so rather than presenting a partial sum as a total.
-                tab["fully_priced"] = False
+                # Not for an audio-only model, though: it has no token cost to
+                # be short OF, and saying "no price on file" for a model we
+                # just priced by the minute would be plainly wrong.
+                if seconds <= 0:
+                    tab["fully_priced"] = False
                 continue
             in_rate, out_rate = price
             read_multiplier = cache_read_multiplier(str(r["model_id"]))
@@ -372,6 +406,7 @@ class LLMSpendService:
             " coalesce(sum(output_tokens), 0) as output_tokens,"
             " coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,"
             " coalesce(sum(cache_write_tokens), 0) as cache_write_tokens,"
+            " coalesce(sum(audio_seconds), 0) as audio_seconds,"
             " round(avg(latency_ms)) as avg_ms"
             " from llm_call_log"
             " where created_at >= :since and status = 'ok'" + only +
@@ -384,6 +419,15 @@ class LLMSpendService:
         price = _rate(model_id)
         cost = Decimal("0")
         saved = Decimal("0")
+
+        # Minutes of audio, costed per minute. Kept out of the token
+        # arithmetic below rather than folded into it: the two are billed on
+        # different units and only the dollars are comparable.
+        seconds = float(r.get("audio_seconds") or 0)
+        audio = _audio_cost(model_id, seconds) if seconds > 0 else None
+        if audio is not None:
+            cost += audio
+
         if price is not None:
             in_rate, out_rate = price
             # Per MODEL, not one global ratio: Anthropic charges a tenth of the
@@ -416,7 +460,11 @@ class LLMSpendService:
             estimated_usd=_usd(cost),
             cache_saved_usd=_usd(saved),
             avg_ms=int(r["avg_ms"]) if r.get("avg_ms") is not None else None,
-            priced=price is not None,
+            # Priced if everything this row actually consumed has a rate. An
+            # audio-only row is priced by its per-minute rate and has no tokens
+            # to price, so demanding a token rate of it would mark a row we
+            # costed correctly as unpriced.
+            priced=(audio is not None) if seconds > 0 else (price is not None),
         )
 
     def _daily(self, since: datetime, today: datetime,

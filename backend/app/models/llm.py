@@ -72,6 +72,14 @@ class LLMCallLog(Base):
     estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6))
     founder_id: Mapped[int | None] = mapped_column(Integer, index=True)
     session_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    # HOW LONG THE RECORDING WAS, for a transcription call.
+    #
+    # Speech-to-text is billed per MINUTE of audio, so this is the only thing
+    # that makes such a call costable -- a transcription has no tokens, and a
+    # row with 0 in and 0 out reads as a call that cost nothing. NULL on every
+    # non-audio call, and on an audio call whose provider did not report a
+    # duration. Never 0: see migration c5a92e71f408.
+    audio_seconds: Mapped[float | None] = mapped_column(Numeric(10, 3))
     error: Mapped[str | None] = mapped_column(Text)
     # WHY A SUCCESSFUL CALL CAME TO NOTHING.
     #

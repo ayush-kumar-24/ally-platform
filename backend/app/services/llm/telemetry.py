@@ -4,6 +4,11 @@ latency and estimated cost to `llm_call_log`.
 Writing the log must NEVER break the call it describes: on a logging error we
 swallow and continue. Pricing is reference data (a small per-model map), not the
 routing decision -- the task->model decision lives in the DB (see router.py).
+
+THE LOG'S OWN SESSION NEEDS AN IDENTITY. `llm_call_log` carries the
+founder-isolation policy (migration d91c6e4b72aa), and the row is written on a
+FRESH session which inherits no context from the request. See
+`apply_call_log_rls_context` for what that cost us before it existed.
 """
 
 from __future__ import annotations
@@ -55,12 +60,35 @@ _PRICING: dict[str, tuple[Decimal, Decimal]] = {
 #: wrong. Update it in the same commit as any rate change -- a date that no
 #: longer matches the rates is worse than no date.
 #:
+#: The audio rate in `_AUDIO_PRICING` carries its own read date in its comment,
+#: as gpt-4o-mini does: both were read after this date, and moving this one
+#: would claim the Anthropic rates had been re-checked when they had not.
+#:
 #: Verified 2026-10-26 against platform.claude.com/docs/en/about-claude/pricing:
 #: Sonnet 5 $2/$10 (corrected from $3/$15), Haiku 4.5 $1/$5, cache writes 1.25x
 #: and cache hits 0.10x of base input, both matching the multipliers below.
 PRICES_CHECKED_ON = "2026-10-26"
 
+#: USD per MINUTE of audio, per transcription model.
+#:
+#: Its own map because speech-to-text is not billed by tokens at all, so it
+#: cannot sit in `_PRICING` without the dollars-per-million arithmetic above
+#: quietly applying to it.
+#:
+#: Read off OpenAI's own pricing page (developers.openai.com/api/docs/pricing)
+#: on 2026-10-29: "Whisper | Transcription | $0.006 / minute". Same rule as the
+#: token rates above -- the provider's own page, never a comparison site.
+#:
+#: A model with no entry stays absent rather than being guessed at. Unpriced is
+#: not free: the call is still recorded with its duration, and the panel shows
+#: the minutes with the cost as "not priced" rather than "$0.00", so adding a
+#: rate later prices every call already stored.
+_AUDIO_PRICING: dict[str, Decimal] = {
+    "whisper-1": Decimal("0.006"),
+}
+
 _MILLION = Decimal("1000000")
+_SECONDS_PER_MINUTE = Decimal("60")
 
 # Prompt caching multipliers, applied to a model's INPUT rate.
 #
@@ -120,6 +148,67 @@ def estimate_cost(
     return total / _MILLION
 
 
+def audio_rate_per_minute(model_id: str) -> Decimal | None:
+    """The published per-minute rate for a transcription model, or None.
+
+    Exposed because the spend page needs to tell "no rate on file" apart from
+    "no duration recorded" -- `estimate_audio_cost` returns None for both, and
+    they are different things to say on screen.
+    """
+    return _AUDIO_PRICING.get(model_id)
+
+
+def estimate_audio_cost(model_id: str, seconds: float | None) -> Decimal | None:
+    """Estimated USD for one transcription, or None if it cannot be known.
+
+    None covers both of the ways that happens, because they are the same answer
+    to the page: no published rate has been recorded for this model, or the
+    provider did not tell us how long the recording was. Either way the honest
+    display is "not priced", never 0.
+    """
+    rate = _AUDIO_PRICING.get(model_id)
+    if rate is None or not seconds or seconds <= 0:
+        return None
+    return Decimal(str(seconds)) / _SECONDS_PER_MINUTE * rate
+
+
+def apply_call_log_rls_context(session, founder_uuid: str | None) -> None:
+    """Give the log's own session an identity the RLS policy will accept.
+
+    WHAT THIS FIXES. `llm_call_log` carries the founder-isolation policy
+    (d91c6e4b72aa), whose WITH CHECK is
+    `founder_id = get_founder_id() OR app.current_admin`. The row is written on
+    a fresh session, which carries no context at all, so on RDS -- where the
+    runtime role `ally_app` is subject to RLS -- a call with NO founder failed
+    that check and the insert was REFUSED. Not mis-attributed: refused. The
+    swallow-and-warn below then hid it, so the only trace was one warning line.
+    That silently cost us every row from:
+
+      * the nightly daily-quote sweep (one call per active founder per night),
+      * the help bot answering someone who is not signed in,
+      * any report rebuilt by the recovery sweep or an admin regeneration.
+
+    THE TRAP THIS ALSO CLOSES. Setting `founder_id` on the row without the
+    matching context is refused too -- `founder_id = get_founder_id()` is
+    `7 = NULL`, which is NULL, not true. So "just pass the founder id through"
+    looks like the fix for attribution and silently keeps dropping the row.
+    Both cases are pinned against the real policies in
+    tests/test_llm_call_log_rls_pg.py.
+
+    A founder we know gets their OWN context: least privilege, and it is what
+    makes that founder_id pass the check. System telemetry with no founder
+    takes the admin context, which is what `set_admin_rls_context` exists for
+    (see its docstring: a trusted server-initiated job with no founder identity
+    to carry).
+    """
+    from app.db.session import set_admin_rls_context, set_founder_rls_context
+
+    if founder_uuid:
+        set_founder_rls_context(session, str(founder_uuid))
+    else:
+        set_admin_rls_context(session)
+
+
 class LoggingLLMProvider(LLMProvider):
     """Decorator that records one llm_call_log row per generate() call.
 
@@ -154,6 +243,35 @@ class LoggingLLMProvider(LLMProvider):
     @property
     def name(self) -> str:  # pragma: no cover - passthrough
         return getattr(self._inner, "name", self._provider)
+
+    def with_founder(self, founder_id: int | None,
+                     founder_uuid: str | None) -> "LoggingLLMProvider":
+        """The same provider, logging its calls against one founder.
+
+        For a job that serves many founders from one provider. The nightly
+        quote sweep builds the provider ONCE on purpose -- constructing it per
+        founder means a routing query and an HTTP client per founder, four
+        dozen times for a sentence -- and so every row it wrote named nobody.
+        This keeps the single build and still says whose call it was.
+
+        BOTH IDS OR NEITHER. The uuid is not decoration: the RLS policy checks
+        `founder_id = get_founder_id()`, which resolves from the uuid, so an id
+        passed without it means the row is refused rather than stored
+        unattributed. See apply_call_log_rls_context.
+
+        The inner provider is SHARED, not copied: it holds the HTTP client and
+        is stateless per call.
+        """
+        return LoggingLLMProvider(
+            self._inner,
+            task=self._task,
+            provider=self._provider,
+            model_id=self._model_id,
+            founder_id=founder_id,
+            founder_uuid=founder_uuid,
+            session_id=self._session_id,
+            session_factory=self._session_factory,
+        )
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         start = time.perf_counter()
@@ -227,9 +345,7 @@ class LoggingLLMProvider(LLMProvider):
         try:
             session = factory()
             try:
-                if self._founder_uuid:
-                    from app.db.session import set_founder_rls_context
-                    set_founder_rls_context(session, self._founder_uuid)
+                apply_call_log_rls_context(session, self._founder_uuid)
                 session.add(row)
                 session.commit()
                 return getattr(row, "call_id", None)

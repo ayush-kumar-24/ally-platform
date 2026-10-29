@@ -14,7 +14,11 @@ from app.api.deps import get_founder_record
 from app.api.v1.voice.dependencies import get_transcription_provider
 from app.api.v1.voice.validators import MAX_AUDIO_SIZE_BYTES
 from app.main import app
-from app.services.voice.base import TranscriptionError, TranscriptionProvider
+from app.services.voice.base import (
+    Transcript,
+    TranscriptionError,
+    TranscriptionProvider,
+)
 
 
 BASE = "/api/v1/voice"
@@ -38,15 +42,19 @@ testing_phase_only = pytest.mark.skipif(
 
 class FakeTranscriptionProvider(TranscriptionProvider):
     name = "fake"
+    model = "fake-1"
 
-    def __init__(self, text: str = "This is my transcribed answer.", raises: Exception | None = None):
+    def __init__(self, text: str = "This is my transcribed answer.",
+                 raises: Exception | None = None, seconds: float | None = 8.5):
         self._text = text
         self._raises = raises
+        self._seconds = seconds
 
-    def transcribe(self, audio: bytes, *, filename: str, content_type: str) -> str:
+    def transcribe(self, audio: bytes, *, filename: str,
+                   content_type: str) -> Transcript:
         if self._raises is not None:
             raise self._raises
-        return self._text
+        return Transcript(text=self._text, seconds=self._seconds, model=self.model)
 
 
 def _client(*, plan_type: str, provider: TranscriptionProvider):
@@ -174,3 +182,91 @@ def test_free_plan_chat_never_reaches_provider():
         assert resp.status_code == 403
     finally:
         _teardown()
+
+
+# --- telemetry ----------------------------------------------------------------
+#
+# Voice was the one paid AI call in the product that wrote no row anywhere. It
+# shows up in OpenAI's invoice, so the provider total on the AI spend page was
+# right -- but nothing could say how many clips were transcribed, for whom, or
+# whose share of the bill it was.
+
+def _recorded(monkeypatch) -> list[dict]:
+    """Capture what the endpoint hands the telemetry writer."""
+    import app.api.v1.voice.router as router_module
+
+    calls: list[dict] = []
+    monkeypatch.setattr(router_module, "record_transcription_call",
+                        lambda **kw: calls.append(kw))
+    return calls
+
+
+def test_a_transcription_is_recorded_against_the_founder(monkeypatch):
+    recorded = _recorded(monkeypatch)
+    client = _client(plan_type="pro",
+                     provider=FakeTranscriptionProvider(seconds=9.25))
+    try:
+        resp = client.post(f"{BASE}/transcribe", data={"context": "chat"},
+                           files=_audio_file())
+        assert resp.status_code == 200
+    finally:
+        _teardown()
+
+    assert len(recorded) == 1
+    row = recorded[0]
+    assert row["status"] == "ok"
+    assert row["founder_id"] == 1
+    assert row["provider"] == "fake"
+    assert row["model_id"] == "fake-1"
+    assert row["audio_seconds"] == 9.25
+    assert row["latency_ms"] >= 0
+
+
+def test_a_failed_transcription_is_recorded_too(monkeypatch):
+    """The error row is the one you most want: a provider that has started
+    failing shows up here and nowhere else."""
+    recorded = _recorded(monkeypatch)
+    client = _client(plan_type="pro", provider=FakeTranscriptionProvider(
+        raises=TranscriptionError("openai: HTTP 500")))
+    try:
+        resp = client.post(f"{BASE}/transcribe", data={"context": "chat"},
+                           files=_audio_file())
+        assert resp.status_code >= 400
+    finally:
+        _teardown()
+
+    assert len(recorded) == 1
+    assert recorded[0]["status"] == "error"
+    assert recorded[0]["founder_id"] == 1
+    assert "500" in recorded[0]["error"]
+
+
+def test_a_blocked_request_records_nothing(monkeypatch):
+    """No call was made, so there is nothing to record. A row here would invent
+    spend out of a plan refusal."""
+    recorded = _recorded(monkeypatch)
+    client = _client(plan_type="free", provider=FakeTranscriptionProvider())
+    try:
+        resp = client.post(f"{BASE}/transcribe", data={"context": "chat"},
+                           files=_audio_file())
+        assert resp.status_code >= 400
+    finally:
+        _teardown()
+
+    assert recorded == []
+
+
+def test_a_clip_with_no_duration_is_still_recorded(monkeypatch):
+    """None rather than 0: the call happened and was billed, it is the minutes
+    that are unknown."""
+    recorded = _recorded(monkeypatch)
+    client = _client(plan_type="pro",
+                     provider=FakeTranscriptionProvider(seconds=None))
+    try:
+        client.post(f"{BASE}/transcribe", data={"context": "chat"},
+                    files=_audio_file())
+    finally:
+        _teardown()
+
+    assert recorded[0]["audio_seconds"] is None
+    assert recorded[0]["status"] == "ok"

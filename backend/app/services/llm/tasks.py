@@ -24,10 +24,18 @@ def provider_for_task(
     db: Session,
     task: str,
     *,
+    logged_as: str | None = None,
     founder_id: int | None = None,
     session_id: int | None = None,
 ) -> LLMProvider:
-    """Build the telemetry-wrapped provider that serves `task`, per DB routing."""
+    """Build the telemetry-wrapped provider that serves `task`, per DB routing.
+
+    `logged_as` separates WHAT A CALL WAS FOR from WHICH ROW ROUTED IT. Several
+    jobs legitimately share one routing row -- four share `diagnosis_reasoning`
+    -- and the spend report groups by the logged name, so without this they
+    arrive as one line and it cannot say which of them is spending. Routing is
+    unaffected: the row looked up is still `task`. See LLMJob in router.py.
+    """
     tm = resolve_task_model(db, task)
     base = get_provider(tm.provider)
 
@@ -39,7 +47,7 @@ def provider_for_task(
         base = base.with_model(tm.model_id)
     return LoggingLLMProvider(
         base,
-        task=task,
+        task=logged_as or task,
         provider=tm.provider,
         model_id=tm.model_id,
         founder_id=founder_id,

@@ -525,25 +525,50 @@ def deactivate_broadcast(broadcast_id: str, ip: str | None = Depends(client_ip),
 def system_usage(days: int = Query(default=30, ge=1, le=90),
                  admin: PanelAdmin = Depends(get_panel_admin), db=Depends(get_db)) -> dict:
     require(admin.role, Capability.VIEW_USERS)
-    from app.admin.usage_metrics import UsageMetricsService, cost_per_1k
+    from app.admin.usage_metrics import UsageMetricsService
     svc = UsageMetricsService(db)
-    s = svc.summary()
+    s = svc.summary(days=days)
     return {
+        "window_days": days,
+        # Read from the per-call log, which has EVERY call and the founder on
+        # it. The old figures came from `daily_token_usage`, written only by the
+        # chat endpoint, so they left out the diagnosis, the reports, the
+        # reasoning engines and the daily quote.
+        "source_table": "llm_call_log",
+        "source_note": (
+            "Every AI call Ally makes, recorded in production as it returns. "
+            "Tokens are the whole prompt plus the reply: uncached input, cache "
+            "reads, cache writes and output. Voice typing is counted "
+            "separately, in minutes of audio, because that is how it is "
+            "billed."
+        ),
         "summary": {
             "tokens_today": s.tokens_today,
-            "tokens_month": s.tokens_month,
-            "requests_month": s.requests_month,
-            "avg_tokens_per_request": s.avg_tokens_per_request,
-            # Labelled "estimated" everywhere: it is tokens x a blended rate, not a
-            # provider invoice, and must never be reconciled against a real bill.
-            "estimated_cost_today_usd": s.estimated_cost_today_usd,
-            "estimated_cost_month_usd": s.estimated_cost_month_usd,
-            "cost_basis_per_1k_usd": cost_per_1k(),
+            "tokens_period": s.tokens_period,
+            "calls_today": s.calls_today,
+            "calls_period": s.calls_period,
+            # Tokens over calls on the SAME rows. The old average divided
+            # chat-only tokens by every credit charge.
+            "avg_tokens_per_call": s.avg_tokens_per_call,
+            # Summed from the per-call estimate telemetry already stored, so
+            # there is one pricing implementation and this page is not a second
+            # opinion on what the AI spend page says.
+            "cost_usd": s.cost_usd,
+            "calls_without_cost": s.calls_without_cost,
             "unbilled_tokens": s.unbilled_tokens,
             "unbilled_credits": s.unbilled_credits,
+            # System work with no founder in context -- neither dropped nor
+            # spread across founders.
+            "unattributed_calls": s.unattributed_calls,
+            "unattributed_tokens": s.unattributed_tokens,
+            # Voice typing, in its own unit: transcription is billed per minute
+            # of audio and has no tokens at all. Counted here for the first
+            # time -- it used to write no row anywhere.
+            "voice_calls": s.voice_calls,
+            "voice_seconds": s.voice_seconds,
         },
         "daily": svc.daily_series(days=days),
-        "top_consumers": svc.top_consumers(limit=10),
+        "top_consumers": svc.top_consumers(limit=10, days=days),
     }
 
 
@@ -558,16 +583,20 @@ def founder_usage(founder_id: int, days: int = Query(default=30, ge=1, le=90),
                        target_user_id=founder_id, reason=x_admin_reason, ip_address=ip)
     from app.admin.usage_metrics import UsageMetricsService
     svc = UsageMetricsService(db)
-    s = svc.summary(founder_id)
+    s = svc.summary(founder_id, days=days)
     return {
         "founder_id": founder_id,
+        "window_days": days,
         "tokens_today": s.tokens_today,
-        "tokens_month": s.tokens_month,
-        "requests_month": s.requests_month,
-        "avg_tokens_per_request": s.avg_tokens_per_request,
+        "tokens_period": s.tokens_period,
+        "calls_today": s.calls_today,
+        "calls_period": s.calls_period,
+        "avg_tokens_per_call": s.avg_tokens_per_call,
         "credits_remaining": s.credits_remaining,
-        "estimated_cost_today_usd": s.estimated_cost_today_usd,
-        "estimated_cost_month_usd": s.estimated_cost_month_usd,
+        "cost_usd": s.cost_usd,
+        "calls_without_cost": s.calls_without_cost,
+        "voice_calls": s.voice_calls,
+        "voice_seconds": s.voice_seconds,
         "unbilled_tokens": s.unbilled_tokens,
         "daily": svc.daily_series(founder_id, days=days),
     }

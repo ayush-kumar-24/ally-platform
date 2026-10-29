@@ -34,8 +34,13 @@ from app.services.llm.tasks import provider_for_task
 
 #: Founders considered each night. A deleted or never-onboarded account does
 #: not need a line chosen for a dashboard nobody will open.
+#:
+#: `user_id` comes along because the model call is logged against the founder
+#: it was made for, and the telemetry row needs the uuid as well as the id --
+#: the RLS policy on llm_call_log resolves the founder from the uuid, so an id
+#: on its own gets the row refused. See telemetry.with_founder.
 _ACTIVE_FOUNDERS = text(
-    "select founder_id from founders "
+    "select founder_id, user_id from founders "
     "where deletion_executed_at is null "
     "order by founder_id"
 )
@@ -53,8 +58,8 @@ def assign_daily_quotes(db: Session, *, now: datetime | None = None) -> dict:
     moment = now or datetime.now(timezone.utc)
     day = usage_day(moment)
 
-    founder_ids = list(db.execute(_ACTIVE_FOUNDERS).scalars().all())
-    result = {"day": day.isoformat(), "founders": len(founder_ids),
+    founders = db.execute(_ACTIVE_FOUNDERS).all()
+    result = {"day": day.isoformat(), "founders": len(founders),
               "already_done": 0, "by_model": 0, "by_fallback": 0, "pruned": 0}
 
     # Built once for the whole sweep rather than per founder: provider_for_task
@@ -69,7 +74,7 @@ def assign_daily_quotes(db: Session, *, now: datetime | None = None) -> dict:
             logger.warning("daily quotes: no provider, falling back for everyone",
                            extra={**error_fields(exc)})
 
-    for founder_id in founder_ids:
+    for founder_id, founder_uuid in founders:
         try:
             if len(repository.picks_for(db, founder_id, day)) == 2:
                 result["already_done"] += 1
@@ -80,7 +85,15 @@ def assign_daily_quotes(db: Session, *, now: datetime | None = None) -> dict:
                 context, exclude=repository.recent_ids(db, founder_id, day)
             )
 
-            picks = model_pick(provider, context, candidates) if provider else None
+            # Named per founder, from the one provider: the sweep has no founder
+            # identity of its own, so without this every quote call in the
+            # product reads as system work belonging to nobody.
+            picks = None
+            if provider is not None:
+                picks = model_pick(
+                    provider.with_founder(founder_id, str(founder_uuid)),
+                    context, candidates,
+                )
             source = "model"
             if not picks:
                 picks = fallback_pick(context, candidates, day)

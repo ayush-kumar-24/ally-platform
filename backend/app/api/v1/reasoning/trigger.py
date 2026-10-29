@@ -49,6 +49,7 @@ from app.api.v1.reasoning.errors import ReasoningError
 from app.core.logger import logger
 from app.db.session import (
     SessionLocal,
+    acting_for_founder,
     set_admin_rls_context,
     set_founder_rls_context,
 )
@@ -199,8 +200,18 @@ def reconcile_missing_reports(
             results.append({"session_id": session_id, "founder_id": founder_id,
                             "status": "skipped", "reason": "founder no longer exists"})
             continue
+        # Analyse it as the founder it belongs to. The admin context above is
+        # what lets this job FIND an orphaned session; it is the wrong identity
+        # to analyse one under, because provider_for_task reads the founder a
+        # call belongs to from this session's founder context -- so every model
+        # call a reconciled report made was logged against nobody. The admin
+        # flag stays set alongside it, so the sweep's own cross-founder reads
+        # keep working, and the identity is put back for the next founder.
         try:
-            result = run_sync(build_reasoning_service(db).analyze_session(founder, session_id))
+            with acting_for_founder(db, str(founder.user_id)):
+                result = run_sync(
+                    build_reasoning_service(db).analyze_session(founder, session_id)
+                )
         except Exception as exc:  # noqa: BLE001 -- one bad session must not stop the sweep
             logger.error(
                 "report reconciliation failed for one session, continuing sweep",
@@ -269,8 +280,14 @@ def regenerate_report_for_founder(db: Session, founder_id: int) -> dict:
         return {"status": "not_found", "reason": "no completed diagnosis session for this founder"}
 
     try:
-        service = build_reasoning_service(db)
-        result = run_sync(service.analyze_session(founder, session_id, force=True))
+        # As the founder, not as the admin. This runs on the ADMIN's request
+        # session, whose founder context is the admin's own uuid -- so the
+        # model calls this makes were being logged against the admin who
+        # pressed the button instead of the founder whose report it is. Put
+        # back afterwards: the admin's request carries on using this session.
+        with acting_for_founder(db, str(founder.user_id)):
+            service = build_reasoning_service(db)
+            result = run_sync(service.analyze_session(founder, session_id, force=True))
     except ReasoningError as exc:
         logger.error(
             "admin-triggered report regeneration failed",

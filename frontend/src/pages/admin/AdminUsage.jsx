@@ -1,9 +1,20 @@
 /**
- * Usage dashboard — tokens, cost and the unbilled backlog.
+ * Usage — what founders consumed, and whether we charged them for it.
  *
- * Cost is labelled "estimated" everywhere because it is tokens × a blended rate,
- * not a provider invoice. Presenting it as a real figure would invite someone to
- * reconcile it against a bill it was never going to match.
+ * NOT the AI spend page. That one answers "what does it cost us to run Ally",
+ * per job and per provider. This one answers "what did founders use, and is the
+ * billing right" — per founder, in tokens and credits. Keeping the two
+ * questions apart is why there are two pages.
+ *
+ * IT READS THE PER-CALL LOG. It used to read `daily_token_usage`, which is
+ * written from two lines in the chat endpoint and nowhere else, so the
+ * diagnosis, the reports, the reasoning engines and the daily quote were all
+ * missing from "tokens this month" with nothing on screen to say so.
+ *
+ * ONE PRICING IMPLEMENTATION. Cost here is summed from the per-call estimate
+ * telemetry already stored. The page used to price tokens itself at a blended
+ * rate, which disagreed with the AI spend page — and two admin screens
+ * disagreeing about money is how people come to trust neither.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -12,13 +23,27 @@ import { getUsage, reconcileUsage } from '../../services/admin';
 import { can } from '../../services/plans';
 import { useOutletContext } from 'react-router-dom';
 import { ConfirmDialog, EmptyState, ErrorState, Flash, Loading, useFlash } from './AdminUI';
+import SpendChart from './SpendChart';
 
 const n = (v) => (typeof v === 'number' ? v.toLocaleString('en-IN') : v ?? '—');
-const usd = (v) => (typeof v === 'number' ? `$${v.toFixed(4)}` : '—');
+/** Seconds of audio, read as a person would say it. Voice is billed per minute,
+ *  so minutes are the unit that matters — but a 9-second clip is not "0 min". */
+const mins = (v) => {
+  if (typeof v !== 'number' || v <= 0) return '—';
+  if (v < 60) return `${Math.round(v)} sec`;
+  return `${(v / 60).toFixed(1)} min`;
+};
+/** Two decimals for a headline, four below a cent — the same rule as the AI
+ *  spend page, so a figure does not change shape between the two screens. */
+const usd = (v) => {
+  if (typeof v !== 'number') return '—';
+  return Math.abs(v) < 0.01 && v !== 0 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
+};
 
 export default function AdminUsage() {
   const { me } = useOutletContext();
   const [data, setData] = useState(null);
+  const [days, setDays] = useState(30);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [flash, setFlash] = useFlash();
@@ -28,11 +53,11 @@ export default function AdminUsage() {
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    getUsage()
+    getUsage(days)
       .then(setData)
       .catch(setError)
       .finally(() => setLoading(false));
-  }, []);
+  }, [days]);
 
   useEffect(load, [load]);
 
@@ -57,32 +82,85 @@ export default function AdminUsage() {
   const s = data?.summary ?? {};
   const daily = data?.daily ?? [];
   const top = data?.top_consumers ?? [];
-  const peak = Math.max(1, ...daily.map(d => d.tokens));
   const mayReconcile = can({ features: me?.capabilities }, 'transfer_credits');
 
   const CARDS = [
     { label: 'Tokens today', value: n(s.tokens_today) },
-    { label: 'Tokens this month', value: n(s.tokens_month) },
-    { label: 'Requests this month', value: n(s.requests_month) },
-    { label: 'Avg tokens / request', value: n(s.avg_tokens_per_request) },
-    { label: 'Estimated cost today', value: usd(s.estimated_cost_today_usd) },
-    { label: 'Estimated cost this month', value: usd(s.estimated_cost_month_usd) },
+    { label: `Tokens, last ${days} days`, value: n(s.tokens_period) },
+    { label: 'Calls today', value: n(s.calls_today) },
+    { label: `Calls, last ${days} days`, value: n(s.calls_period) },
+    {
+      label: 'Avg tokens / call',
+      value: n(s.avg_tokens_per_call),
+      note: 'Both figures from the same calls',
+    },
+    {
+      label: `Cost to serve, last ${days} days`,
+      value: usd(s.cost_usd),
+      // Named "cost to serve" rather than "estimated cost": it is what these
+      // founders' calls cost US, which is the Usage question. What each
+      // provider costs in total is the AI spend page.
+      note: s.calls_without_cost
+        ? `${n(s.calls_without_cost)} call(s) have no published price on file, so this is incomplete`
+        : 'Summed from the per-call record',
+    },
   ];
+
+  // Voice typing, in its own unit. A transcription has no tokens at all — it is
+  // billed per minute of audio — so folding it into the figures above would
+  // drag "avg tokens / call" toward zero in proportion to how much founders
+  // talk rather than type. Shown only when there is any: an empty card would
+  // imply the feature is unused when it may simply be unrecorded on old rows.
+  if (s.voice_calls) {
+    CARDS.push({
+      label: `Voice typing, last ${days} days`,
+      value: mins(s.voice_seconds),
+      note: `${n(s.voice_calls)} clip(s) transcribed — billed per minute, not by tokens`,
+    });
+  }
+
+  // System work with no founder attached -- the daily quote and anything else
+  // Ally runs on its own. Shown on its own card because the alternatives are
+  // dropping it (understating what Ally used) or spreading it across founders
+  // (charging people for work they did not do).
+  if (s.unattributed_calls) {
+    CARDS.push({
+      label: 'Not attributed to a founder',
+      value: n(s.unattributed_tokens),
+      note: `${n(s.unattributed_calls)} system call(s) — not in the per-founder table below`,
+    });
+  }
 
   return (
     <>
       <h1 className="adm-h1">Usage</h1>
       <p className="adm-sub">
-        Token consumption and estimated cost. Cost is an estimate at{' '}
-        ${s.cost_basis_per_1k_usd ?? '—'} per 1,000 tokens — not a provider invoice.
+        What founders consumed over the last {days} days, and whether it was
+        charged.{' '}
+        <strong>Counted from every AI call Ally makes</strong> — the diagnosis,
+        the reports and the chat, not chat alone. For what each provider costs
+        us in total, see <Link to="/admin/ai-spend">AI spend</Link>.
       </p>
       <Flash flash={flash} />
+
+      <div className="adm-panel" style={{ paddingBottom: 12 }}>
+        <label htmlFor="usage-days" className="adm-muted">Period</label>{' '}
+        <select id="usage-days" value={days} className="adm-input"
+                onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={1}>Today</option>
+          <option value={2}>Last 2 days</option>
+          <option value={7}>Last 7 days</option>
+          <option value={30}>Last 30 days</option>
+          <option value={90}>Last 90 days</option>
+        </select>
+      </div>
 
       <div className="adm-grid">
         {CARDS.map(c => (
           <div className="adm-panel" key={c.label}>
             <h2>{c.label}</h2>
             <div className="adm-stat">{c.value}</div>
+            {c.note && <p className="adm-muted" style={{ margin: '6px 0 0' }}>{c.note}</p>}
           </div>
         ))}
       </div>
@@ -113,31 +191,22 @@ export default function AdminUsage() {
         )}
       </div>
 
-      {/* Daily series */}
+      {/* The same chart component as the AI spend page, so a reader does not
+          have to learn two charts. Tokens rather than dollars: this page's
+          question is consumption. */}
       <div className="adm-panel">
-        <h2>Daily tokens</h2>
+        <h2>Tokens per day</h2>
         {daily.length === 0 ? (
           <EmptyState title="No usage recorded yet"
-                      hint="Token usage appears here once founders start chatting." />
+                      hint="Appears here once founders start using Ally." />
         ) : (
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 120,
-                        overflowX: 'auto', paddingTop: 8 }}>
-            {daily.map(d => (
-              <div key={d.date} title={`${d.date}: ${n(d.tokens)} tokens · ${usd(d.estimated_cost_usd)}`}
-                   style={{
-                     flex: '1 0 14px', minWidth: 14,
-                     height: `${Math.round((d.tokens / peak) * 100)}%`,
-                     minHeight: d.tokens ? 2 : 0,
-                     background: 'var(--adm-accent)', borderRadius: '3px 3px 0 0',
-                   }} />
-            ))}
-          </div>
+          <SpendChart points={daily} label="Tokens" valueKey="tokens" format="count" />
         )}
       </div>
 
       {/* Top consumers */}
       <div className="adm-panel">
-        <h2>Top consumers this month</h2>
+        <h2>Heaviest founders, last {days} days</h2>
         {top.length === 0 ? (
           <EmptyState title="No consumption yet" />
         ) : (
@@ -148,8 +217,10 @@ export default function AdminUsage() {
                   <th scope="col" className="adm-nosort">Founder</th>
                   <th scope="col" className="adm-nosort">Email</th>
                   <th scope="col" className="adm-nosort">Plan</th>
+                  <th className="adm-nosort adm-num">Calls</th>
                   <th className="adm-nosort adm-num">Tokens</th>
-                  <th className="adm-nosort adm-num">Est. cost</th>
+                  <th className="adm-nosort adm-num">Voice</th>
+                  <th className="adm-nosort adm-num">Cost to serve</th>
                 </tr>
               </thead>
               <tbody>
@@ -158,13 +229,35 @@ export default function AdminUsage() {
                     <td><Link to={`/admin/users/${u.founder_id}`}>{u.full_name || `#${u.founder_id}`}</Link></td>
                     <td>{u.email}</td>
                     <td>{u.plan_type || '—'}</td>
+                    <td className="adm-num">{n(u.calls)}</td>
                     <td className="adm-num">{n(u.tokens)}</td>
-                    <td className="adm-num">{usd(u.estimated_cost_usd)}</td>
+                    <td className="adm-num"
+                        title={u.voice_calls ? `${n(u.voice_calls)} clip(s)` : undefined}>
+                      {mins(u.voice_seconds)}
+                    </td>
+                    {/* "—" when any of this founder's calls used a model with
+                        no published price: the figure would be part of their
+                        cost presented as all of it. */}
+                    <td className="adm-num"
+                        title={u.cost_complete === false
+                          ? 'Some of this founder\u2019s calls have no published price on file'
+                          : undefined}>
+                      {u.cost_complete === false ? '—' : usd(u.cost_usd)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        )}
+        {/* Said once, here, rather than left for a reader to work out from a
+            column that mixes two units. */}
+        {top.some(u => u.voice_calls > 0) && (
+          <p className="adm-muted" style={{ margin: '10px 0 0' }}>
+            Voice is billed per minute of audio rather than by tokens, so those
+            clips are counted in the Voice column and their cost is included in
+            “Cost to serve” — but they add no tokens.
+          </p>
         )}
       </div>
 

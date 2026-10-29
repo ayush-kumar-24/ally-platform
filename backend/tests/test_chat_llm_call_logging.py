@@ -38,13 +38,23 @@ VALID_BODY = json.dumps({"content": ANSWER, "response_type": "answer", "confiden
 
 
 class FakeSession:
-    """Minimal stand-in for a SQLAlchemy Session -- records what was added."""
+    """Minimal stand-in for a SQLAlchemy Session -- records what was added.
+
+    It carries `info` and `in_transaction` because every write now sets an RLS
+    context on its own session, not just the ones that know the founder: the
+    policy on llm_call_log refuses an insert from a session with no context at
+    all. A double without them is a session the writer cannot use.
+    """
 
     def __init__(self, raise_on_commit=False):
         self.added = []
         self.committed = False
         self.closed = False
+        self.info = {}
         self._raise_on_commit = raise_on_commit
+
+    def in_transaction(self):
+        return False
 
     def add(self, row):
         self.added.append(row)
@@ -321,15 +331,7 @@ def test_no_memory_is_written_when_ai_execution_fails_either():
 
 
 def test_chat_telemetry_applies_founder_rls_context():
-    class RlsFakeSession(FakeSession):
-        def __init__(self):
-            super().__init__()
-            self.info = {}
-
-        def in_transaction(self):
-            return False
-
-    session = RlsFakeSession()
+    session = FakeSession()
     founder_uuid = "22222222-2222-2222-2222-222222222222"
 
     record_chat_llm_call(

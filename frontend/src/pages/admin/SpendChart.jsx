@@ -34,14 +34,21 @@ const money = (v) => {
   return Math.abs(v) < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
 };
 
+const count = (v) => (typeof v === 'number' ? Math.round(v).toLocaleString('en-IN') : '—');
+
 const shortDate = (iso) => {
   if (!iso) return '';
   const d = new Date(`${iso}T00:00:00Z`);
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 };
 
-export default function SpendChart({ points, label = 'Spend', valueKey = 'estimated_usd' }) {
+export default function SpendChart({ points, label = 'Spend', valueKey = 'estimated_usd',
+                                    format = 'money' }) {
   const gradientId = useId();
+  // The Usage page plots token counts through the same component. Formatting
+  // counts as money printed "$1,29,625.00" on an axis, which is not a number
+  // anybody reads twice.
+  const fmt = format === 'count' ? count : money;
   const [hover, setHover] = useState(null);
 
   const data = useMemo(
@@ -101,7 +108,7 @@ export default function SpendChart({ points, label = 'Spend', valueKey = 'estima
 
   return (
     <div>
-      <div className="adm-stat" style={{ marginBottom: 2 }}>{money(total)}</div>
+      <div className="adm-stat" style={{ marginBottom: 2 }}>{fmt(total)}</div>
       <p className="adm-muted" style={{ margin: '0 0 10px' }}>
         {allZero
           ? `No spend recorded across these ${data.length} days`
@@ -114,7 +121,7 @@ export default function SpendChart({ points, label = 'Spend', valueKey = 'estima
         width="100%"
         height={H}
         role="img"
-        aria-label={`${label} per day, ${money(total)} in total across ${data.length} days`}
+        aria-label={`${label} per day, ${fmt(total)} in total across ${data.length} days`}
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
         style={{ display: 'block', touchAction: 'none' }}
@@ -141,7 +148,7 @@ export default function SpendChart({ points, label = 'Spend', valueKey = 'estima
                 x={PAD.left - 8} y={y + 4} textAnchor="end"
                 fontSize="11" fill="var(--adm-muted, #667180)"
               >
-                {money(max * f)}
+                {fmt(max * f)}
               </text>
             </g>
           );
@@ -191,7 +198,7 @@ export default function SpendChart({ points, label = 'Spend', valueKey = 'estima
             {(() => {
               const high = xy[hover][1] < PAD.top + (H - PAD.top - PAD.bottom) * 0.34;
               const rows = [
-              { text: money(values[hover]), dy: high ? 20 : -26, weight: 700,
+              { text: fmt(values[hover]), dy: high ? 20 : -26, weight: 700,
                 fill: 'var(--adm-ink, #1c2126)', size: 12 },
               { text: `${shortDate(data[hover].date)}`
                   + (data[hover].calls != null
