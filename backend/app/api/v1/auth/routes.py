@@ -65,6 +65,7 @@ from app.schemas.auth import (
     SessionResponse,
     TokenPair,
 )
+from app.integrations import meta_capi
 from app.services.login_notifications import note_sign_in
 from app.services.provisioning import ensure_founder_or_waitlist
 
@@ -225,6 +226,21 @@ def issue_session(
     # email claiming "someone signed in" is not from us. This is what makes that
     # answer's replacement true. Never raises; a sign-in must not depend on it.
     note_sign_in(db, founder, ip=ip, user_agent=request.headers.get("user-agent"))
+
+    # A genuine first signup, reported to Meta for ad optimisation -- only when
+    # switched on and only if this founder already allowed marketing cookies.
+    # Usually their banner choice reaches us just AFTER this call, so the
+    # cookie-consent route reports the same signup too; both use one event id
+    # and Meta keeps one. Never raises.
+    if created and founder is not None:
+        meta_capi.send_event(
+            db, "CompleteRegistration",
+            event_id=meta_capi.signup_event_id(founder.founder_id),
+            founder_id=founder.founder_id, email=founder.email,
+            client_ip=ip, user_agent=request.headers.get("user-agent"),
+            fbp=request.cookies.get("_fbp"), fbc=request.cookies.get("_fbc"),
+            source_path="/guided/login",
+        )
 
     pair, refresh_token = _token_pair(session_identity)
     _set_refresh_cookie(response, refresh_token)

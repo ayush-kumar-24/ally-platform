@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getBusinessPillars } from '../services/reference';
 import { getLatestReport, getReportStatus } from '../services/reports';
+import { track } from '../utils/track';
 
 /* "(6/10)" was a fixed string shown to every founder regardless of how much had
    actually been scanned, as was the "Root cause hypothesis formed" step. The
@@ -66,7 +67,7 @@ export default function Thinking() {
         const ready = await getReportStatus()
           .then(s => Boolean(s?.ready))
           .catch(() => getLatestReport().then(Boolean));
-        if (ready && !stop) { navigate('/app/report'); return; }
+        if (ready && !stop) { track('report_ready'); navigate('/app/report'); return; }
       } catch { /* keep waiting */ }
       if (!stop) {
         setWaited(w => w + 1);

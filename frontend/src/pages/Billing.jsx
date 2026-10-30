@@ -5,6 +5,7 @@ import { getProfile } from '../services/profile';
 import { getCatalog, getMyPlan } from '../services/plans';
 import { refreshPlanName } from '../hooks/usePlanName';
 import { reportError } from '../services/errorReporting';
+import { rupees, track } from '../utils/track';
 import {
   cancelAutopay, confirmPayment, confirmTrial, openCheckout, startCheckout, startTrial,
   settleTrial, validateCoupon, waitForPlanActivation,
@@ -465,6 +466,11 @@ function CheckoutView({ plan, onBack, onPaid }) {
     if (!order || payState !== 'idle') return;
     setPayError(null);
     setPayState('opening');
+    track('begin_checkout', {
+      currency: order.currency || 'INR',
+      value: rupees(order.amount_paise),
+      items: [{ item_id: plan?.id, item_name: plan?.name }],
+    });
     let outcome;
     try {
       outcome = await openCheckout({ order, planName: plan.name, prefill });
@@ -1205,6 +1211,15 @@ export default function Billing() {
 
   /* The backend itself now reports the new tier. */
   const handleActivated = (entitlements) => {
+    // Only now, with the backend having confirmed the plan -- not on the
+    // browser's "paid" callback. transaction_id is the Razorpay order (or the
+    // autopay subscription), so GA4 de-duplicates a reload of this screen.
+    track('purchase', {
+      transaction_id: paidOrder?.order_id || paidOrder?.subscription_id,
+      currency: paidOrder?.currency || 'INR',
+      value: rupees(paidOrder?.amount_paise),
+      items: [{ item_id: selectedPlan?.id, item_name: selectedPlan?.name }],
+    });
     if (entitlements?.tier) setCurrentPlan(entitlements.tier);
     if (entitlements) setSubscription(entitlements.subscription || null);
     // The shell's plan badge reads a module-level cache filled once per

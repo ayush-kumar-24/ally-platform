@@ -16,6 +16,7 @@ import useAutoScroll from '../hooks/useAutoScroll';
 import VoiceBars from '../components/VoiceBars';
 import Markdown from '../components/Markdown';
 import MessageActions from '../components/MessageActions';
+import { track } from '../utils/track';
 
 /* The identity half of the journey, asked before the business diagnosis.
    Deliberately mirrors DiagnosisChat's shape -- same transcript, same
@@ -80,6 +81,8 @@ export default function FounderDnaChat() {
         }
         setQuestion(state.question);
         setShowBrief(state.answered === 0);
+        // Nothing answered yet = the diagnosis is starting now, not resuming.
+        if (state.answered === 0) track('diagnosis_start');
         const opening = state.answered > 0
           ? []
           : [{ role: 'ally', time: clock(),
