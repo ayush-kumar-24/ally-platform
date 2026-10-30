@@ -33,8 +33,25 @@ let isAnalyticsInitialized = false;
  * browser call Google with a fake ID from inside the diagnosis -- noise for
  * us, and a third-party request from pages that hold private answers. With
  * nothing configured, consent is recorded and nothing loads.
+ *
+ * PRODUCTION FALLBACK. app.goxlally.ai is built by Vercel, whose project has no
+ * VITE_GA_MEASUREMENT_ID (only the AWS workflow sets it), so the app's funnel
+ * events (utils/track.js) were going nowhere. The real, public GA4 id of the
+ * "GoXL Ally Website" property -- the same one www.goxlally.ai uses -- is the
+ * fallback, and ONLY on the production host: previews, vercel.app links and
+ * localhost still load nothing unless the env var is set. Consent is still
+ * required before anything loads (triggerTrackingScripts).
  */
-export function initializeAnalytics(measurementId = import.meta.env.VITE_GA_MEASUREMENT_ID) {
+const PRODUCTION_HOST = 'app.goxlally.ai';
+const PRODUCTION_GA_ID = 'G-MTF6ZR0ZKT';
+
+function defaultMeasurementId() {
+  if (import.meta.env.VITE_GA_MEASUREMENT_ID) return import.meta.env.VITE_GA_MEASUREMENT_ID;
+  if (typeof window !== 'undefined' && window.location.hostname === PRODUCTION_HOST) return PRODUCTION_GA_ID;
+  return '';
+}
+
+export function initializeAnalytics(measurementId = defaultMeasurementId()) {
   if (!measurementId) return;
   if (isAnalyticsInitialized) return;
   if (window.gtag) {
