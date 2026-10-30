@@ -199,7 +199,7 @@ export default function CookieBanner() {
             <div className="cookie-option">
               <div className="cookie-option-info">
                 <span className="cookie-option-name">Marketing & Advertising</span>
-                <span className="cookie-option-desc">Used to deliver relevant advertisements and track campaigns.</span>
+                <span className="cookie-option-desc">Lets us tell Meta (Facebook/Instagram) when you sign up or buy a plan, so we can see which of our ads work. No ad scripts run in Ally, and your answers are never shared.</span>
               </div>
               <label className="cookie-switch">
                 <input

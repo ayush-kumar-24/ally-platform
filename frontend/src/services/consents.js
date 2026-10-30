@@ -14,7 +14,7 @@ import { get, post } from './api';
 
 export const CURRENT_VERSIONS = {
   terms: '1.1',
-  privacy: '1.1',
+  privacy: '1.2',
 };
 
 /** Consent captured before an authenticated identity exists, awaiting flush. */
