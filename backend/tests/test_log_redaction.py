@@ -208,6 +208,45 @@ def test_sentry_events_carry_no_request_data_or_secrets():
     assert '"founder_id": 7' in out and '"id": "42"' in out
 
 
+def _fe_event(source: str, message: str) -> dict:
+    """The shape api/v1/frontend_errors/router.py logs, as Sentry sees it."""
+    return {"logentry": {"message": "frontend error reported"},
+            "extra": {"fe_source": source, "fe_message": message,
+                      "fe_url": "/app/billing", "founder_id": 7}}
+
+
+def test_browser_crashes_group_by_the_fault_not_the_log_line():
+    """Without this they share one static message and collapse into one issue."""
+    from app.core.sentry_scrub import before_send
+
+    render = before_send(_fe_event("error_boundary", "Cannot read properties of undefined"))
+    network = before_send(_fe_event("unhandled_rejection", "Failed to fetch"))
+
+    assert render["fingerprint"] != network["fingerprint"], (
+        "two unrelated faults share a fingerprint -- they would land in one issue"
+    )
+    assert render["fingerprint"][0] == "frontend-error"
+
+
+def test_the_same_fault_groups_together_despite_varying_numbers():
+    from app.core.sentry_scrub import before_send
+
+    first = before_send(_fe_event("window_error", "Cannot read x of null at line 4213"))
+    second = before_send(_fe_event("window_error", "Cannot read x of null at line 99"))
+
+    assert first["fingerprint"] == second["fingerprint"], (
+        "one fault split across issues by a line number -- the bucket is useless"
+    )
+
+
+def test_nothing_else_is_given_a_fingerprint():
+    """An exception event already groups on type and stack; do not override it."""
+    from app.core.sentry_scrub import before_send
+
+    out = before_send({"exception": {"values": [{"type": "ValueError", "value": "boom"}]}})
+    assert "fingerprint" not in out
+
+
 # =============================================================================
 # /frontend-errors (D-62)
 # =============================================================================
