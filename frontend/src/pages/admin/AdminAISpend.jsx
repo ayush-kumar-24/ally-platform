@@ -77,6 +77,61 @@ const JOB_NAMES = {
 };
 const jobName = (key) => JOB_NAMES[key] || key.replace(/_/g, ' ');
 
+/** "2 Nov", or a single day when a fault started and ended the same day. */
+const dayLabel = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+};
+
+const whenRange = (first, last) =>
+  (first && last && first !== last
+    ? `${dayLabel(first)} – ${dayLabel(last)}`
+    : dayLabel(first || last));
+
+/**
+ * The provider's error text, read as a cause someone can act on.
+ *
+ * The raw message is still shown underneath. This is the one-line reading of
+ * it, because "anthropic: HTTP 401 {...}" tells a reader nothing about whose
+ * problem it is or whether it is still happening, and those are the only two
+ * things worth knowing at a glance. Each shape below is produced at a known
+ * place in services/llm/providers/_base.py.
+ */
+const FAILURE_CAUSES = [
+  [/HTTP 401|HTTP 403|invalid.*api.?key|unauthor/i,
+   'Our API key was rejected', 'ours'],
+  [/HTTP 404|model.*not.*found|unknown model|does not exist/i,
+   'The model name we asked for does not exist', 'ours'],
+  [/HTTP 429|rate.?limit|quota/i,
+   'We were rate-limited or out of quota', 'theirs'],
+  [/after \d+ attempts/i,
+   'The provider kept failing and we gave up', 'theirs'],
+  [/non-JSON|could not parse|malformed/i,
+   'They answered with something unreadable', 'theirs'],
+  [/timeout|timed out/i, 'The provider did not answer in time', 'theirs'],
+  [/HTTP 5\d\d/i, 'The provider had a server error', 'theirs'],
+];
+
+/** `{ label, blame }`. blame drives nothing but the wording -- a key we revoked
+ *  and a vendor outage need different people, and a reader should not have to
+ *  work that out from an HTTP code. */
+const readFailure = (error) => {
+  const text = error || '';
+  if (!text.trim()) return { label: 'Failed with no message recorded', blame: 'unknown' };
+  for (const [pattern, label, blame] of FAILURE_CAUSES) {
+    if (pattern.test(text)) return { label, blame };
+  }
+  return { label: 'Something else', blame: 'unknown' };
+};
+
+const BLAME_NOTE = {
+  ours: 'Ours to fix',
+  theirs: 'The provider',
+  unknown: 'Needs a look',
+};
+
 const WASTE_KINDS = {
   retry: 'Sent again after an unreadable reply',
   not_json: 'Reply was not usable',
@@ -180,6 +235,7 @@ export default function AdminAISpend() {
 
   const tasks = data?.by_task ?? [];
   const waste = data?.waste ?? [];
+  const failures = data?.failures ?? [];
   const wasteTotal = waste.reduce((sum, w) => sum + (w.estimated_usd || 0), 0);
   const biggest = tasks[0];
   // AWS's own figures, pulled out once. `by_provider` is a list even on a
@@ -637,6 +693,79 @@ export default function AdminAISpend() {
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      <div className="adm-panel">
+        <h2>Why calls failed</h2>
+        {failures.length === 0 ? (
+          <p className="adm-muted" style={{ margin: 0 }}>
+            No call failed in this period.
+          </p>
+        ) : (
+          <>
+            <p className="adm-muted" style={{ marginTop: 0 }}>
+              Every failed call already recorded what the provider said; this is
+              that, grouped. One row is one fault, however many times it
+              happened. <strong>Attempts</strong> is higher than{' '}
+              <strong>calls</strong> where we retried — a busy provider is tried
+              four times before we give up, while a rejected key or a wrong
+              model name is not retried at all. <strong>When</strong> is the
+              one to read first: a single day is an incident that is probably
+              over, and a range covering the whole period is a job that is
+              still broken now.
+            </p>
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="adm-nosort">Job</th>
+                    <th scope="col" className="adm-nosort">Model</th>
+                    <th scope="col" className="adm-nosort">What went wrong</th>
+                    <th scope="col" className="adm-nosort">When</th>
+                    <th className="adm-nosort adm-num">Calls</th>
+                    <th className="adm-nosort adm-num">Attempts</th>
+                    <th className="adm-nosort adm-num">Est. cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {failures.map((f) => {
+                    const cause = readFailure(f.error);
+                    return (
+                      <tr key={`${f.task}:${f.model_id}:${f.error}`}>
+                        <td>{jobName(f.task)}</td>
+                        <td>{f.model_id}</td>
+                        <td>
+                          <div>{cause.label}</div>
+                          <div className="adm-muted" style={{ fontSize: '0.85em' }}>
+                            {BLAME_NOTE[cause.blame]}
+                          </div>
+                          {/* The raw message, kept available but not shouted.
+                              The reading above it is a pattern match and can
+                              be wrong; this is what the provider actually
+                              said, and it is what anyone debugging needs. */}
+                          {f.error ? (
+                            <details style={{ marginTop: 4 }}>
+                              <summary className="adm-muted" style={{ fontSize: '0.85em', cursor: 'pointer' }}>
+                                Exact message
+                              </summary>
+                              <code style={{ fontSize: '0.8em', wordBreak: 'break-word' }}>
+                                {f.error}
+                              </code>
+                            </details>
+                          ) : null}
+                        </td>
+                        <td>{whenRange(f.first_seen, f.last_seen)}</td>
+                        <td className="adm-num">{n(f.calls)}</td>
+                        <td className="adm-num">{n(f.paid_attempts)}</td>
+                        <td className="adm-num">{usd(f.estimated_usd)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

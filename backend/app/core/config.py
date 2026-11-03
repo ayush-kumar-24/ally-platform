@@ -995,6 +995,21 @@ class Settings(BaseSettings):
     ANSWER_CLASSIFIER: str = "stored"
     LLM_PROVIDER: str = ""            # openai | anthropic | gemini
     LLM_MODEL: str = ""              # empty -> the adapter's default model
+    # A SECOND VENDOR BEHIND THE REASONING TIER. Empty = off, which is the
+    # behaviour this product shipped with: `model_task_routing` names one
+    # provider per task and nothing stands behind it, so on 2026-10-22 a single
+    # revoked Anthropic key took down every reasoning call for a day while chat
+    # -- which has a failover chain -- carried on. See services/llm/failover.py.
+    #
+    # Deliberately NOT defaulted to a working value. Turning this on changes
+    # which vendor serves real founder traffic and what it costs, and that is a
+    # decision to make on purpose. Set both: a provider with no model would
+    # fall back to the adapter's own default, which is not a choice anyone made.
+    #
+    # Ignored when it names the same provider the task already routes to --
+    # retrying a dead key on the same key is not failover.
+    LLM_FALLBACK_PROVIDER: str = ""   # openai | anthropic | gemini
+    LLM_FALLBACK_MODEL: str = ""
     LLM_CLASSIFIER_MAX_RETRIES: int = 2
     LLM_CLASSIFIER_TIMEOUT_SECONDS: float = 30.0
     LLM_CLASSIFIER_TEMPERATURE: float = 0.0

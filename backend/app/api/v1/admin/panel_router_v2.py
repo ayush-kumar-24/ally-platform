@@ -192,6 +192,22 @@ def llm_spend(days: int = Query(default=30, ge=1, le=90),
         # adds up to the totals above it.
         "failed_calls": report.failed_calls,
         "failed_usd": report.failed_usd,
+        # The breakdown behind that count. `failed_calls` on its own provokes
+        # exactly one question -- which job, and why -- and the error text
+        # needed to answer it has been stored on every failed row all along
+        # without anything reading it back. Sums to `failed_calls`.
+        "failures": [
+            {"task": f.task, "model_id": f.model_id, "error": f.error,
+             "calls": f.calls,
+             # Up to 4 per failed call for a 429/5xx, exactly 1 for a 401/404
+             # (providers/_base.py does not retry 4xx). The ratio to `calls` is
+             # the money and half the diagnosis.
+             "paid_attempts": f.paid_attempts,
+             "first_seen": f.first_seen.isoformat() if f.first_seen else None,
+             "last_seen": f.last_seen.isoformat() if f.last_seen else None,
+             "estimated_usd": f.estimated_usd}
+            for f in report.failures
+        ],
         "notes": report.notes,
         # Oldest first, no gaps: a quiet day is present with zero rather than
         # omitted, so a chart cannot draw a straight line across it and imply
