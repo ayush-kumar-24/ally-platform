@@ -8,6 +8,7 @@ import { setPresenceHint } from './services/presenceHint';
 import { supabaseConfigured, WAITLIST_URL } from './services/supabaseConfig';
 import { resolveLandingPath } from './services/journey';
 import { loadChunk } from './utils/loadChunk';
+import AccountBlockedGate from './components/AccountBlockedGate';
 import ErrorBoundary from './components/ErrorBoundary';
 import LaunchGate from './components/LaunchGate';
 import RequireAuth from './components/RequireAuth';
@@ -241,6 +242,15 @@ export default function App() {
           navigation. */}
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <RouteTitle />
+      {/* Mounted HERE, not in PlatformLayout beside the other two gates, and
+          above LaunchGate: a suspended or erased account is refused on every
+          authenticated route, so the explanation has to be able to appear
+          wherever the founder was when it happened -- including the guided
+          flow and the admin panel, neither of which is inside
+          PlatformLayout. It renders nothing at all until a 403 names one of
+          those two states, so it costs every other founder a mounted
+          component and no requests. */}
+      <AccountBlockedGate />
       {showSplash && <SplashScreen onDone={handleSplashDone} />}
       {/* Everything a founder can reach sits behind the go-live gate. It
           exempts /admin (the launch button lives there, and gating it would

@@ -136,6 +136,69 @@ export function onAuthFailure(handler) {
   authFailureHandler = handler;
 }
 
+/**
+ * The backend's three "we know who you are, and you may not be here" answers.
+ *
+ * All 403, deliberately so -- a fresh token fixes none of them, which is what
+ * separates them from the 401 above (see app/core/auth/base.py). They are the
+ * class names the error handler puts in the body's `error` field, which is
+ * what ApiError.code reads.
+ *
+ * `AccountDeletionPendingError` is NOT here. It is a subclass of the suspended
+ * error on the backend but serialises under its own name, and it already has a
+ * component of its own (DeletionPendingGate) that offers the undo. Folding it
+ * in here would replace a reversible, explained state with "contact support".
+ */
+const BLOCKED_ACCOUNT_CODES = new Set(['AccountSuspendedError', 'AccountErasedError']);
+
+/**
+ * Optional app-level hook: called when a request is refused because the
+ * ACCOUNT is blocked, not because the token is bad.
+ *
+ * Why this is central and not per-page: `require_account_access` runs on every
+ * authenticated route, so a founder suspended (or erased) MID-SESSION gets a
+ * 403 on whatever they touch next -- and every page showed its own generic
+ * "something went wrong", which reads as a network fault. That is exactly the
+ * silent-403 state DeletionPendingGate was written to end, for a different
+ * cause and with no gate reading it. Confirmed by grep before this existed:
+ * nothing in the frontend named either error.
+ *
+ * The handler fires IN ADDITION to the error being thrown -- callers keep
+ * their existing failure path untouched; this only adds the explanation.
+ */
+let accountBlockedHandler = null;
+export function onAccountBlocked(handler) {
+  accountBlockedHandler = handler;
+}
+
+/**
+ * Whether a failure means "this ACCOUNT is blocked" rather than anything else.
+ *
+ * Exported because it is the rule, not an implementation detail: it decides
+ * when a founder is shown a non-dismissible "you cannot use this account"
+ * modal, and getting it wrong in either direction is a visible bug -- a
+ * missed suspension leaves the silent-403 state in place, and a false
+ * positive locks a founder out of a working account over an ordinary plan
+ * refusal. Named and tested rather than buried in the interceptor below.
+ *
+ * All three conditions matter:
+ *
+ *   403          -- 401 is "log in again" and is already handled above.
+ *   a known code -- EVERY plan gate, consent gate and admin check in this
+ *                   product also answers 403. Only these two class names mean
+ *                   the account itself is closed.
+ *   a stored token -- sign-in refuses a suspended founder at /auth/session
+ *                   too, and the login screen shows that message itself.
+ *                   Sign-in clears any stored token before exchanging, so
+ *                   "no token" reliably means "this is a sign-in attempt,
+ *                   not a live session".
+ */
+export function isBlockedAccountRefusal(error) {
+  return error?.status === 403
+    && BLOCKED_ACCOUNT_CODES.has(error?.code)
+    && Boolean(getAccessToken());
+}
+
 // ── Error normalization ──────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -361,7 +424,22 @@ api.interceptors.response.use(
       return api(original);
     }
 
-    throw normalizeError(error);
+    const normalized = normalizeError(error);
+
+    /* A blocked ACCOUNT, not a bad token. Announced centrally so one gate can
+       explain it, wherever in the product the founder happened to be.
+       Gated on holding a token: sign-in refuses a suspended founder at
+       /auth/session too (routes.py), and the login screen already shows that
+       message itself -- a modal over the login form would be the second
+       telling. Sign-in clears any stored token before exchanging, so "no
+       token" is a reliable stand-in for "this is a sign-in, not a session". */
+    if (isBlockedAccountRefusal(normalized)) {
+      // Never let a listener's own failure swallow the error the caller is
+      // waiting for.
+      try { accountBlockedHandler?.(normalized); } catch { /* explained or not, the call still failed */ }
+    }
+
+    throw normalized;
   },
 );
 
