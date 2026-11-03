@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Modal from './Modal';
 import { useApp } from '../context/AppContext';
 import { acceptUpdatedPolicies, getConsents } from '../services/consents';
+import { RECONSENT_SNOOZE_KEY as SNOOZE_KEY } from '../services/founderScope';
 
 /**
  * Asks a founder to re-accept the Terms and Privacy Policy after they change.
@@ -28,9 +29,11 @@ import { acceptUpdatedPolicies, getConsents } from '../services/consents';
  * something to inherit by accident from this component.
  */
 
-/* Session-scoped on purpose. localStorage would mean "later" silently became
-   "never" on that device. */
-const SNOOZE_KEY = 'ally.reconsent_snoozed';
+/* The key itself lives in services/founderScope.js, alongside the sign-out
+   clear-down that has to forget it: a snooze is one founder's "I'll read them
+   first", and leaving it behind silenced this prompt for whoever signed in
+   next in the same tab. Session-scoped on purpose -- localStorage would mean
+   "later" silently became "never" on that device. */
 
 export default function ReconsentGate() {
   const { showToast } = useApp();

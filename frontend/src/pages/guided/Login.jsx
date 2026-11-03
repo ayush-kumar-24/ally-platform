@@ -238,7 +238,11 @@ export default function Login() {
 
     let stored = null;
     try {
-      stored = await flushPendingConsent();
+      /* Scoped to the address that just authenticated: this record is
+         captured before any session exists and outlives a sign-out, so an
+         unscoped flush wrote one founder's consent into the next founder's
+         ledger. See flushPendingConsent(). */
+      stored = await flushPendingConsent(email);
     } catch {
       // Stays pending in localStorage; flushed again on the next app load.
     }
@@ -357,7 +361,7 @@ export default function Login() {
         release();
         return;
       }
-      savePendingConsent(choices);
+      savePendingConsent(choices, email);
     }
 
     await sendCode({ isResend: false });

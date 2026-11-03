@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useApp } from './context/AppContext';
 import { clearTokens, getAccessToken, onAuthFailure, resumeSession } from './services/api';
+import { clearFounderScopedState } from './services/founderScope';
 import { startDevSession } from './services/auth';
 import { setPresenceHint } from './services/presenceHint';
 import { supabaseConfigured, WAITLIST_URL } from './services/supabaseConfig';
 import { resolveLandingPath } from './services/journey';
 import { loadChunk } from './utils/loadChunk';
+import AccountBlockedGate from './components/AccountBlockedGate';
 import ErrorBoundary from './components/ErrorBoundary';
 import LaunchGate from './components/LaunchGate';
 import RequireAuth from './components/RequireAuth';
@@ -215,7 +217,14 @@ export default function App() {
       }
       clearTokens();
       setPresenceHint('out');
-      localStorage.removeItem('ally_founder');
+      /* The SAME clear-down the Sign Out button runs. This path used to clear
+         strictly less -- the tokens and the identity cache, but none of the
+         module-level caches -- and since it ends in an SPA navigate() with no
+         page reload, an expired session left the next founder to sign in in
+         this tab holding the previous one's profile-complete verdict (which
+         RequireProfile gates on), call quote, drafts and re-consent snooze.
+         Two sign-out paths must not forget different amounts. */
+      clearFounderScopedState();
       navigate('/guided/login', { replace: true });
     });
   }, [navigate]);
@@ -233,6 +242,15 @@ export default function App() {
           navigation. */}
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <RouteTitle />
+      {/* Mounted HERE, not in PlatformLayout beside the other two gates, and
+          above LaunchGate: a suspended or erased account is refused on every
+          authenticated route, so the explanation has to be able to appear
+          wherever the founder was when it happened -- including the guided
+          flow and the admin panel, neither of which is inside
+          PlatformLayout. It renders nothing at all until a 403 names one of
+          those two states, so it costs every other founder a mounted
+          component and no requests. */}
+      <AccountBlockedGate />
       {showSplash && <SplashScreen onDone={handleSplashDone} />}
       {/* Everything a founder can reach sits behind the go-live gate. It
           exempts /admin (the launch button lives there, and gating it would
