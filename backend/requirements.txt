@@ -45,7 +45,7 @@ uvicorn==0.51.0
 watchfiles==1.2.0
 websockets==16.1
 win32_setctime==1.2.0
-sentry-sdk[fastapi]==2.14.0
+sentry-sdk[fastapi]==2.73.0
 # Required BY sentry-sdk[fastapi], not by this app's own code, and not pulled in
 # as one of its dependencies. Its StarletteIntegration.setup_once() calls
 # patch_templates(), which imports starlette.templating.Jinja2Templates
@@ -56,6 +56,10 @@ sentry-sdk[fastapi]==2.14.0
 # actually set, which is why it stayed hidden: production ran without a DSN, and
 # the first deploy that set one crash-looped. Confirmed in production logs
 # 2026-08-19.
+# Checked again on the 2.73.0 upgrade: StarletteIntegration.setup_once()
+# no longer raises without jinja2. The pin stays anyway -- removing it is
+# unrelated cleanup whose failure mode is a crash loop at container start,
+# which is exactly what happened in August. Not a trade worth making here.
 jinja2==3.1.4
 psycopg==3.3.4
 psycopg-binary==3.3.4
