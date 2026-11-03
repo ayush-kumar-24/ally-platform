@@ -122,6 +122,45 @@ class WasteRow:
 
 
 @dataclass(frozen=True)
+class FailureRow:
+    """One kind of failure, by job and by what the provider actually said.
+
+    WHY THIS EXISTS. The page reported `failed_calls` as a single number and
+    stopped there -- "72 failed" with no way to ask which job, which model, or
+    what went wrong. The answer was already in the table: `telemetry._log`
+    stores the provider's own error text on every failed row. Nothing read it
+    back, so the one question the number provokes was the one question the page
+    could not answer, and finding out meant someone writing SQL by hand.
+
+    `paid_attempts` matters as much as `calls`. A 429 or a 5xx is retried up to
+    four times before we give up (providers/_base.py), while a 401 or a 404 is
+    not retried at all -- so twenty failures can be twenty attempts or eighty,
+    and the difference is both the money and the diagnosis.
+
+    `first_seen`/`last_seen` separate the two failure shapes that need
+    completely different responses: a burst on one day is an incident that is
+    probably over, and the same count spread evenly across thirty days is a
+    job that has been broken the whole time and is still broken now.
+    """
+
+    task: str
+    model_id: str
+    #: The provider's own message, truncated. Shapes to expect:
+    #: "anthropic: HTTP 401 ..."           -- key revoked or wrong; not retried
+    #: "openai: HTTP 404 ..."              -- model id in model_task_routing is
+    #:                                        wrong; fails forever, looks like a
+    #:                                        trickle
+    #: "...failed after 4 attempts: ...429" -- provider busy; retried and lost
+    #: "...non-JSON response"              -- answered, billed, unreadable
+    error: str
+    calls: int
+    paid_attempts: int
+    first_seen: date | None
+    last_seen: date | None
+    estimated_usd: float
+
+
+@dataclass(frozen=True)
 class SpendReport:
     generated_at: datetime
     spend_today_usd: float
@@ -151,6 +190,9 @@ class SpendReport:
     #: silently blends them cannot be reconciled against the per-job table.
     failed_calls: int = 0
     failed_usd: float = 0.0
+    #: What those failures actually were. Empty when nothing failed, which is
+    #: the only time `failed_calls` on its own is a complete answer.
+    failures: list[FailureRow] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
 
@@ -301,6 +343,7 @@ class LLMSpendService:
             unmeasured_calls=self._unmeasured(since, provider),
             failed_calls=failed_calls,
             failed_usd=failed_usd,
+            failures=self._failures(since, provider),
             notes=notes,
         )
 
@@ -593,6 +636,79 @@ class LLMSpendService:
             return 0, 0.0
         row = dict(rows[0])
         return int(row["n"] or 0), float(row["usd"] or 0)
+
+    #: How many distinct failure kinds the page will show. A job failing one
+    #: way produces one row; a provider echoing a request id into every message
+    #: would produce one row per call, so this is capped rather than unbounded.
+    #: Ordered by call count, so the cap can only ever hide the rarest kinds.
+    _FAILURE_LIMIT = 25
+
+    #: Error text is grouped on its first 160 characters. Long enough to keep
+    #: "HTTP 401" apart from "HTTP 404" and from "failed after 4 attempts", and
+    #: short enough that a provider appending a request id or a timestamp to an
+    #: otherwise identical message does not split one fault into fifty rows.
+    _FAILURE_KEY_CHARS = 160
+
+    def _failures(self, since: datetime,
+                  provider: str | None = None) -> list[FailureRow]:
+        """The breakdown behind `failed_calls`: which job, which model, what the
+        provider said, when it started and whether it has stopped.
+
+        Grouped on the error text rather than listing every row: thirty
+        identical 401s are one fault, and a page that prints them thirty times
+        buries the second fault underneath them.
+
+        Same `status <> 'ok'` rule as `_failed`, so the rows here always sum to
+        the number shown above them -- a breakdown that does not add up to its
+        own total is worse than no breakdown.
+        """
+        only, params = self._only(provider)
+        rows = self._rows(text(
+            "select task, model_id,"
+            # substr, not left(): SQLite has no left() and `_rows` swallows a
+            # failed query into [], so the divergence would surface as this
+            # panel reporting no failures rather than as an error. Same reason
+            # the dates below use date(). substr is identical in both.
+            " substr(coalesce(error, ''), 1, :keychars) as error,"
+            " count(*) as calls,"
+            " coalesce(sum(attempts), 0) as paid_attempts,"
+            # date(min(...)), never `::date` or `cast(... as date)`. CAST to
+            # DATE has NUMERIC affinity in SQLite and yields 2026 instead of a
+            # date (see _daily), and `::` is not SQLite syntax at all -- which
+            # would be the louder failure if `_rows` did not swallow query
+            # errors and return []. It does, so this panel would have shown
+            # "no call failed in this period" instead of breaking: a false
+            # all-clear on the one table whose job is to report failures.
+            " date(min(created_at)) as first_seen,"
+            " date(max(created_at)) as last_seen,"
+            " coalesce(sum(estimated_cost_usd), 0) as usd"
+            " from llm_call_log"
+            " where created_at >= :since and (status is null or status <> 'ok')" + only +
+            " group by task, model_id, substr(coalesce(error, ''), 1, :keychars)"
+            " order by calls desc, task"
+            " limit :lim"
+        ), {"since": since, "keychars": self._FAILURE_KEY_CHARS,
+            "lim": self._FAILURE_LIMIT, **params})
+
+        return [
+            FailureRow(
+                task=str(r["task"]),
+                model_id=str(r["model_id"]),
+                # '' rather than None when the row carries no message: there is
+                # one path that logs a failure without one (an exception whose
+                # repr was empty), and "no message recorded" is a finding of its
+                # own, not a reason to drop the row.
+                error=str(r["error"] or ""),
+                calls=int(r["calls"] or 0),
+                paid_attempts=int(r["paid_attempts"] or 0),
+                # Through _as_date for the same reason _daily's rows are:
+                # Postgres hands back a date object, SQLite a string.
+                first_seen=_as_date(r["first_seen"]),
+                last_seen=_as_date(r["last_seen"]),
+                estimated_usd=round(float(r["usd"] or 0), 6),
+            )
+            for r in (dict(row) for row in rows)
+        ]
 
     def _rows(self, sql, params):
         """Query, or an empty result with a log line.

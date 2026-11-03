@@ -552,3 +552,121 @@ def test_a_cached_quote_token_costs_a_tenth_not_a_half(db):
 
     assert cache_read_multiplier("gpt-5.4-nano") == Decimal("0.10")
     assert cache_read_multiplier("gpt-4o-mini") == Decimal("0.50")
+
+
+# --- why calls failed --------------------------------------------------------
+#
+# `failed_calls` was a bare number: "72 failed" and nothing else. The error
+# text had been stored on every failed row since telemetry shipped and nothing
+# read it back, so the one question the number provokes -- which job, and why --
+# was the one the page could not answer, and finding out meant someone writing
+# SQL by hand against production.
+
+def test_the_failure_breakdown_says_which_job_and_what_the_provider_said(db):
+    _call(db, task="diagnosis_reasoning", status="error",
+          error="anthropic: HTTP 401 invalid x-api-key", attempts=1)
+    report = LLMSpendService(db).report(days=30)
+
+    assert len(report.failures) == 1
+    row = report.failures[0]
+    assert row.task == "diagnosis_reasoning"
+    assert row.model_id == MODEL
+    assert "401" in row.error
+
+
+def test_identical_failures_are_one_row_not_thirty(db):
+    """Thirty identical 401s are ONE fault. A page that prints them thirty
+    times buries the second fault underneath the first."""
+    for _ in range(30):
+        _call(db, task="diagnosis_reasoning", status="error",
+              error="anthropic: HTTP 401 invalid x-api-key", attempts=1)
+    report = LLMSpendService(db).report(days=30)
+
+    assert len(report.failures) == 1
+    assert report.failures[0].calls == 30
+
+
+def test_different_faults_stay_apart(db):
+    """The whole point of grouping on the message: a revoked key and a wrong
+    model name need different people to fix them."""
+    _call(db, task="diagnosis_reasoning", status="error",
+          error="anthropic: HTTP 401 invalid x-api-key")
+    _call(db, task="daily_quote_selection", status="error",
+          error="openai: HTTP 404 model not found")
+    report = LLMSpendService(db).report(days=30)
+
+    assert {f.task for f in report.failures} == {
+        "diagnosis_reasoning", "daily_quote_selection"}
+
+
+def test_retried_failures_report_what_we_actually_paid_for(db):
+    """THE MONEY. A busy provider is tried four times before we give up; a
+    rejected key is not retried at all. Twenty failures can be twenty attempts
+    or eighty, and `calls` alone cannot tell those apart."""
+    _call(db, status="error", error="anthropic: failed after 4 attempts", attempts=4)
+    _call(db, status="error", error="anthropic: failed after 4 attempts", attempts=4)
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.failures[0].calls == 2
+    assert report.failures[0].paid_attempts == 8
+
+
+def test_the_breakdown_adds_up_to_the_total_above_it(db):
+    """A breakdown that does not reconcile with its own headline is worse than
+    no breakdown -- it makes a reader distrust both numbers."""
+    _call(db, task="a", status="error", error="one")
+    _call(db, task="b", status="error", error="two")
+    _call(db, task="b", status="error", error="two")
+    _call(db, task="c")  # a success, which must not appear below
+    report = LLMSpendService(db).report(days=30)
+
+    assert report.failed_calls == 3
+    assert sum(f.calls for f in report.failures) == report.failed_calls
+    assert "c" not in {f.task for f in report.failures}
+
+
+def test_a_one_day_incident_is_distinguishable_from_a_job_broken_all_month(db):
+    """The first thing worth reading. A burst on one day is probably over; the
+    same count spread across the window is still broken right now, and the two
+    need completely different responses."""
+    now = datetime.now(timezone.utc)
+    for _ in range(3):
+        _call(db, task="incident", status="error", error="burst",
+              created_at=now - timedelta(days=12))
+    _call(db, task="ongoing", status="error", error="steady",
+          created_at=now - timedelta(days=25))
+    _call(db, task="ongoing", status="error", error="steady", created_at=now)
+
+    rows = {f.task: f for f in LLMSpendService(db).report(days=30).failures}
+
+    assert rows["incident"].first_seen == rows["incident"].last_seen
+    assert rows["ongoing"].first_seen < rows["ongoing"].last_seen
+
+
+def test_a_failure_with_no_message_is_still_reported(db):
+    """One path logs a failure whose exception repr was empty. "No message
+    recorded" is a finding of its own, not a reason to drop the row and leave
+    the breakdown not adding up."""
+    _call(db, task="mystery", status="error", error=None)
+    report = LLMSpendService(db).report(days=30)
+
+    assert [f.task for f in report.failures] == ["mystery"]
+    assert report.failures[0].error == ""
+
+
+def test_nothing_failed_means_nothing_to_explain(db):
+    _call(db)
+    report = LLMSpendService(db).report(days=30)
+    assert report.failures == []
+    assert report.failed_calls == 0
+
+
+def test_the_breakdown_respects_the_provider_tab(db):
+    """Same rule as every other figure on the page: selecting a provider must
+    not show another provider's faults under its name."""
+    _call(db, provider="anthropic", status="error", error="anthropic: HTTP 401")
+    _call(db, provider="openai", model_id="gpt-4o-mini", status="error",
+          error="openai: HTTP 404")
+    report = LLMSpendService(db).report(days=30, provider="openai")
+
+    assert [f.error for f in report.failures] == ["openai: HTTP 404"]
