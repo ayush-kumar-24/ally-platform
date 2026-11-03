@@ -577,7 +577,17 @@ export default function ProfileBuild({ embedded = false, onComplete } = {}) {
         const rewrites = Object.fromEntries(
           trimmed.filter(([, kept]) => kept.length > 0).map(([row, kept]) => [row.key, kept]),
         );
-        if (Object.keys(rewrites).length) saveOnboardingProfile(rewrites).catch(() => {});
+        /* Says so on failure, like its sibling eight lines up. These two
+           writes are one act to the founder -- the stage changed, so some
+           answers were cleared and the rest rewritten -- and only the clear
+           half ever reported a problem. A dropped rewrite left the panel
+           showing the trimmed answers as saved while the server still held
+           the old ones, which is the version the diagnosis would then read. */
+        if (Object.keys(rewrites).length) {
+          saveOnboardingProfile(rewrites).catch(() => showToast(
+            "Your stage is saved, but the answers it rewrote didn't go through.",
+          ));
+        }
 
         /* Repaint the panel and the transcript against the NEW question list,
            rather than leaving rows and bubbles standing for questions this

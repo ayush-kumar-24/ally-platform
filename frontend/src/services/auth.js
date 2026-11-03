@@ -28,7 +28,7 @@
 
 import { clearTokens, post, setTokens } from './api';
 import { setPresenceHint } from './presenceHint';
-import { refreshPlanName } from '../hooks/usePlanName';
+import { clearFounderScopedState } from './founderScope';
 import { DEV_MOCK_CODE, devMockAuth, supabaseConfigured } from './supabaseConfig';
 import { isChunkLoadError, loadChunk } from '../utils/loadChunk';
 
@@ -312,11 +312,13 @@ export async function logout() {
   } finally {
     clearTokens();
     setPresenceHint('out');
-    localStorage.removeItem('ally_founder');
-    // Module state, not storage, so clearTokens above does not touch it: without
-    // this the next founder to sign in in the same tab wears the previous one's
-    // plan badge until a full page reload.
-    refreshPlanName();
+    // Everything founder-shaped this tab is still holding -- the identity
+    // cache, the drafts, the re-consent snooze, and three module-level caches
+    // that no amount of clearing localStorage would touch. Shared with
+    // App.jsx's expired-session path, which used to clear strictly less than
+    // this one did; see services/founderScope.js for the full list and for
+    // what is deliberately left behind.
+    clearFounderScopedState();
     if (supabaseConfigured && !devMockAuth) {
       try { await (await getSupabase()).auth.signOut(); } catch { /* nothing left to do */ }
     }

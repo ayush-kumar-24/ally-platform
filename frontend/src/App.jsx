@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useApp } from './context/AppContext';
 import { clearTokens, getAccessToken, onAuthFailure, resumeSession } from './services/api';
+import { clearFounderScopedState } from './services/founderScope';
 import { startDevSession } from './services/auth';
 import { setPresenceHint } from './services/presenceHint';
 import { supabaseConfigured, WAITLIST_URL } from './services/supabaseConfig';
@@ -215,7 +216,14 @@ export default function App() {
       }
       clearTokens();
       setPresenceHint('out');
-      localStorage.removeItem('ally_founder');
+      /* The SAME clear-down the Sign Out button runs. This path used to clear
+         strictly less -- the tokens and the identity cache, but none of the
+         module-level caches -- and since it ends in an SPA navigate() with no
+         page reload, an expired session left the next founder to sign in in
+         this tab holding the previous one's profile-complete verdict (which
+         RequireProfile gates on), call quote, drafts and re-consent snooze.
+         Two sign-out paths must not forget different amounts. */
+      clearFounderScopedState();
       navigate('/guided/login', { replace: true });
     });
   }, [navigate]);

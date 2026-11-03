@@ -598,8 +598,20 @@ export default function AllyChat() {
         setAttachments([]);
         if (mid) {
           setSentAttachments(prev => ({ ...prev, [mid]: pending }));
+          /* Said out loud rather than swallowed. The bubble above already
+             shows these files attached to the message (setSentAttachments,
+             just there), so a silently dropped link leaves the founder
+             looking at an attachment the server has not actually tied to
+             anything -- it survives this turn and then is not there when the
+             conversation is reloaded. One toast for the whole batch, however
+             many failed: they failed for one reason. */
           Promise.all(pending.map(a =>
-            linkAttachmentToMessage(a.attachment_id, mid).catch(() => {})));
+            linkAttachmentToMessage(a.attachment_id, mid).then(() => true).catch(() => false),
+          )).then((results) => {
+            if (results.includes(false)) {
+              showToast("Your message was sent, but we couldn't attach every file to it.");
+            }
+          });
         }
       }
 

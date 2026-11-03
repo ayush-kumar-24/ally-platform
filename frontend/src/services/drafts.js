@@ -63,3 +63,30 @@ export function writeDraft(key, text) {
 export function clearDraft(key) {
   writeDraft(key, '');
 }
+
+/**
+ * Drop EVERY draft in this tab, whatever surface it belongs to.
+ *
+ * For sign-out. A draft is one founder's unsent words, and sessionStorage
+ * outlives an SPA navigation, so without this the next founder to sign in in
+ * the same tab met the previous one's half-written answer sitting in their
+ * composer. Called from services/founderScope.js, which owns the full list of
+ * what a sign-out has to forget.
+ *
+ * Keys are collected before anything is removed: removing during the index
+ * walk shifts every key after the one removed, which silently skips alternate
+ * entries -- the classic mutate-while-iterating bug, and with two draft
+ * surfaces it would have left exactly one of them behind.
+ */
+export function clearAllDrafts() {
+  try {
+    const keys = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => sessionStorage.removeItem(key));
+  } catch {
+    /* Storage blocked or unavailable: there is nothing stored to clear. */
+  }
+}

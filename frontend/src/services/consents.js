@@ -122,8 +122,30 @@ export async function grantDiagnosisConsent() {
 // once a session exists. This keeps the moment of consent truthful: what the user
 // actually ticked, at the time they ticked it.
 
-export function savePendingConsent(choices) {
-  localStorage.setItem(PENDING_KEY, JSON.stringify({ ...choices, capturedAt: new Date().toISOString() }));
+/**
+ * Hold a consent locally until a session exists to attach it to.
+ *
+ * `email` IS NOT OPTIONAL IN PRACTICE, and is the whole fix for a real
+ * mis-attribution: this record is captured on the login screen, before anyone
+ * is authenticated, and it survives both sign-out and a closed tab. It used to
+ * carry no idea of WHOSE consent it was, and `flushPendingConsent()` sent it on
+ * behalf of whoever signed in next on that browser. So a founder whose flush
+ * failed (offline, a 500) left their choices -- and their original
+ * `capturedAt` -- to be written into the NEXT founder's consent ledger and
+ * displayed back as that founder's own attestation. A consent record naming
+ * someone who never gave it is the one thing this ledger exists to prevent.
+ *
+ * Stamping it with the address that gave it means the flush can check rather
+ * than assume. Normalised the same way every auth call normalises an email
+ * (trim + lowercase), so a capital letter on the login form cannot make a
+ * founder's own consent look like someone else's.
+ */
+export function savePendingConsent(choices, email) {
+  localStorage.setItem(PENDING_KEY, JSON.stringify({
+    ...choices,
+    email: normalizeEmail(email),
+    capturedAt: new Date().toISOString(),
+  }));
 }
 
 export function getPendingConsent() {
@@ -138,16 +160,51 @@ export function clearPendingConsent() {
   localStorage.removeItem(PENDING_KEY);
 }
 
+function normalizeEmail(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : null;
+}
+
 /**
- * Send any locally-held consent to the backend. Safe to call on every app start
- * and after sign-in: it no-ops when there is nothing pending, and the backend is
+ * Send a locally-held consent to the backend, but only if it belongs to the
+ * founder who just signed in. Safe to call on every app start and after
+ * sign-in: it no-ops when there is nothing pending, and the backend is
  * idempotent, so a re-send can't create a duplicate ledger entry.
  *
- * @returns {Promise<object|null>} the stored record, or null if nothing to flush
+ * `signedInEmail` is the address the founder just authenticated with -- taken
+ * from the login form, not from `founder.email`, which can itself be a
+ * synthesized "<raw token>@ally.local" placeholder for a founder who has not
+ * provisioned yet (see Login.jsx) and would never match anything.
+ *
+ * THREE OUTCOMES, and the two that are not "send it" both matter:
+ *
+ *   - stamped with this founder's address -> flush it. The normal path: nearly
+ *     every new sign-up lands here, because recordConsent() on the login
+ *     screen has no session to authenticate with and is expected to fail.
+ *   - stamped with SOMEONE ELSE's address -> leave it exactly where it is.
+ *     Not sent, and not deleted either: it is still a real statement that
+ *     founder made, and they may well sign in on this browser again, at which
+ *     point it flushes correctly. Writing it here would be the mis-attribution
+ *     described on savePendingConsent().
+ *   - no stamp at all -> discard it. Only records written before this stamping
+ *     existed can look like this, and there is no way left to tell whose they
+ *     are. Between losing a consent record and manufacturing a false one, the
+ *     false one is worse: the founder is re-prompted by the onboarding form or
+ *     ReconsentGate and can give it again, whereas an attestation attributed
+ *     to the wrong person is a compliance claim nobody made and nothing would
+ *     ever correct.
+ *
+ * @returns {Promise<object|null>} the stored record, or null if nothing was sent
  */
-export async function flushPendingConsent() {
+export async function flushPendingConsent(signedInEmail) {
   const pending = getPendingConsent();
   if (!pending) return null;
+
+  if (!pending.email) {
+    clearPendingConsent();
+    return null;
+  }
+  if (pending.email !== normalizeEmail(signedInEmail)) return null;
+
   const record = await recordConsent(pending); // throws → keep it pending, retry later
   clearPendingConsent();
   return record;
