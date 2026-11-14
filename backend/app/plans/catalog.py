@@ -337,6 +337,24 @@ _FREE_AT_LAUNCH: frozenset[Feature] = frozenset({
 #: release. Read once at import: a plan catalog that changed shape mid-process
 #: would gate two requests differently for the same founder.
 _FREE_FEATURES = _FREE_AT_LAUNCH if settings.PUBLIC_LAUNCH else _FREE_TESTING
+
+#: THE BUDGETS MOVE WITH THE FEATURES, and they have to be switched here
+#: rather than written as plain numbers below, because they are not behind
+#: PUBLIC_LAUNCH by themselves.
+#:
+#: Both meter surfaces _FREE_AT_LAUNCH does not grant -- the chat ceiling
+#: meters ALLY_CHAT, the planning ceiling meters PLAN_YOUR_DAY, and Free at
+#: launch carries neither. Left at their testing values they would be an
+#: allowance for rooms the founder cannot enter: unreachable in practice, and
+#: read by anyone auditing the plan as 15,700 tokens a day being handed to
+#: every signup. Zero says the same thing the feature set says.
+#:
+#: The diagnosis is deliberately NOT affected. It is not metered by either
+#: ceiling -- its only limit is `diagnosis_lifetime_limit=1` -- so the one free
+#: run that pay-to-reveal depends on is untouched by this.
+_FREE_SIGNUP_CREDITS = 0 if settings.PUBLIC_LAUNCH else 1_431
+_FREE_DAILY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 8_000
+_FREE_PLANNING_DAILY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 7_700
 _FREE_TAGLINE = ("Your diagnosis is free. Unlock the report from Rs 199."
                  if settings.PUBLIC_LAUNCH
                  else "One month free. See what Ally finds.")
@@ -348,9 +366,12 @@ PLANS: dict[PlanTier, Plan] = {
         name="Free",
         price_inr=0,
         monthly_credits=0,          # one-time grant instead -- see signup_credits
-        signup_credits=1_431,       # 1,200 chat + 231 planning; see module docstring
-        daily_token_limit=8_000,    # ~32 chat messages/day; testing-phase value, see docstring
-        planning_daily_token_limit=7_700,   # 7 planning actions/day at 1,100 each
+        # Testing-phase values; all three go to zero at PUBLIC_LAUNCH, because
+        # they meter chat and planning and Free grants neither there. See the
+        # constants above. The diagnosis is metered by none of them.
+        signup_credits=_FREE_SIGNUP_CREDITS,          # 1,200 chat + 231 planning
+        daily_token_limit=_FREE_DAILY_TOKENS,         # ~32 chat messages/day
+        planning_daily_token_limit=_FREE_PLANNING_DAILY_TOKENS,  # 7 actions/day
         free_calls_per_month=0,
         # Free out-grants Rs 499 on four features, and only for the testing
         # phase: Vision, recommendations and the knowledge base were ungated
