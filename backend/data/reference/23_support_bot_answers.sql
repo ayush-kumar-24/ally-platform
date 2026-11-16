@@ -549,13 +549,13 @@ It is not a word-for-word transcript of everything you have ever said. It is a s
 If it has remembered something wrongly, just tell it in the chat.', 'walked', NULL, '2026-09-06 10:46:27.236539+00', NULL, '8', 'talking-to-ally', 'Talking to Ally', 'true', '{/app/ally-chat}', NULL, 'Does Ally remember what I told it last week?', 'group-08-talking-to-ally.json', 'answered', '2026-09-06 10:46:27.236539+00', 'Chat context includes a founder memory summary alongside the diagnosis, retrieved knowledge and a diagnostic map.', '2026-09-05') on conflict do nothing;
 insert into "support_bot_answers" ("question_id", "answer", "answer_type", "blocked_by", "created_at", "finding", "group_number", "group_slug", "group_title", "is_published", "links", "note", "question", "source_file", "status", "updated_at", "verified_how", "verified_on") values ('93', 'Almost always one of three things.
 
-You have used your chat allowance for today. It resets, and you can carry on tomorrow.
+You have used your chat allowance for this week. It resets every Monday at midnight, and you can carry on then.
 
 You have used up your allowance for the month. Your billing page shows what is left.
 
 Or AI processing is paused on your account — that only happens if you turned it off yourself in Profile, then Privacy Center. There is a banner there with a Resume button.
 
-If it is none of those and Ally simply stopped mid-answer, that is a fault. Please send it to support so we can look.', 'walked', NULL, '2026-09-06 10:46:27.236539+00', NULL, '8', 'talking-to-ally', 'Talking to Ally', 'true', '{/app/billing,/app/profile,/app/help}', NULL, 'Why did Ally stop replying?', 'group-08-talking-to-ally.json', 'answered', '2026-09-06 10:46:27.236539+00', 'Three distinct refusals exist: a daily token ceiling, an exhausted credit balance, and a processing-restricted block. The restricted case returns a clear message naming the Privacy Center.', '2026-09-05') on conflict do nothing;
+If it is none of those and Ally simply stopped mid-answer, that is a fault. Please send it to support so we can look.', 'walked', NULL, '2026-09-06 10:46:27.236539+00', NULL, '8', 'talking-to-ally', 'Talking to Ally', 'true', '{/app/billing,/app/profile,/app/help}', NULL, 'Why did Ally stop replying?', 'group-08-talking-to-ally.json', 'answered', '2026-09-06 10:46:27.236539+00', 'Three distinct refusals exist: a weekly token ceiling (it resets Monday 00:00 IST), an exhausted credit balance, and a processing-restricted block. The restricted case returns a clear message naming the Privacy Center.', '2026-09-05') on conflict do nothing;
 insert into "support_bot_answers" ("question_id", "answer", "answer_type", "blocked_by", "created_at", "finding", "group_number", "group_slug", "group_title", "is_published", "links", "note", "question", "source_file", "status", "updated_at", "verified_how", "verified_on") values ('94', 'Yes, and by default it is reversible.
 
 Removing a conversation archives it. It disappears from your list, but it is not gone, and we can bring it back if you ask.

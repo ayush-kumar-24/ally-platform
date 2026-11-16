@@ -3036,7 +3036,7 @@ INSERT INTO support_bot_answers (question_id, group_number, group_slug, group_ti
     93, 8, 'talking-to-ally', 'Talking to Ally', 'Why did Ally stop replying?',
     'Almost always one of three things.
 
-You have used your chat allowance for today. It resets, and you can carry on tomorrow.
+You have used your chat allowance for this week. It resets every Monday at midnight, and you can carry on then.
 
 You have used up your allowance for the month. Your billing page shows what is left.
 
@@ -3045,7 +3045,7 @@ Or AI processing is paused on your account — that only happens if you turned i
 If it is none of those and Ally simply stopped mid-answer, that is a fault. Please send it to support so we can look.',
     'walked', 'answered', TRUE,
     NULL, '{"/app/billing","/app/profile","/app/help"}', '2026-09-05',
-    'Three distinct refusals exist: a daily token ceiling, an exhausted credit balance, and a processing-restricted block. The restricted case returns a clear message naming the Privacy Center.',
+    'Three distinct refusals exist: a weekly token ceiling (it resets Monday 00:00 IST), an exhausted credit balance, and a processing-restricted block. The restricted case returns a clear message naming the Privacy Center.',
     NULL,
     NULL, 'group-08-talking-to-ally.json'
 )

@@ -60,7 +60,11 @@ def catalog() -> dict:
                 "tagline": p.tagline,
                 "monthly_credits": p.monthly_credits,
                 "signup_credits": p.signup_credits,
-                "daily_token_limit": p.daily_token_limit,
+                "weekly_token_limit": p.weekly_token_limit,
+                # Legacy key, same number. A browser still running the
+                # pre-weekly bundle reads this one; drop it once no deployed
+                # frontend asks for it.
+                "daily_token_limit": p.weekly_token_limit,
                 "free_calls_per_month": p.free_calls_per_month,
                 "features": sorted(f.value for f in p.features),
                 "is_paid": p.is_paid,
@@ -211,9 +215,15 @@ def my_entitlements(founder: Founder = Depends(get_founder_record),
         "plan_name": e.plan_name,
         "features": e.features,
         "credits_balance": e.credits_balance,
-        "daily_token_limit": e.daily_token_limit,
-        "daily_tokens_used": e.daily_tokens_used,
-        "daily_tokens_remaining": e.daily_tokens_remaining,
+        "weekly_token_limit": e.weekly_token_limit,
+        "weekly_tokens_used": e.weekly_tokens_used,
+        "weekly_tokens_remaining": e.weekly_tokens_remaining,
+        # Legacy keys carrying the WEEKLY numbers, for the same reason as in
+        # the plan list above: the backend ships before the bundle, and a meter
+        # reading a missing key renders 0 / 0 rather than a budget.
+        "daily_token_limit": e.weekly_token_limit,
+        "daily_tokens_used": e.weekly_tokens_used,
+        "daily_tokens_remaining": e.weekly_tokens_remaining,
         "free_calls_allowance": e.free_calls_allowance,
         "free_calls_used": e.free_calls_used,
         "free_calls_remaining": e.free_calls_remaining,

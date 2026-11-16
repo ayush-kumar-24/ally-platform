@@ -46,7 +46,7 @@ from app.ai_chat.memory_gate import MEMORY_OPT_OUT, message_may_feed_memory
 from app.core.logger import logger
 from app.plans.errors import TurnExceedsRemainingTokensError
 from app.plans.tokens import turn_cost_estimate
-from app.plans.usage import next_daily_reset
+from app.plans.usage import next_weekly_reset
 
 BUILD_CONTEXT = "build_context"
 LOAD_CONVERSATION = "load_conversation"
@@ -351,7 +351,7 @@ class ChatExecutionService:
     # --- finalize --------------------------------------------------------
 
     def _require_token_budget(self, request: ChatRequest, rendered) -> None:
-        """Refuse a turn that cannot fit in what the founder has left today.
+        """Refuse a turn that cannot fit in what the founder has left this week.
 
         A no-op when `token_budget` is None (quotas not enforced) -- see the
         field's note: None is not zero.
@@ -369,13 +369,13 @@ class ChatExecutionService:
             return
 
         logger.info(
-            "chat turn refused: would exceed the founder's remaining daily tokens",
+            "chat turn refused: would exceed the founder's remaining weekly tokens",
             extra={"founder_id": request.founder_id,
                    "path": f"needed={needed} remaining={budget}"},
         )
         raise TurnExceedsRemainingTokensError(
             needed=needed, remaining=budget,
-            resets_at=next_daily_reset(self.clock.now()),
+            resets_at=next_weekly_reset(self.clock.now()),
         )
 
     def _finalize(self, request_id, conversation, started, completed, window,

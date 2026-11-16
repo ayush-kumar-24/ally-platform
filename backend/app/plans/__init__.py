@@ -28,6 +28,7 @@ from app.plans.catalog import (
 )
 from app.plans.errors import (
     DailyTokenLimitError,
+    WeeklyTokenLimitError,
     FeatureNotInPlanError,
     NoFreeCallsRemainingError,
     OutOfCreditsError,
@@ -46,8 +47,11 @@ from app.plans.usage import (
     SqlAlchemyUsageRepository,
     UsageRepository,
     next_daily_reset,
+    next_weekly_reset,
     next_utc_midnight,
     usage_day,
+    usage_week_days,
+    usage_week_start,
     period_month,
 )
 
@@ -61,6 +65,7 @@ __all__ = [
     "CallQuote",
     "CallUsage",
     "DailyTokenLimitError",
+    "WeeklyTokenLimitError",
     "DailyUsage",
     "EntitlementService",
     "Entitlements",
@@ -79,7 +84,10 @@ __all__ = [
     "credits_for_tokens",
     "get_plan",
     "next_daily_reset",
+    "next_weekly_reset",
     "next_utc_midnight",
     "usage_day",
+    "usage_week_days",
+    "usage_week_start",
     "period_month",
 ]

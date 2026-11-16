@@ -317,7 +317,9 @@ Two different mechanisms bound per-founder LLM cost, deliberately different
 because chat and diagnosis have different shapes:
 
 - **Chat** — token-metered via `PLAN_ENFORCEMENT_ENABLED` (see above): a
-  daily token ceiling per plan tier plus a credit balance check, both
+  weekly token ceiling per plan tier (summed over the daily
+  `daily_token_usage` rows, Monday to Sunday in `USAGE_RESET_TIMEZONE`) plus
+  a credit balance check, both
   enforced pre-flight by `chat_gate` (`app/api/v1/plans/dependencies.py`).
 - **Diagnosis** — deliberately NOT token-metered (`app/plans/catalog.py`'s
   own docstring: "a founder must never hit a wall mid-assessment"). Bounded

@@ -132,17 +132,22 @@ export function explainLimit(error, plan = null) {
              message: error.detail || 'Top up or upgrade to keep going.' };
   }
   // Before the generic 429 below, which it would otherwise be swallowed by.
-  // "Daily limit reached" is the wrong sentence here: this founder still has
+  // "Weekly limit reached" is the wrong sentence here: this founder still has
   // tokens, just not enough for the turn they tried, and the backend's message
   // is the only thing that explains a refusal happening while the counter
   // beside it still reads above zero.
   if (error.code === 'TurnExceedsRemainingTokensError') {
     return { kind: 'wait', title: 'Not enough tokens left for that',
-             message: error.detail || "That message needs more tokens than you have left today." };
+             message: error.detail || "That message needs more tokens than you have left this week." };
   }
+  // The fallbacks below say "resets Monday" rather than naming a date: the
+  // backend's own message carries the exact day and local time and is what
+  // actually gets shown (WeeklyTokenLimitError in app/plans/errors.py). This
+  // string only appears if that message is missing, and a wrong date would be
+  // worse than a vaguer true one -- every reset is a Monday.
   if (error.status === 429) {
-    return { kind: 'wait', title: 'Daily limit reached',
-             message: error.detail || 'Your allowance resets tomorrow.' };
+    return { kind: 'wait', title: 'Weekly limit reached',
+             message: error.detail || 'Your allowance resets Monday.' };
   }
   return null;
 }
@@ -167,6 +172,6 @@ export function explainStreamLimit(content) {
     kind: 'wait',
     title: 'Not enough tokens left for that',
     message: text.slice(STREAM_TOKEN_BUDGET.length + 1).trim()
-      || "That message needs more tokens than you have left today.",
+      || "That message needs more tokens than you have left this week.",
   };
 }

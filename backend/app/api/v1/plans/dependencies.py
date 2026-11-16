@@ -128,7 +128,7 @@ class ChatGate:
             self.service.require_feature(self.tier, Feature.VOICE_CHAT)
 
     def remaining_tokens(self, *, source: str = "chat") -> int | None:
-        """How many tokens this founder has left today, or None when unmetered.
+        """How many tokens this founder has left this week, or None when unmetered.
 
         None is not zero and must not be treated as it: it means this deployment
         is not enforcing quotas at all (the dormant/testing path), and a caller
@@ -142,7 +142,7 @@ class ChatGate:
         if not self.enforced or self.service is None:
             return None
         try:
-            return self.service.remaining_daily_tokens(self.founder_id, self.tier, source=source)
+            return self.service.remaining_weekly_tokens(self.founder_id, self.tier, source=source)
         except Exception:                                  # noqa: BLE001
             # The ceiling is a cost control, not a correctness guarantee, and it
             # already has a second line of defence in check_chat_allowed. Failing

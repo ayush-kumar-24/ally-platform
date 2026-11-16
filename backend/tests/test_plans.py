@@ -1,4 +1,4 @@
-"""Plan catalog, entitlement gates, daily token meter and call allowances."""
+"""Plan catalog, entitlement gates, weekly token meter and call allowances."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -10,7 +10,7 @@ from app.credits.expiry import CreditState
 from app.plans import (
 
     CALL_PRICE_INR,
-    DailyTokenLimitError,
+    WeeklyTokenLimitError,
     Feature,
     FeatureNotInPlanError,
     InMemoryUsageRepository,
@@ -22,8 +22,11 @@ from app.plans import (
     credits_for_tokens,
     get_plan,
     next_daily_reset,
+    next_weekly_reset,
     period_month,
     usage_day,
+    usage_week_days,
+    usage_week_start,
 )
 
 # Several tests below describe the Free tier as it stands DURING THE TESTING
@@ -91,8 +94,8 @@ def test_starter_is_the_only_one_time_purchase():
 def test_paid_credit_ladder_ascends():
     """Paying more must grant more, or the pricing page contradicts itself."""
     _, _, plus, pro = all_plans()
-    assert plus.monthly_credits == 105
-    assert pro.monthly_credits == 240
+    assert plus.monthly_credits == 110
+    assert pro.monthly_credits == 260
     assert plus.monthly_credits < pro.monthly_credits
 
 
@@ -115,20 +118,20 @@ def test_free_is_currently_a_testing_allowance_and_outgrants_paid_tiers():
     assert free.signup_credits > pro.monthly_credits > starter.monthly_credits
 
 
-def test_daily_limits():
+def test_weekly_limits():
     free, basic, starter, pro = all_plans()
     # Basic has no chat, so it has no chat budget. Zero rather than a small
     # number on purpose: a non-zero ceiling here would read as an allowance the
     # founder could spend, and there is no metered surface for them to spend it on.
-    assert (basic.daily_token_limit, basic.planning_daily_token_limit) == (0, 0)
-    # Free sits at 8,000 for the testing phase -- deliberately above Starter and
-    # level with Pro, which is why this is not asserted as an ascending ladder.
-    # When Free is resized for a public launch this becomes ascending again.
-    assert (free.daily_token_limit, starter.daily_token_limit, pro.daily_token_limit) \
-        == (8_000, 3_500, 8_000)
+    assert (basic.weekly_token_limit, basic.planning_weekly_token_limit) == (0, 0)
+    # Free sits at 56,000 (the old 8,000/day x 7) for the testing phase --
+    # deliberately above Starter, which is why this is not asserted as an
+    # ascending ladder. At launch it is zero; see test_free_tier_at_launch.
+    assert (free.weekly_token_limit, starter.weekly_token_limit, pro.weekly_token_limit) \
+        == (56_000, 25_000, 60_000)
     # Planning meters separately, and only Free is sized for it so far.
-    assert free.planning_daily_token_limit == 7_700
-    assert starter.planning_daily_token_limit == 0
+    assert free.planning_weekly_token_limit == 53_900
+    assert starter.planning_weekly_token_limit == 0
 
 
 def test_metered_day_boundary_is_local_midnight_not_utc():
@@ -163,7 +166,7 @@ def test_unused_tokens_do_not_carry_over():
     """
     usage = InMemoryUsageRepository()
     day_one, day_two = date(2026, 8, 25), date(2026, 8, 26)
-    limit = get_plan(PlanTier.FREE).daily_token_limit
+    limit = get_plan(PlanTier.FREE).weekly_token_limit
 
     usage.add_tokens(4242, day_one, 6_000, at=datetime(2026, 8, 25, 6, tzinfo=timezone.utc))
     assert usage.get_daily(4242, day_one).remaining(limit) == limit - 6_000
@@ -173,8 +176,15 @@ def test_unused_tokens_do_not_carry_over():
     assert usage.get_daily(4242, day_two).remaining(limit) == limit
 
 
-def test_monthly_credits_are_reachable_under_the_daily_ceiling():
-    """The whole point of the 'smaller tank' decision: nothing strands."""
+def test_monthly_credits_are_reachable_under_the_weekly_ceiling():
+    """The whole point of the 'smaller tank' decision: nothing strands.
+
+    `reachable_monthly_tokens` is the FIVE-reset figure, because a calendar
+    month can hold five Mondays. Sizing credits against the four-reset figure
+    would leave a founder in a five-Monday month with a meter that still has
+    head-room and a credit balance that refuses them -- a 402 on an allowance
+    they paid for, which is the one direction this must never miss in.
+    """
     from app.plans import TOKENS_PER_CREDIT
     for plan in all_plans():
         if plan.monthly_credits:
@@ -316,25 +326,25 @@ def test_require_feature_names_the_upgrade():
 
 def test_free_user_blocked_from_voice_chat_with_403_not_429():
     """Order matters: telling a Free user 'out of tokens' would be useless, since
-    tomorrow's reset still would not let them use voice."""
+    Monday's reset still would not let them use voice."""
     s, usage = svc(PlanTier.FREE)
-    usage.add_tokens(UID, T0.date(), 99_999, at=T0)      # also over the daily cap
+    usage.add_tokens(UID, T0.date(), 99_999, at=T0)      # also over the weekly cap
     with pytest.raises(FeatureNotInPlanError):
         s.check_chat_allowed(UID, PlanTier.FREE, voice=True)
 
 
 @testing_phase_only
-def test_daily_limit_blocks_before_credits():
+def test_weekly_limit_blocks_before_credits():
     """The rate ceiling must fire ahead of the credit check: a founder who is out
-    of tokens for today should be told to come back tomorrow, not told to pay."""
+    of tokens for the week should be told when it resets, not told to pay."""
     free, *_ = all_plans()
     s, usage = svc(PlanTier.FREE, balance=0)
     # Seeded from the catalog, not a literal -- this test previously pinned 4,000
     # and silently stopped testing anything the moment the limit was raised: the
     # seed fell under the new ceiling, so the credit check fired first and the
     # ordering this exists to prove went unverified.
-    usage.add_tokens(UID, T0.date(), free.daily_token_limit, at=T0)
-    with pytest.raises(DailyTokenLimitError):
+    usage.add_tokens(UID, T0.date(), free.weekly_token_limit, at=T0)
+    with pytest.raises(WeeklyTokenLimitError):
         s.check_chat_allowed(UID, PlanTier.FREE)
 
 
@@ -344,16 +354,16 @@ def test_chat_and_planning_meter_separately():
     features sharing only a founder."""
     free, *_ = all_plans()
     s, usage = svc(PlanTier.FREE)
-    usage.add_tokens(UID, T0.date(), free.daily_token_limit, at=T0, source="chat")
+    usage.add_tokens(UID, T0.date(), free.weekly_token_limit, at=T0, source="chat")
 
-    with pytest.raises(DailyTokenLimitError):
+    with pytest.raises(WeeklyTokenLimitError):
         s.check_chat_allowed(UID, PlanTier.FREE, source="chat")
     # Planning still has its whole allowance.
     s.check_chat_allowed(UID, PlanTier.FREE, source="planning")
 
-    usage.add_tokens(UID, T0.date(), free.planning_daily_token_limit,
+    usage.add_tokens(UID, T0.date(), free.planning_weekly_token_limit,
                      at=T0, source="planning")
-    with pytest.raises(DailyTokenLimitError):
+    with pytest.raises(WeeklyTokenLimitError):
         s.check_chat_allowed(UID, PlanTier.FREE, source="planning")
 
 
@@ -385,8 +395,9 @@ def test_usage_records_tokens_and_charges_credits():
     result = s.record_chat_usage(UID, PlanTier.STARTER, tokens=2_500)
     assert result["tokens_used"] == 2_500
     assert result["credits_charged"] == 3                    # 2,500 -> 3 credits
-    assert result["daily_used"] == 2_500
-    assert result["daily_remaining"] == 1_000                # 3,500 - 2,500
+    assert result["daily_used"] == 2_500                     # the row that was written
+    assert result["weekly_used"] == 2_500
+    assert result["weekly_remaining"] == 22_500              # 25,000 - 2,500
     assert usage.get_daily(UID, T0.date()).tokens_used == 2_500
 
 
@@ -401,7 +412,7 @@ def test_usage_accumulates_within_a_day():
     s, _ = svc(PlanTier.PRO, balance=1000)
     s.record_chat_usage(UID, PlanTier.PRO, tokens=1_000)
     result = s.record_chat_usage(UID, PlanTier.PRO, tokens=2_000)
-    assert result["daily_used"] == 3_000 and result["daily_remaining"] == 5_000
+    assert result["daily_used"] == 3_000 and result["weekly_remaining"] == 57_000
 
 
 def test_a_new_day_is_a_new_key_not_a_reset():
@@ -465,7 +476,7 @@ def test_entitlements_summary():
     usage.add_tokens(UID, T0.date(), 1_000, at=T0)
     e = s.entitlements(UID, PlanTier.PRO)
     assert e.plan_name == "Pro" and e.credits_balance == 240
-    assert e.daily_token_limit == 8_000 and e.daily_tokens_remaining == 7_000
+    assert e.weekly_token_limit == 60_000 and e.weekly_tokens_remaining == 59_000
     assert e.free_calls_allowance == 0 and e.free_calls_remaining == 0
     assert "know_my_energy" in e.features
 
@@ -618,3 +629,177 @@ def test_metering_failure_does_not_fail_the_users_request():
 
     gate = ChatGate(founder_id=UID, tier="pro", service=Broken(), enforced=True)
     assert gate.record(1_000) is None          # swallowed, not raised
+
+
+# ── the weekly window ───────────────────────────────────────────────────────
+#
+# These are the tests the change exists for. The daily ones above still pass
+# because the ROWS are still daily; what follows pins the part that is new --
+# the ceiling is a sum over the week, so the shape of a founder's spending
+# inside that week stops mattering.
+
+
+@testing_phase_only
+def test_a_whole_week_of_allowance_is_spendable_in_one_day():
+    """The headline promise. Under the daily ceiling this was the refusal case.
+
+    A Plus founder's week is 25,000 tokens. Spending 24,999 of them on a single
+    Tuesday must leave them admitted, because nothing about the budget is keyed
+    to the day any more. Under the old ceiling this founder was refused at
+    3,500 and told to come back tomorrow -- which is exactly the behaviour the
+    founders complained about: the one evening they had time to think was the
+    evening Ally stopped answering.
+    """
+    tuesday = datetime(2026, 8, 4, 21, 0, tzinfo=timezone.utc)
+    s, usage = svc(PlanTier.STARTER, now=tuesday)
+    usage.add_tokens(UID, usage_day(tuesday), 24_999, at=tuesday)
+
+    s.check_chat_allowed(UID, PlanTier.STARTER)                  # admitted
+    assert s.remaining_weekly_tokens(UID, PlanTier.STARTER) == 1
+
+    # And the next token spent closes it, on the same day.
+    usage.add_tokens(UID, usage_day(tuesday), 1, at=tuesday)
+    with pytest.raises(WeeklyTokenLimitError):
+        s.check_chat_allowed(UID, PlanTier.STARTER)
+
+
+@testing_phase_only
+def test_spending_earlier_in_the_same_week_still_counts():
+    """The other half of the deal: a week's allowance is not a week of days.
+
+    Monday's 25,000 has to still be spent on Thursday. A ceiling that summed
+    only the current day would hand every founder seven full allowances a week,
+    which is the bug this test would catch.
+    """
+    monday = datetime(2026, 8, 3, 9, 0, tzinfo=timezone.utc)
+    thursday = datetime(2026, 8, 6, 9, 0, tzinfo=timezone.utc)
+    s, usage = svc(PlanTier.STARTER, now=thursday)
+    usage.add_tokens(UID, usage_day(monday), 25_000, at=monday)
+
+    assert s.remaining_weekly_tokens(UID, PlanTier.STARTER) == 0
+    with pytest.raises(WeeklyTokenLimitError):
+        s.check_chat_allowed(UID, PlanTier.STARTER)
+
+
+@testing_phase_only
+def test_last_weeks_spending_does_not_count_against_this_week():
+    """Sunday's exhaustion must not survive into Monday.
+
+    2026-08-02 is a Sunday and 2026-08-03 the Monday after it -- consecutive
+    days in DIFFERENT metered weeks, which is the one boundary a window-sum
+    implementation can get wrong by an off-by-one and still look right on every
+    other pair of dates.
+    """
+    sunday = datetime(2026, 8, 2, 9, 0, tzinfo=timezone.utc)
+    monday = datetime(2026, 8, 3, 9, 0, tzinfo=timezone.utc)
+    assert usage_day(sunday).weekday() == 6 and usage_day(monday).weekday() == 0
+
+    s, usage = svc(PlanTier.STARTER, now=monday)
+    usage.add_tokens(UID, usage_day(sunday), 25_000, at=sunday)
+
+    assert s.remaining_weekly_tokens(UID, PlanTier.STARTER) == 25_000
+    s.check_chat_allowed(UID, PlanTier.STARTER)                  # admitted
+
+
+def test_the_metered_week_runs_monday_to_sunday_in_the_founders_own_zone():
+    """Built on usage_day, so the week turns over at local midnight, not 05:30 IST.
+
+    These two moments straddle 18:30 UTC on a Sunday, which is Monday 00:00 IST.
+    Keyed on the UTC date instead, the five and a half hours between them would
+    sit in the previous week -- so a founder chatting at 1am Monday would be
+    spending Sunday's exhausted allowance and be refused on a fresh week.
+    """
+    sunday_late = datetime(2026, 8, 9, 18, 25, tzinfo=timezone.utc)   # 23:55 IST Sun
+    monday_early = datetime(2026, 8, 9, 18, 35, tzinfo=timezone.utc)  # 00:05 IST Mon
+
+    assert usage_week_days(sunday_late) == (date(2026, 8, 3), date(2026, 8, 9))
+    assert usage_week_days(monday_early) == (date(2026, 8, 10), date(2026, 8, 16))
+
+    # 20:00 UTC Sunday is 01:30 IST Monday -- already next week locally.
+    assert usage_week_start(datetime(2026, 8, 9, 20, 0, tzinfo=timezone.utc)) \
+        == date(2026, 8, 10)
+
+    # And the founder is told that local Monday midnight, expressed absolutely.
+    assert next_weekly_reset(sunday_late) == datetime(2026, 8, 9, 18, 30, tzinfo=timezone.utc)
+    assert next_weekly_reset(monday_early) == datetime(2026, 8, 16, 18, 30, tzinfo=timezone.utc)
+
+
+def test_the_refusal_names_the_day_not_just_the_time():
+    """"Resets at 00:00" is nearly useless when the wait could be six days."""
+    wednesday = datetime(2026, 8, 5, 12, 0, tzinfo=timezone.utc)
+    s, usage = svc(PlanTier.PRO, now=wednesday)
+    usage.add_tokens(UID, usage_day(wednesday), 60_000, at=wednesday)
+
+    with pytest.raises(WeeklyTokenLimitError) as caught:
+        s.check_chat_allowed(UID, PlanTier.PRO)
+
+    # `.message`, not str(exc): AppError stores the text on an attribute and
+    # never calls super().__init__ with it, so str(exc) is the arg tuple.
+    message = caught.value.message
+    assert "Weekly limit reached" in message
+    assert "Monday" in message                     # the weekday, spelled out
+    assert "60,000" in message                     # the ceiling, grouped
+    assert caught.value.status_code == 429
+
+
+@testing_phase_only
+def test_chat_and_planning_keep_separate_weekly_windows():
+    """The source dimension survives the move off daily budgets.
+
+    Spread across two days inside one week, so this fails if either the window
+    or the source filter is dropped from the sum.
+    """
+    monday = datetime(2026, 8, 3, 9, 0, tzinfo=timezone.utc)
+    friday = datetime(2026, 8, 7, 9, 0, tzinfo=timezone.utc)
+    free, *_ = all_plans()
+    s, usage = svc(PlanTier.FREE, now=friday)
+
+    half = free.weekly_token_limit // 2
+    usage.add_tokens(UID, usage_day(monday), half, at=monday, source="chat")
+    usage.add_tokens(UID, usage_day(friday), free.weekly_token_limit - half,
+                     at=friday, source="chat")
+
+    with pytest.raises(WeeklyTokenLimitError):
+        s.check_chat_allowed(UID, PlanTier.FREE, source="chat")
+    # Planning's own week is untouched.
+    s.check_chat_allowed(UID, PlanTier.FREE, source="planning")
+    assert s.remaining_weekly_tokens(UID, PlanTier.FREE, source="planning") \
+        == free.planning_weekly_token_limit
+
+
+def test_entitlements_report_the_week_not_the_day():
+    """What the chat meter and the admin panel both draw from.
+
+    Two days of spending inside one week: an entitlements call that read only
+    `now`'s row would report the second day's 1,000 and draw a meter that
+    resets itself every midnight under a ceiling that does not.
+    """
+    monday = datetime(2026, 8, 3, 9, 0, tzinfo=timezone.utc)
+    friday = datetime(2026, 8, 7, 9, 0, tzinfo=timezone.utc)
+    s, usage = svc(PlanTier.PRO, balance=260, now=friday)
+    usage.add_tokens(UID, usage_day(monday), 4_000, at=monday)
+    usage.add_tokens(UID, usage_day(friday), 1_000, at=friday)
+
+    e = s.entitlements(UID, PlanTier.PRO)
+    assert e.weekly_token_limit == 60_000
+    assert e.weekly_tokens_used == 5_000
+    assert e.weekly_tokens_remaining == 55_000
+
+
+def test_a_founder_over_the_ceiling_never_reports_a_negative_budget():
+    """Usage recorded under the OLD daily ceilings can already sit past the new
+    weekly one in the week this ships -- a Pro founder could have run 8,000 a
+    day for seven days, which is 56,000, under a 60,000 week. More to the
+    point, the gate admits any request where used < limit and only charges the
+    real cost afterwards, so overshoot is normal and permanent. A negative
+    number here renders as "-1,200 tokens left this week", which reads as a
+    debt the founder owes.
+    """
+    friday = datetime(2026, 8, 7, 9, 0, tzinfo=timezone.utc)
+    s, usage = svc(PlanTier.PRO, now=friday)
+    usage.add_tokens(UID, usage_day(friday), 61_200, at=friday)
+
+    assert s.remaining_weekly_tokens(UID, PlanTier.PRO) == 0
+    e = s.entitlements(UID, PlanTier.PRO)
+    assert e.weekly_tokens_remaining == 0
+    assert e.weekly_tokens_used == 61_200          # the truth, unclamped

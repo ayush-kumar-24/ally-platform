@@ -701,7 +701,7 @@ export default function AllyChat() {
 
          The counter used to be fetched once on mount and never again, so it sat
          frozen at whatever was true when the page loaded while the founder
-         spent their day. That is how one founder came to see "484 of 8,000
+         spent their week. That is how one founder came to see "484 of 8,000
          tokens left today" directly above "Daily limit reached (9,894 of
          8,000)" -- neither number was wrong, but the first was minutes old and
          nothing said so. A meter nobody can trust is worse than no meter.
@@ -809,12 +809,15 @@ export default function AllyChat() {
     voice.toggle();
   };
 
-  const dailyLimit = plan?.daily_token_limit ?? 0;
-  const dailyLeft = plan?.daily_tokens_remaining ?? 0;
-  const usedPct = dailyLimit ? Math.min(100, Math.round(((dailyLimit - dailyLeft) / dailyLimit) * 100)) : 0;
-  const near = dailyLimit > 0 && dailyLeft <= dailyLimit * 0.15;
-  /* The daily allowance is only a rate ceiling; it says nothing about whether
-     the founder may chat at all. A lapsed trial still reports a full day's
+  /* `daily_*` are the pre-weekly field names, still sent by the backend with
+     the weekly numbers in them. Read as a fallback so a bundle that lands
+     before its backend draws a real meter rather than 0 of 0. */
+  const weekLimit = plan?.weekly_token_limit ?? plan?.daily_token_limit ?? 0;
+  const weekLeft = plan?.weekly_tokens_remaining ?? plan?.daily_tokens_remaining ?? 0;
+  const usedPct = weekLimit ? Math.min(100, Math.round(((weekLimit - weekLeft) / weekLimit) * 100)) : 0;
+  const near = weekLimit > 0 && weekLeft <= weekLimit * 0.15;
+  /* The weekly allowance is only a rate ceiling; it says nothing about whether
+     the founder may chat at all. A lapsed trial still reports a full week's
      tokens, so the meter read "8,000 of 8,000 tokens left today" directly under
      "Your free trial ended" -- an invitation to send that is certain to be
      refused. When the trial is over, the meter says that instead. */
@@ -1120,7 +1123,7 @@ export default function AllyChat() {
                   ? 'Usage unavailable'
                   : trialEnded
                     ? 'Free trial ended · upgrade to keep chatting'
-                    : `${dailyLeft.toLocaleString('en-IN')} of ${dailyLimit.toLocaleString('en-IN')} tokens left today`}
+                    : `${weekLeft.toLocaleString('en-IN')} of ${weekLimit.toLocaleString('en-IN')} tokens left this week · resets Monday`}
               </span>
               {plan && !trialEnded && <span className="arm-bar"><i style={{ width: `${usedPct}%` }} /></span>}
             </span>

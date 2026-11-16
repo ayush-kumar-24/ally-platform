@@ -1,66 +1,57 @@
 """The plan catalog -- one source of truth for what each tier includes.
 
 Everything that differs between the tiers is declared here: price,
-credits, the daily token ceiling, the feature set and the free-call allowance.
+credits, the weekly token ceiling, the feature set and the free-call allowance.
 Nothing else in the codebase should hard-code a tier's limits; it should ask this
 module. That is what stops the pricing page, the backend gate and the admin panel
 drifting apart and telling a founder three different things.
 
 The numbers
 -----------
-Credits are sized so a tier's monthly allowance is actually *reachable* under its
-own daily ceiling -- 30 days x daily_tokens / TOKENS_PER_CREDIT. A plan that grants
-more credits than its daily limit allows anyone to spend would strand the remainder
-every month, which is a refund request waiting to happen.
+The ceiling is WEEKLY, not daily: a founder may spend the whole week's allowance
+in one sitting. That is the point of it -- diagnosing a business is bursty work,
+and a daily ceiling cut people off mid-thought on the one evening they had time
+for it, then expired the unused allowance overnight.
 
-    Free     1,431 credits (once)   8,000 chat + 7,700 planning tokens/day
-    Plus       105 credits/month    3,500 tokens/day -> 105,000, all reachable
-    Pro        240 credits/month    8,000 tokens/day -> 240,000, all reachable
+    Free     1,431 credits (once)   56,000 chat + 53,900 planning tokens/week
+    Plus       110 credits/month    25,000 tokens/week
+    Pro        260 credits/month    60,000 tokens/week
 
-Free grants credits **once**, not monthly: a renewing free tier is an unbounded
-recurring cost per signup. It is a one-month trial that ends in a top-up decision.
+Reachability is murkier under a weekly ceiling than it was under a daily one,
+and the honest statement is that WHICH LIMIT BINDS DEPENDS ON THE MONTH. Resets
+land on Mondays, so a calendar month contains four of them or five:
 
-Free's chat ceiling is 8,000 tokens/day (~32 messages), raised from 4,000 on
-2026-08-25 for the team testing phase. 4,000 was ~16 messages, which testers
-were exhausting inside a single sitting and reading as "Ally stopped
-responding" -- a 429 mid-flow is indistinguishable from a fault when you are
-trying to evaluate the product.
+    Plus   4 resets -> 100,000 tokens = 100 credits (the ceiling binds)
+           5 resets -> 125,000 tokens = 125 credits (credits bind, 110)
+    Pro    4 resets -> 240,000 tokens = 240 credits (the ceiling binds)
+           5 resets -> 300,000 tokens = 300 credits (credits bind, 260)
 
-Note this deliberately puts Free ABOVE Plus (3,500) and level with Pro
-(8,000), which is not a shippable ladder. It is a testing-phase value and has
-to come back down when Free is resized for a public launch -- the same moment
-the credit grant below is restored (see the PLANS.FREE comment on
-PLAN_YOUR_DAY, which has to move at the same time).
+`reachable_monthly_tokens` reports the five-reset figure deliberately: the
+credit grant has to be sized against the most a founder could possibly spend,
+not the least. In a four-reset month some credits go unspent, which is the
+ordinary direction for an allowance to miss in -- the reverse, a founder with
+credits left and a meter that refuses them, is the one that generates a refund
+request.
 
-The daily ceiling is the binding constraint on chat, not the credit balance:
-credits drain far slower than the math below implies, so raising the ceiling
-does not strand or overspend the grant. Once the daily limit stops binding,
-the NEXT wall a tester hits is the credit balance, which surfaces as a 402
-rather than a 429.
-
-Free is currently sized for the TESTING PHASE, not for a public free tier. The
-measured per-operation costs it is built from:
+Free is currently sized for the TESTING PHASE, not for a public free tier. Its
+weekly numbers are the old daily ones x7, so a tester's week is unchanged. Both
+collapse to zero when PUBLIC_LAUNCH is on: at launch Free is knowledge base and
+one diagnosis, and chat is what the paid tiers are for. The measured
+per-operation costs it is built from:
 
     diagnosis   18,900 in + 5,500 out = 24,400   unmetered, lifetime cap of 1
     chat         2,000 in +   400 out =  2,400   x 500 messages = 1,200,000
-    planning       800 in +   300 out =  1,100   x 7/day x 30   =   231,000
-                                                 total          = 1,431,000
-
-which is 1,431 credits at 1,000 tokens each. At roughly Rs 168 per user per
-month this is a funded trial allowance -- shrink it before a public launch.
-
-Diagnosis is deliberately absent from the budget. It is unmetered so a founder can
-never hit a wall mid-diagnosis, which is also why it must stay capped by *count*
-(one per month) rather than by tokens.
 
 Chat and planning meter SEPARATELY -- they are different features and exhausting
 one must not disable the other. That is what the `source` dimension on
-daily_token_usage is for. Planning's counter reads zero today: adding a task is
-deterministic (no model call) and the task list Ally sees in chat is already
-inside chat's own input. The budget exists so reminder/notification LLM work has
-somewhere to land without a schema change.
+daily_token_usage is for. The rows stay daily even though the budget is weekly:
+the ceiling is a sum over the week's rows, which is what keeps the admin panel
+able to show the shape of a founder's week rather than one flat number.
+Planning's counter reads zero today: adding a task is deterministic (no model
+call) and the task list Ally sees in chat is already inside chat's own input.
+The budget exists so reminder/notification LLM work has somewhere to land
+without a schema change.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -71,7 +62,7 @@ from app.core.config import settings
 #: How many LLM tokens one credit represents. Round and explainable on an invoice.
 TOKENS_PER_CREDIT = 1_000
 
-#: Metered features. Each keeps its own daily counter (the `source` dimension on
+#: Metered features. Each keeps its own counter (the `source` dimension on
 #: daily_token_usage), so chat running out cannot disable planning. Diagnosis is
 #: deliberately not here -- it is unmetered and capped by count instead.
 SOURCE_CHAT = "chat"
@@ -222,13 +213,13 @@ class Plan:
     #: NOT the `bonus` bucket: settle() only ever expires `monthly`, so a grant
     #: written to `bonus` is permanent no matter what date is stamped on it.
     signup_credits: int
-    daily_token_limit: int
+    weekly_token_limit: int
     free_calls_per_month: int
     features: frozenset[Feature]
     tagline: str
     #: Planning's own daily ceiling, metered separately from chat so exhausting
     #: one feature cannot disable the other. 0 = planning consumes no budget.
-    planning_daily_token_limit: int = 0
+    planning_weekly_token_limit: int = 0
     #: Diagnoses a founder may ever COMPLETE, for the lifetime of the account --
     #: not a monthly allowance that renews. Diagnosis is unmetered by tokens on
     #: purpose (a founder must never hit a wall mid-assessment), so this count,
@@ -256,20 +247,27 @@ class Plan:
     def is_paid(self) -> bool:
         return self.price_inr > 0
 
-    def daily_limit_for(self, source: str) -> int:
+    def weekly_limit_for(self, source: str) -> int:
         """The ceiling for one metered feature. Unknown sources fall back to the
         chat limit rather than to unlimited: a source added without a limit here
         must be constrained by something, and the wrong cap is recoverable in a
         way that no cap is not."""
         if source == SOURCE_PLANNING:
-            return self.planning_daily_token_limit
-        return self.daily_token_limit
+            return self.planning_weekly_token_limit
+        return self.weekly_token_limit
 
     @property
     def reachable_monthly_tokens(self) -> int:
-        """Most a founder could consume in a 30-day month under the daily ceilings,
-        across every metered feature."""
-        return (self.daily_token_limit + self.planning_daily_token_limit) * 30
+        """Most a founder could consume in a calendar month under the weekly
+        ceilings, across every metered feature.
+
+        FIVE, not 30/7. A calendar month can contain five Monday resets, so five
+        full weekly allowances are reachable within one credit period even
+        though 30/7 is only 4.29. Sizing the credit grant on the average would
+        let a founder in a five-reset month run out of credits while their
+        weekly meter still showed room -- two limits disagreeing, which is the
+        failure the reachability invariant exists to prevent."""
+        return (self.weekly_token_limit + self.planning_weekly_token_limit) * 5
 
     def includes(self, feature: Feature) -> bool:
         return feature in self.features
@@ -353,8 +351,8 @@ _FREE_FEATURES = _FREE_AT_LAUNCH if settings.PUBLIC_LAUNCH else _FREE_TESTING
 #: ceiling -- its only limit is `diagnosis_lifetime_limit=1` -- so the one free
 #: run that pay-to-reveal depends on is untouched by this.
 _FREE_SIGNUP_CREDITS = 0 if settings.PUBLIC_LAUNCH else 1_431
-_FREE_DAILY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 8_000
-_FREE_PLANNING_DAILY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 7_700
+_FREE_WEEKLY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 56_000
+_FREE_PLANNING_WEEKLY_TOKENS = 0 if settings.PUBLIC_LAUNCH else 53_900
 _FREE_TAGLINE = ("Your diagnosis is free. Unlock the report from Rs 199."
                  if settings.PUBLIC_LAUNCH
                  else "One month free. See what Ally finds.")
@@ -370,8 +368,8 @@ PLANS: dict[PlanTier, Plan] = {
         # they meter chat and planning and Free grants neither there. See the
         # constants above. The diagnosis is metered by none of them.
         signup_credits=_FREE_SIGNUP_CREDITS,          # 1,200 chat + 231 planning
-        daily_token_limit=_FREE_DAILY_TOKENS,         # ~32 chat messages/day
-        planning_daily_token_limit=_FREE_PLANNING_DAILY_TOKENS,  # 7 actions/day
+        weekly_token_limit=_FREE_WEEKLY_TOKENS,       # 8,000/day x 7, unchanged in effect
+        planning_weekly_token_limit=_FREE_PLANNING_WEEKLY_TOKENS,  # 7,700/day x 7
         free_calls_per_month=0,
         # Free out-grants Rs 499 on four features, and only for the testing
         # phase: Vision, recommendations and the knowledge base were ungated
@@ -399,14 +397,14 @@ PLANS: dict[PlanTier, Plan] = {
         # Paid once for one diagnosis, not monthly: there is no recurring
         # service here to renew.
         one_time=True,
-        # No chat, so no chat credits and no chat ceiling. The daily limits are
-        # zero rather than small: a founder on this tier never reaches a metered
+        # No chat, so no chat credits and no chat ceiling. The weekly limits
+        # are zero rather than small: a founder on this tier never reaches a metered
         # surface, and a non-zero budget here would read as an allowance they
         # could spend somewhere.
         monthly_credits=0,
         signup_credits=0,
-        daily_token_limit=0,
-        planning_daily_token_limit=0,
+        weekly_token_limit=0,
+        planning_weekly_token_limit=0,
         free_calls_per_month=0,
         features=_BASE,
         tagline="One adaptive diagnosis, and the Clarity Report it writes.",
@@ -416,13 +414,17 @@ PLANS: dict[PlanTier, Plan] = {
         name="Plus",
         price_inr=499,
         mrp_inr=600,
-        # 105, not 180: at 3,500 tokens/day the most anyone can spend in a
-        # 30-day month is 105,000 tokens = 105 credits. Granting 180 would
-        # strand 75 credits every month, which is a refund request waiting to
-        # happen -- the reachability invariant this module documents.
-        monthly_credits=105,
+        # 110 and not 105: the ceiling is now 25,000 a week, and a calendar
+        # month can hold five Monday resets, so 125,000 tokens are reachable.
+        # 110 is the deliberate middle -- comfortably above any real month
+        # (the heaviest founder on record runs ~44,000 a week on Pro) without
+        # granting a fifth week nobody reaches. See reachable_monthly_tokens.
+        monthly_credits=110,
         signup_credits=0,
-        daily_token_limit=3_500,
+        # 25,000, not 7 x 3,500 = 24,500. Rounded UP on purpose: moving a
+        # founder from a daily to a weekly budget must never read as taking
+        # something away, and 25,000 is a number they can hold in their head.
+        weekly_token_limit=25_000,
         free_calls_per_month=0,
         features=_BASE | _WORKSPACE,
         tagline="For founders working on the business weekly.",
@@ -432,9 +434,10 @@ PLANS: dict[PlanTier, Plan] = {
         name="Pro",
         price_inr=999,
         mrp_inr=1_200,
-        monthly_credits=240,
+        monthly_credits=260,
         signup_credits=0,
-        daily_token_limit=8_000,
+        # 60,000, not 7 x 8,000 = 56,000 -- rounded up for the same reason Plus is.
+        weekly_token_limit=60_000,
         free_calls_per_month=0,
         # Know My Energy is declared here so the gate and the pricing page are
         # already correct; its founder-facing implementation is still to be built.

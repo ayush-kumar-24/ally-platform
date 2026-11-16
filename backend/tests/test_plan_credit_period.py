@@ -22,9 +22,17 @@ from app.credits.expiry import CreditState, settle
 from app.credits.models import CreditOperation
 from app.credits.repository import InMemoryCreditRepository
 from app.credits.service import CreditService
+from app.plans.catalog import PLANS, PlanTier
 
 NOW = datetime(2026, 10, 13, 12, 0, tzinfo=timezone.utc)
-PRO_CREDITS = 240
+
+# Read from the catalog, not pinned as a literal. It was 240 when these tests
+# were written and is 260 since the ceiling moved to weekly -- a hardcoded copy
+# means every future resize shows up here as a failure in credit PERIODS, which
+# is not what this file is about. The number that matters to these tests is
+# "whatever the plan includes"; test_plans.py is where the figure itself is
+# pinned.
+PRO_CREDITS = PLANS[PlanTier.PRO].monthly_credits
 
 
 @pytest.fixture
@@ -189,7 +197,7 @@ def test_the_subscription_editor_grants_them_too():
 
 def test_an_explicit_admin_figure_is_not_topped_up_by_the_plan():
     """An admin who names a number in the same call did the arithmetic on
-    purpose. Adding Pro's 240 on top would grant more than was asked for and
+    purpose. Adding Pro's own grant on top would grant more than was asked for and
     leave the audit log disagreeing with the balance."""
     panel, super_admin, credit_repo = _panel()
 
@@ -235,7 +243,6 @@ def test_a_credit_failure_does_not_undo_the_plan_change():
 def test_the_backfill_targets_paid_tiers_from_the_catalog():
     """Not a hardcoded list. A tier added to the catalog is included without
     anyone remembering to edit the script."""
-    from app.plans.catalog import PLANS, PlanTier
     from scripts.backfill_credit_periods import _paid_tiers
 
     paid = _paid_tiers()

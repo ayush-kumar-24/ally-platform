@@ -216,8 +216,8 @@ export class ApiError extends Error {
     // The machine-readable error class name our own backend's AppError handler
     // always sends (see middleware/error_handler.py: {"error": cls.__name__, ...}).
     // Lets a caller branch on the exact error type instead of guessing from status
-    // + message text, which is what explainLimit() needs to tell "daily limit,
-    // resets tomorrow" apart from "lifetime allowance already used, never resets".
+    // + message text, which is what explainLimit() needs to tell "weekly limit,
+    // resets Monday" apart from "lifetime allowance already used, never resets".
     this.code = data?.error ?? null;
   }
 
