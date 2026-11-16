@@ -7,11 +7,12 @@ import {
   resumeOrStartCurrentProblem,
   submitCurrentProblemAnswer,
 } from '../services/currentProblem';
-import LiveKnowledgeGraph from '../components/LiveKnowledgeGraph';
-import MessageActions from '../components/MessageActions';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import useAutoGrow from '../hooks/useAutoGrow';
-import useAutoScroll from '../hooks/useAutoScroll';
+import InterviewShell from '../components/interview/InterviewShell';
+import InterviewComposer from '../components/interview/InterviewComposer';
+import InterviewNotice from '../components/interview/InterviewNotice';
+import { ICONS } from '../components/interview/icons';
 
 /* The bridge between Founder DNA and the business diagnosis: the founder
    says, in their own words, what they think is wrong — then answers three
@@ -35,9 +36,25 @@ const clock = (d) => (d ? new Date(d) : new Date()).toLocaleTimeString(undefined
 
 const DONE_LINE = "That's what I needed. Now let's trace it back to what's actually causing it.";
 
+/* The opening question is the one answer the report quotes back verbatim;
+   the rest are stage-specific probes. Shown as the question's area, so the
+   founder can see which is which -- and the side panel groups them the same
+   way. */
+const SYMPTOM_AREA = 'In your words';
+const PROBE_AREA = 'Follow-ups';
+
+/** A question as a transcript message, with what the card needs to say about it. */
+const asQuestion = (q, time = clock()) => ({
+  role: 'ally', kind: 'question', time, text: q.text,
+  area: q.isSymptom ? SYMPTOM_AREA : PROBE_AREA,
+  // Saying so before they answer is what gets a real sentence instead of
+  // four words -- and the report is only as good as this.
+  lead: q.isSymptom ? "Take this one slowly — I'll quote it back in your report." : null,
+});
+
 export default function CurrentProblemChat() {
   const navigate = useNavigate();
-  const { user, showToast } = useApp();
+  const { showToast } = useApp();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const taRef = useAutoGrow(input);
@@ -46,10 +63,6 @@ export default function CurrentProblemChat() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [failed, setFailed] = useState(false);
-  /* Follows the transcript as it grows -- including the height that lands
-     after the message does (a growing composer, a font swap, the entry
-     animation), which the old one-shot jump could not see. */
-  const scrollRef = useAutoScroll([messages, busy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,21 +86,19 @@ export default function CurrentProblemChat() {
           // business is examined in the diagnosis, as this page's own footer
           // hint says. The opening was announcing the wrong thing, one step
           // ahead of the question directly beneath it.
-          : [{ role: 'ally', time: clock(),
+          : [{ role: 'ally', kind: 'note', time: clock(),
               text: "Good — I've got a clear read on you. Now the problem itself." }];
         // Rebuild what was already said, so a reload doesn't render one lone
         // question in an empty transcript. Real answered_at timestamps, not
         // "now", so the history stays honest.
         const past = state.history.flatMap(h => [
-          { role: 'ally', time: clock(h.answeredAt), text: h.questionText, symptom: h.isSymptom },
-          { role: 'me', time: clock(h.answeredAt), text: h.answerText },
+          { ...asQuestion({ text: h.questionText, isSymptom: h.isSymptom }, clock(h.answeredAt)), lead: null },
+          { role: 'me', kind: 'answer', time: clock(h.answeredAt), text: h.answerText },
         ]);
         setMessages([
           ...opening,
           ...past,
-          ...(state.question?.text
-            ? [{ role: 'ally', time: clock(), text: state.question.text, symptom: state.question.isSymptom }]
-            : []),
+          ...(state.question?.text ? [asQuestion(state.question)] : []),
         ]);
       })
       .catch((err) => {
@@ -105,7 +116,7 @@ export default function CurrentProblemChat() {
         // not finished Founder DNA got the "please refresh" dead end anyway,
         // which is exactly what this branch existed to prevent.
         const needsDna = err?.status === 409 || err?.code === 'FounderDnaNotCompleteError';
-        setMessages([{ role: 'ally', time: clock(),
+        setMessages([{ role: 'ally', kind: needsDna ? 'note' : 'error', time: clock(),
           text: needsDna
             ? "Let's finish getting to know you first — I'll take you back."
             : "I couldn't start this just now. Please refresh to try again." }]);
@@ -118,7 +129,7 @@ export default function CurrentProblemChat() {
 
   const answer = async (text) => {
     if (!text.trim() || busy || done) return;
-    setMessages(prev => [...prev, { role: 'me', text, time: clock() }]);
+    setMessages(prev => [...prev, { role: 'me', kind: 'answer', text, time: clock() }]);
     setInput('');
     setBusy(true);
     try {
@@ -128,14 +139,11 @@ export default function CurrentProblemChat() {
       setProgress(p => ({ answered: state.answered, total: state.total || p.total }));
       if (state.question?.text && !state.complete) {
         setQuestion(state.question);
-        setMessages(prev => [...prev, {
-          role: 'ally', time: clock(), text: state.question.text,
-          symptom: state.question.isSymptom,
-        }]);
+        setMessages(prev => [...prev, asQuestion(state.question)]);
       } else {
         setDone(true);
         setQuestion(null);
-        setMessages(prev => [...prev, { role: 'ally', time: clock(), text: DONE_LINE }]);
+        setMessages(prev => [...prev, { role: 'ally', kind: 'done', time: clock(), text: DONE_LINE }]);
       }
     } catch {
       // Same reconciliation as FounderDnaChat/DiagnosisChat: a client-side
@@ -146,23 +154,20 @@ export default function CurrentProblemChat() {
         if (current.complete) {
           setDone(true);
           setQuestion(null);
-          setMessages(prev => [...prev, { role: 'ally', time: clock(), text: DONE_LINE }]);
+          setMessages(prev => [...prev, { role: 'ally', kind: 'done', time: clock(), text: DONE_LINE }]);
           return;
         }
         if (current.question?.id && current.question.id !== question?.id) {
           setQuestion(current.question);
           setProgress({ answered: current.answered, total: current.total });
-          setMessages(prev => [...prev, {
-            role: 'ally', time: clock(), text: current.question.text,
-            symptom: current.question.isSymptom,
-          }]);
+          setMessages(prev => [...prev, asQuestion(current.question)]);
           return;
         }
       } catch {
         // Reconciliation itself failed -- fall through to the honest message.
       }
       setMessages(prev => [...prev, {
-        role: 'ally', time: clock(),
+        role: 'ally', kind: 'error', retry: true, time: clock(),
         text: "That didn't save. Your answer wasn't lost — try sending it again.",
       }]);
     } finally {
@@ -177,148 +182,65 @@ export default function CurrentProblemChat() {
     inputRef: taRef,
   });
 
-  const initials = (user?.initials || user?.name || '?').charAt(0).toUpperCase();
-
   if (done) {
     return (
-      <div
-        style={{
-          height: '100%', display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center', textAlign: 'center',
-          gap: '16px', padding: '32px', maxWidth: '520px', margin: '0 auto',
-        }}
-        role="status"
+      <InterviewNotice
+        phase="current-problem"
+        complete
+        icon={ICONS.target}
+        title="Got it — that's the problem as you see it"
+        actions={[{ label: 'Continue to diagnosis', onClick: () => navigate('/app/diagnosis') }]}
       >
-        <div style={{ fontSize: '40px' }} aria-hidden="true">🎯</div>
-        <h2 style={{ margin: 0 }}>Got it — that's the problem as you see it</h2>
-        <p style={{ color: 'var(--muted-2)', margin: 0 }}>
-          Ally will now work through the business itself and trace this back to
-          what's actually causing it. Your report will show both — what you said,
-          and what the answers point to.
+        <p>
+          Next, Ally works through the business itself and traces this back to
+          what's actually causing it. Your report will show both — what you
+          said, and what the answers point to.
         </p>
-        <div style={{ display: 'flex', gap: '10px', marginTop: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button type="button" className="btn-primary" onClick={() => navigate('/app/diagnosis')}>
-            Continue to diagnosis
-          </button>
-        </div>
-      </div>
+      </InterviewNotice>
     );
   }
 
   return (
-    <div className="chat" style={{ height: '100%' }}>
-      <div className="chat-main">
-        <div className="chat-dims">
-          <span className="dim-chip on">
-            <span className="p" />
-            Current problem
-          </span>
-          {/* A real count, unlike Founder DNA's adaptive length -- this phase
-              is exactly four questions, so any vagueness here would be
-              invented rather than honest. */}
-          <span className="dg-progress" aria-live="polite">
-            {progress.total
-              ? `${Math.min(progress.answered + 1, progress.total)} of ${progress.total}`
-              : 'Getting started'}
-            {' · your answers are saved as you go'}
-          </span>
-        </div>
-
-        <div
-          className="chat-scroll"
-          ref={scrollRef}
-          role="log"
-          aria-live="polite"
-          aria-label="Describing your current problem to Ally"
-        >
-          {messages.map((m, i) => (
-            <div key={i} className={`msg ${m.role}`}>
-              <div className={`m-av ${m.role}`} aria-hidden="true">
-                {m.role === 'ally' ? <img src="/ally-logo-mark-on-dark.png" alt="" /> : initials}
-              </div>
-              <div>
-                {/* The one answer quoted verbatim in the report. Saying so
-                    before they answer is what gets a real sentence instead of
-                    four words -- and the report is only as good as this. */}
-                {m.symptom && (
-                  <div className="dg-progress" style={{ marginBottom: 6 }}>
-                    Take this one slowly — I'll quote it back to you in your report.
-                  </div>
-                )}
-                <div className="bubble">{m.text}</div>
-                <div className="m-meta">{m.time}</div>
-                {/* Copy only, deliberately. An answer here is not a chat
-                    message: submitting it scored it server-side, wrote it into
-                    the evidence set and moved the session on to the next
-                    question. There is nothing an edit could revise -- and
-                    re-sending old text would post it against the question now
-                    on screen, scoring an answer to one question as the answer
-                    to a different one. Real revision needs a backend that can
-                    retract and re-score; until then, no button should imply it
-                    can. */}
-                <MessageActions
-                  text={m.text}
-                  what={m.role === 'ally' ? "Ally's question" : 'your answer'}
-                />
-              </div>
-            </div>
-          ))}
-          {busy && (
-            <div className="typing">
-              <div className="m-av ally thinking" aria-hidden="true">
-                <span className="th-orbit" />
-                <img src="/ally-logo-mark-on-dark.png" alt="" />
-              </div>
-              <div className="bubble" role="status" aria-live="polite">
-                <span className="th-text">Ally is thinking</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="chat-input">
-          <div className="ci-row">
-            <label className="sr-only" htmlFor="cp-answer">Your answer to Ally</label>
-            <textarea
-              id="cp-answer"
-              ref={taRef}
-              rows={1}
-              placeholder={
-                failed ? 'Refresh to try again.'
-                  : question?.isSymptom
-                    ? "In your own words — don't polish it."
-                    : 'The specific example is the useful one.'
-              }
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              disabled={busy || failed}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); answer(input); }
-              }}
-            />
-            <button
-              className={`ci-btn${voice.status === 'recording' ? ' recording' : ''}`}
-              type="button" title="Voice input" aria-label="Voice input"
-              aria-pressed={voice.status === 'recording'}
-              disabled={busy || failed || voice.status === 'transcribing'}
-              onClick={voice.toggle}
-            >
-              <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
-            </button>
-            <button className="ci-btn send" title="Send" aria-label="Send answer" type="button"
-                    disabled={busy || failed || !input.trim()}
-                    onClick={() => answer(input)}>
-              <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
-          </div>
-          <div className="ci-hint">
-            {busy ? 'Saving your answer…'
-                  : 'Current problem · then Ally examines the business'}
-          </div>
-        </div>
-      </div>
-
-      <LiveKnowledgeGraph phase="current-problem" messages={messages} resolved={done} />
-    </div>
+    <InterviewShell
+      phase="current-problem"
+      label="Describing your current problem to Ally"
+      messages={messages}
+      busy={busy}
+      /* A real count, unlike the other two phases' adaptive length -- this
+         phase is a fixed handful of questions, so any vagueness here would be
+         invented rather than honest. */
+      progress={progress.total
+        ? {
+          text: `Question ${Math.min(progress.answered + 1, progress.total)} of ${progress.total}`,
+          value: progress.answered,
+          max: progress.total,
+        }
+        : { text: 'Getting started' }}
+      onRetry={answer}
+      taRef={taRef}
+      heard={{
+        subtitle: "The problem as you've described it so far.",
+        fallback: SYMPTOM_AREA,
+        footer: 'Your report quotes your first answer back to you — then shows whether the evidence agrees with it.',
+      }}
+      composer={(
+        <InterviewComposer
+          id="cp-answer"
+          taRef={taRef}
+          value={input}
+          onChange={setInput}
+          onSend={answer}
+          disabled={busy || failed}
+          placeholder={
+            failed ? 'Refresh to try again.'
+              : question?.isSymptom
+                ? "In your own words — don't polish it."
+                : 'The specific example is the useful one.'
+          }
+          voice={voice}
+          hint={busy ? 'Saving your answer…' : 'Then Ally examines the business itself'}
+        />
+      )}
+    />
   );
 }

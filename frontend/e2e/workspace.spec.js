@@ -108,12 +108,12 @@ test.describe('leaving the diagnosis and coming back', () => {
     await page.goto('/app/diagnosis');
     const answerBox = page.locator('#dg-answer');
     await expect(answerBox).toBeVisible();
-    await expect(page.locator('.msg').first()).toBeVisible();
+    await expect(page.locator('.iv-card .iv-q')).toBeVisible();
 
     const before = {
-      messages: await page.locator('.msg').count(),
-      progress: await page.locator('.dg-progress').innerText(),
-      lastQuestion: await page.locator('.msg.ally .bubble').last().innerText(),
+      earlier: await page.locator('.iv-pair').count(),
+      progress: await page.locator('.iv-progress').innerText(),
+      question: await page.locator('.iv-card .iv-q').innerText(),
     };
     const draft = 'A paragraph I have not sent yet';
     await answerBox.fill(draft);
@@ -123,16 +123,16 @@ test.describe('leaving the diagnosis and coming back', () => {
     await expect(page.locator('#main-content')).toBeVisible();
     await page.goto('/app/diagnosis');
     await expect(page.locator('#dg-answer')).toBeVisible();
-    await expect(page.locator('.msg').first()).toBeVisible();
+    await expect(page.locator('.iv-card .iv-q')).toBeVisible();
 
     /* Everything already SENT was always safe -- it lives on the server, which
        is what makes resume work. The draft is the part that was not, and
        services/drafts.js is what keeps it (sessionStorage, per tab, documented
        as a convenience and never as persistence). */
     await expect(page.locator('#dg-answer')).toHaveValue(draft);
-    await expect(page.locator('.msg')).toHaveCount(before.messages);
-    await expect(page.locator('.dg-progress')).toHaveText(before.progress);
-    await expect(page.locator('.msg.ally .bubble').last()).toHaveText(before.lastQuestion);
+    await expect(page.locator('.iv-pair')).toHaveCount(before.earlier);
+    await expect(page.locator('.iv-progress')).toHaveText(before.progress);
+    await expect(page.locator('.iv-card .iv-q')).toHaveText(before.question);
     expect(pageErrors).toEqual([]);
   });
 
@@ -145,7 +145,7 @@ test.describe('leaving the diagnosis and coming back', () => {
     await page.reload();
 
     await expect(page).toHaveURL(/\/app\/diagnosis$/);
-    await expect(page.locator('.msg').first()).toBeVisible();
+    await expect(page.locator('.iv-card .iv-q')).toBeVisible();
     await expect(page.locator('#dg-answer')).toHaveValue('survives a reload');
   });
 });

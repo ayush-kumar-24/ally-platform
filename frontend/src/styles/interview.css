@@ -1,0 +1,247 @@
+/* ==========================================================================
+   Focus-mode interview -- the three diagnosis phases (Founder DNA, Current
+   Problem, Business diagnosis). Components live in components/interview/.
+
+   Same dark forest ground as the old .chat layout so the journey still reads
+   as one product with Talk to Ally; what changed is the hierarchy. The
+   question being asked gets a card of its own, earlier answers recede into a
+   compact trail, and the side panel shows the founder's real answers by area
+   instead of a decorative graph.
+
+   Everything is scoped under .iv so nothing here reaches the guided flow's
+   ProfileBuild, which still uses the shared .chat/.kg-panel classes.
+   ========================================================================== */
+
+.iv{
+  position:relative; /* the narrow-screen sheet is positioned against this, not
+                        the viewport: <html> carries a screen-fit `zoom` */
+  display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);
+  height:100%;min-height:0;overflow:hidden;
+  background:radial-gradient(120% 80% at 80% 0%,#123a27,#0E2A1C 55%,#06140d);
+  color:var(--on-dark,#eaf3ee);
+}
+.iv-notice-wrap{grid-template-columns:minmax(0,1fr)}
+.iv-main{display:flex;flex-direction:column;min-height:0;min-width:0}
+
+/* Markdown (components/Markdown) carries its own chat-bubble size and colour;
+   inside the interview the surrounding element decides both -- otherwise the
+   question headline renders at body size. */
+.iv .md{font-size:inherit;line-height:inherit;color:inherit}
+
+/* The help assistant's floating button sits bottom-right, which on a narrow
+   screen is exactly where the send button is. Lift it above the composer, and
+   get it out of the way while the answers sheet is open. */
+@media (max-width:1040px){
+  body:has(.iv-composer) .hw{bottom:128px}
+  body:has(.iv-aside.open) .hw{display:none}
+}
+
+/* ---- Header: journey stepper + real progress --------------------------- */
+.iv-head{display:flex;flex-direction:column;gap:12px;padding:16px 28px 14px;border-bottom:1px solid var(--line)}
+.iv-steps{display:flex;align-items:center;list-style:none;margin:0;padding:0;max-width:760px}
+.iv-step{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;font-size:12px;font-weight:600;color:var(--on-dark-dim,#7d9488)}
+.iv-step:last-child{flex:0 0 auto}
+.iv-step:not(:last-child)::after{content:"";flex:1 1 auto;min-width:12px;height:1px;margin:0 12px;background:rgba(255,255,255,.12)}
+.iv-step.done:not(:last-child)::after{background:linear-gradient(90deg,rgba(52,211,153,.7),rgba(52,211,153,.35))}
+.iv-step-dot{width:24px;height:24px;flex-shrink:0;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;border:1px solid rgba(255,255,255,.18);transition:background .3s,border-color .3s,box-shadow .3s}
+.iv-step-dot svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.iv-step-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iv-step.done{color:var(--on-dark-muted,#a7c0b4)}
+.iv-step.done .iv-step-dot{background:#10B981;border-color:#10B981;color:#06231a}
+.iv-step.now{color:#f4faf6}
+.iv-step.now .iv-step-dot{border-color:#34d399;color:#34d399;background:rgba(16,185,129,.12);box-shadow:0 0 0 4px rgba(52,211,153,.12)}
+
+.iv-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;font-size:12px;color:var(--on-dark-muted,#a7c0b4)}
+.iv-meter{width:132px;height:5px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.iv-meter span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#10B981,#A8D94A);transition:width .7s var(--primary,ease)}
+.iv-progress{font-weight:600;color:#eaf3ee}
+.iv-saved{display:inline-flex;align-items:center;gap:5px;color:var(--on-dark-dim,#7d9488)}
+.iv-saved svg{width:13px;height:13px;fill:none;stroke:#34d399;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.iv-heard-btn{display:none;margin-left:auto;align-items:center;gap:7px;padding:6px 8px 6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eaf3ee;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.iv-heard-btn:focus-visible{outline:2px solid rgba(16,185,129,.6);outline-offset:2px}
+.iv-heard-n{min-width:20px;height:20px;padding:0 6px;border-radius:99px;display:grid;place-items:center;background:rgba(16,185,129,.18);color:#34d399;font-size:11px}
+
+/* ---- Conversation column ------------------------------------------------ */
+.iv-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:28px 28px 22px}
+/* Bottom-aligned, like every chat: the card sits next to the answer box, and
+   the trail grows upward from it. */
+.iv-col{max-width:720px;min-height:100%;margin:0 auto;display:flex;flex-direction:column;justify-content:flex-end;gap:20px}
+/* Nothing answered yet: the first question sits in the middle of the screen
+   rather than at the foot of an empty one. */
+.iv-col:not(:has(.iv-trail)){justify-content:center}
+
+/* Earlier answers -- compact, receding, still readable. */
+.iv-trail{display:flex;flex-direction:column;gap:16px}
+.iv-more{align-self:center;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.03);color:var(--on-dark-muted,#a7c0b4);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:background .2s,color .2s}
+.iv-more:hover{background:rgba(255,255,255,.07);color:#eaf3ee}
+.iv-more svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.iv-pair{padding-left:14px;border-left:2px solid rgba(255,255,255,.08);opacity:.8;transition:opacity .2s,border-color .2s}
+.iv-pair:hover,.iv-pair:focus-within{opacity:1;border-left-color:rgba(52,211,153,.4)}
+.iv-pq{font-size:12.5px;line-height:1.5;color:var(--on-dark-dim,#8aa396)}
+.iv-pq .md p{margin:0}
+.iv-pq-area{display:block;margin-bottom:2px;font-size:10px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:#5f7d6e}
+.iv-pa{margin-top:5px;font-size:14px;line-height:1.55;font-weight:500;color:#eaf3ee;white-space:pre-wrap;overflow-wrap:anywhere}
+.iv-pn{margin-top:5px;font-size:12.5px;font-style:italic;color:var(--on-dark-dim,#7d9488)}
+.iv-pn.error{color:#f0a9a9}
+.iv-pa .msg-actions{margin-top:2px}
+.iv-pa:hover .msg-actions,.iv-pa:focus-within .msg-actions,
+.iv-card:hover>.msg-actions,.iv-card:focus-within>.msg-actions{opacity:1;pointer-events:auto}
+
+/* The current question. */
+.iv-card{
+  position:relative;padding:22px 24px 20px;border-radius:20px;
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.035));
+  border:1px solid rgba(52,211,153,.3);
+  box-shadow:0 28px 60px -30px rgba(0,0,0,.7),0 0 40px -18px rgba(16,185,129,.35),inset 0 1px 0 rgba(255,255,255,.07);
+  animation:ivIn .55s var(--primary,ease) both;
+}
+.iv-card-top{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-bottom:14px}
+.iv-mark{width:26px;height:26px;object-fit:contain}
+.iv-area{padding:4px 10px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:#34d399;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3)}
+.iv-lead{font-size:12.5px;font-weight:600;color:#c3e88a}
+.iv-intro{margin-bottom:10px;font-size:14px;line-height:1.6;color:var(--on-dark-muted,#a7c0b4)}
+.iv-intro .md p{margin:0}
+.iv-q{font-family:var(--body);font-size:clamp(19px,calc(12px + 1vw),25px);line-height:1.42;font-weight:600;letter-spacing:-.012em;color:#f4faf6;transition:opacity .3s}
+.iv-q .md p{margin:0}
+.iv-q .md p+p{margin-top:.5em}
+.iv-card.is-busy .iv-q{opacity:.55}
+.iv-helper{margin:12px 0 0;font-size:12.5px;color:var(--on-dark-dim,#7d9488)}
+.iv-card>.msg-actions{margin-top:8px}
+
+.iv-mine{margin-top:16px;padding:12px 14px;border-radius:14px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.26);animation:ivFade .35s ease both}
+.iv-mine-lbl{display:block;margin-bottom:3px;font-size:10px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:#34d399}
+.iv-mine p{margin:0;font-size:14px;line-height:1.55;color:#eaf3ee;white-space:pre-wrap;overflow-wrap:anywhere}
+.iv-nudge{margin-top:12px;display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:14px;background:rgba(168,217,74,.08);border:1px solid rgba(168,217,74,.32);font-size:14px;line-height:1.55;color:#e8f4d2;animation:ivFade .35s ease both}
+.iv-nudge-mark{width:20px;height:20px;flex-shrink:0;margin-top:1px}
+.iv-nudge-body .md p{margin:0}
+.iv-err{margin-top:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.3);font-size:13.5px;line-height:1.5;color:#fcd5d5}
+.iv-err-big{margin-top:0;font-size:15px}
+.iv-err-btn{padding:7px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#eaf3ee;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.iv-err-btn:hover{background:rgba(255,255,255,.12)}
+.iv-retry{margin-top:10px}
+
+/* The wait, in stages. */
+.iv-think{margin-top:16px;padding-top:14px;border-top:1px dashed rgba(255,255,255,.1)}
+.iv-think-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.iv-think-steps li{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--on-dark-dim,#7d9488);animation:ivFade .4s ease both}
+.iv-think-steps li.live{color:#eaf3ee;font-weight:600}
+.iv-think-ic{width:16px;height:16px;display:grid;place-items:center;flex-shrink:0}
+.iv-think-ic svg{width:14px;height:14px;fill:none;stroke:#34d399;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.iv-think-slow{margin:10px 0 0 26px;font-size:12px;color:var(--on-dark-muted,#a7c0b4);animation:ivFade .4s ease both}
+.iv-spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid rgba(52,211,153,.22);border-top-color:#34d399;animation:ivSpin .8s linear infinite}
+.iv-loading{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--on-dark-muted,#a7c0b4)}
+
+/* Quick answers: a forced-choice question's options, or "I'm not sure". */
+.iv-choices{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px}
+.iv-choice{padding:10px 16px;border-radius:12px;border:1px solid rgba(52,211,153,.36);background:rgba(16,185,129,.08);color:#eaf3ee;font:inherit;font-size:13.5px;font-weight:500;line-height:1.4;text-align:left;cursor:pointer;transition:background .2s,border-color .2s,transform .2s var(--micro,ease)}
+.iv-choice:hover{background:rgba(16,185,129,.18);border-color:rgba(52,211,153,.65);transform:translateY(-1px)}
+.iv-choice:focus-visible,.iv-more:focus-visible,.iv-err-btn:focus-visible{outline:2px solid rgba(16,185,129,.6);outline-offset:2px}
+.iv-choice.quiet{padding:7px 14px;border-radius:999px;border-color:rgba(255,255,255,.14);background:transparent;color:var(--on-dark-muted,#a7c0b4);font-size:12.5px}
+.iv-choice.quiet:hover{color:#eaf3ee;background:rgba(255,255,255,.06)}
+
+/* The phase-over card that replaces the question. */
+.iv-final{text-align:center;padding:30px 24px}
+.iv-final-ic{width:52px;height:52px;margin:0 auto 14px;border-radius:16px;display:grid;place-items:center;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.35);color:#34d399}
+.iv-final-ic svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.iv-final h2{margin:0 0 8px;font-family:var(--display-tight);font-size:22px;letter-spacing:-.01em;color:#f4faf6}
+.iv-final p{margin:0 auto;max-width:440px;font-size:14px;line-height:1.6;color:var(--on-dark-muted,#a7c0b4)}
+.iv-final .iv-loading{justify-content:center;margin-top:16px}
+
+/* ---- Composer ------------------------------------------------------------ */
+.iv-composer{padding:12px 28px 16px;border-top:1px solid var(--line);background:linear-gradient(to top,rgba(6,20,13,.55),rgba(6,20,13,0))}
+.iv-composer-in{max-width:720px;margin:0 auto}
+.iv-composer-hint{display:flex;justify-content:space-between;gap:12px;margin:8px 2px 0;font-size:11px;color:var(--on-dark-dim,#7d9488)}
+.iv-kbd{white-space:nowrap}
+.iv-kbd kbd{font-family:inherit;font-size:10px;padding:1px 5px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2px;border-radius:4px;color:var(--on-dark-muted,#a7c0b4)}
+@media (pointer:coarse){ .iv-kbd{display:none} }
+
+/* ---- "What Ally has heard" --------------------------------------------- */
+.iv-aside{min-height:0;overflow-y:auto;padding:20px 18px;border-left:1px solid var(--line);background:rgba(6,20,13,.42);backdrop-filter:blur(10px)}
+.iv-aside-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.iv-aside h3{margin:0;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#34d399}
+.iv-aside-x{display:none;width:32px;height:32px;place-items:center;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:transparent;color:#a7c0b4;cursor:pointer}
+.iv-aside-x svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.iv-aside-sub{margin:6px 0 16px;font-size:12px;line-height:1.5;color:var(--on-dark-dim,#7d9488)}
+.iv-aside-empty{display:flex;gap:10px;padding:14px;border-radius:12px;border:1px dashed rgba(255,255,255,.13);font-size:12.5px;line-height:1.5;color:var(--on-dark-muted,#a7c0b4)}
+.iv-empty-dot{width:8px;height:8px;flex-shrink:0;margin-top:5px;border-radius:50%;background:#34d399;animation:ivPulse 2s ease-in-out infinite}
+.iv-groups{display:flex;flex-direction:column;gap:8px}
+.iv-group{border-radius:12px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.025);animation:ivFade .35s ease both}
+.iv-group[open]{border-color:rgba(52,211,153,.22)}
+.iv-group summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;cursor:pointer;font-size:12.5px;font-weight:600;color:#eaf3ee;border-radius:12px}
+.iv-group summary::-webkit-details-marker{display:none}
+.iv-group summary:focus-visible{outline:2px solid rgba(16,185,129,.6);outline-offset:1px}
+.iv-group-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iv-group-n{min-width:20px;height:20px;padding:0 6px;flex-shrink:0;border-radius:99px;display:grid;place-items:center;background:rgba(16,185,129,.16);color:#34d399;font-size:11px}
+.iv-group ul{list-style:none;margin:0;padding:0 12px 10px;display:flex;flex-direction:column;gap:10px}
+.iv-group li{display:flex;flex-direction:column;gap:3px;padding-top:10px;border-top:1px solid rgba(255,255,255,.06)}
+.iv-heard-q,.iv-heard-a{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.iv-heard-q{-webkit-line-clamp:2;font-size:11px;line-height:1.4;color:var(--on-dark-dim,#7d9488)}
+.iv-heard-a{-webkit-line-clamp:3;font-size:12.5px;line-height:1.45;color:#d5e6dc}
+.iv-aside-foot{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.5;color:var(--on-dark-dim,#7d9488)}
+.iv-scrim{display:none}
+
+/* ---- Phase notices (finished / cannot start yet) ------------------------- */
+.iv-notice-stage{flex:1;min-height:0;overflow-y:auto;display:grid;place-items:center;padding:32px 20px}
+.iv-notice{max-width:520px;width:100%;padding:34px 30px 28px;border-radius:22px;text-align:center;background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03));border:1px solid rgba(52,211,153,.28);box-shadow:0 28px 60px -30px rgba(0,0,0,.7);animation:ivIn .55s var(--primary,ease) both}
+.iv-notice-ic{width:56px;height:56px;margin:0 auto 16px;border-radius:16px;display:grid;place-items:center;background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.35);color:#34d399}
+.iv-notice-ic svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.iv-notice.blocked{border-color:rgba(168,217,74,.3)}
+.iv-notice.blocked .iv-notice-ic{background:rgba(168,217,74,.1);border-color:rgba(168,217,74,.35);color:#c3e88a}
+.iv-notice h2{margin:0 0 10px;font-family:var(--display-tight);font-size:24px;line-height:1.25;letter-spacing:-.01em;color:#f4faf6}
+.iv-notice-body{font-size:14.5px;line-height:1.6;color:var(--on-dark-muted,#a7c0b4)}
+.iv-notice-body p{margin:0 0 .6em}
+.iv-notice-body p:last-child{margin-bottom:0}
+.iv-notice-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:22px}
+.iv-btn{padding:11px 20px;border-radius:12px;border:0;background:#10B981;color:#06231a;font:inherit;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 10px 24px -8px rgba(16,185,129,.55);transition:background .2s,transform .2s var(--micro,ease)}
+.iv-btn:hover{background:#34d399;transform:translateY(-1px)}
+.iv-btn:disabled{opacity:.6;cursor:not-allowed;transform:none}
+.iv-btn-quiet{padding:11px 18px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:transparent;color:var(--on-dark-muted,#a7c0b4);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.iv-btn-quiet:hover{color:#eaf3ee;background:rgba(255,255,255,.06)}
+.iv-btn:focus-visible,.iv-btn-quiet:focus-visible{outline:2px solid rgba(16,185,129,.6);outline-offset:3px}
+
+/* ---- Narrow screens ---------------------------------------------------- */
+@media (max-width:1040px){
+  .iv{grid-template-columns:minmax(0,1fr)}
+  .iv-heard-btn{display:inline-flex}
+  /* The panel becomes a bottom sheet over the conversation. */
+  .iv-aside{
+    position:absolute;left:0;right:0;bottom:0;z-index:31;max-height:78%;
+    border-left:0;border-top:1px solid rgba(52,211,153,.25);border-radius:20px 20px 0 0;
+    background:#0b2318;box-shadow:0 -24px 60px -20px rgba(0,0,0,.7);
+    transform:translateY(102%);visibility:hidden;
+    transition:transform .32s var(--primary,ease),visibility 0s linear .32s;
+  }
+  .iv-aside.open{transform:none;visibility:visible;transition:transform .32s var(--primary,ease),visibility 0s}
+  .iv-aside-x{display:grid}
+  .iv-scrim{display:block;position:absolute;inset:0;z-index:30;border:0;padding:0;background:rgba(2,10,6,.55);cursor:pointer;animation:ivFade .25s ease both}
+}
+@media (max-width:640px){
+  .iv-head{gap:10px;padding:12px 14px 10px}
+  .iv-step{font-size:11.5px}
+  /* Only the phase you are on keeps its name; the rest are numbered dots. */
+  .iv-step:not(.here) .iv-step-lbl{display:none}
+  .iv-step.here{flex:0 0 auto}
+  .iv-step.here .iv-step-lbl{overflow:visible}
+  .iv-step:not(:last-child)::after{margin:0 6px}
+  .iv-step-dot{width:22px;height:22px}
+  .iv-saved{display:none}
+  .iv-meter{width:80px}
+  .iv-scroll{padding:16px 14px 12px}
+  .iv-col{gap:16px}
+  .iv-card{padding:18px 16px 16px;border-radius:16px}
+  .iv-composer{padding:10px 14px 12px}
+  .iv-kbd{display:none}
+  .iv-notice{padding:26px 20px 22px}
+  .iv-notice h2{font-size:21px}
+}
+
+@keyframes ivIn{from{opacity:0;transform:translateY(14px) scale(.99)}to{opacity:1;transform:none}}
+@keyframes ivFade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes ivSpin{to{transform:rotate(360deg)}}
+@keyframes ivPulse{50%{opacity:.35;transform:scale(.8)}}
+@media (prefers-reduced-motion:reduce){
+  .iv-card,.iv-notice,.iv-mine,.iv-nudge,.iv-group,.iv-think-steps li,.iv-think-slow,.iv-scrim{animation:none}
+  .iv-spin{animation-duration:2.4s}
+  .iv-empty-dot{animation:none}
+  .iv-aside,.iv-meter span{transition:none}
+}
