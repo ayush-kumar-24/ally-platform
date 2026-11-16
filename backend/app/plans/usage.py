@@ -1,4 +1,12 @@
-"""Daily token metering and monthly free-call tracking.
+"""Token metering (daily rows, a weekly ceiling) and monthly free-call tracking.
+
+THE ROWS ARE DAILY; THE BUDGET IS WEEKLY. Nothing here enforces a limit -- the
+ceiling lives in app/plans/service.py, which sums Monday to Sunday through
+`get_window_total` (see `usage_week_days`). The grain stayed daily on purpose:
+the admin usage page can still show the shape of a founder's week, the week
+length can change without a migration, and the switch from a daily ceiling to a
+weekly one needed no backfill, because the history was already recorded finely
+enough to re-add differently.
 
 Two counters, both keyed by a *period* rather than reset by a job:
 
@@ -11,10 +19,10 @@ credit settlement: a counter that depends on a scheduled reset is wrong whenever
 the scheduler misses, runs twice, or runs late -- and a rate limit that silently
 stops limiting is worse than none.
 
-This is also why the allowance never accumulates: tomorrow reads a different key
-that has no row yet, so it starts at the full limit whether yesterday was spent
-to the last token or barely touched. Unused tokens do not roll forward, by
-construction rather than by a sweep that zeroes them.
+This is also why the allowance never accumulates: next week's window covers
+dates that have no rows yet, so it starts at the full limit whether this week
+was spent to the last token or barely touched. Unused tokens do not roll
+forward, by construction rather than by a sweep that zeroes them.
 
 The daily key is the LOCAL date (USAGE_RESET_TIMEZONE, IST by default), not the
 UTC one. Founders here are in India, and a UTC day hands the allowance back at
@@ -103,6 +111,44 @@ def next_daily_reset(moment: datetime) -> datetime:
 next_utc_midnight = next_daily_reset
 
 
+#: Monday. `date.weekday()` counts from 0, so this is the number to subtract.
+_WEEK_STARTS_ON = 0
+
+
+def usage_week_start(moment: datetime) -> date:
+    """The Monday of the metered week `moment` belongs to.
+
+    Built on `usage_day` rather than on the UTC date, so the week turns over on
+    the same local boundary the day always did -- Monday 00:00 in
+    USAGE_RESET_TIMEZONE. Deriving it from the UTC date instead would move the
+    turn to 05:30 IST and, worse, put the five and a half hours either side of
+    midnight in the wrong week, which is the one error a founder would notice
+    and could not explain.
+    """
+    day = usage_day(moment)
+    return day - timedelta(days=(day.weekday() - _WEEK_STARTS_ON) % 7)
+
+
+def usage_week_days(moment: datetime) -> tuple[date, date]:
+    """The inclusive (Monday, Sunday) the weekly counter sums over."""
+    start = usage_week_start(moment)
+    return start, start + timedelta(days=6)
+
+
+def next_weekly_reset(moment: datetime) -> datetime:
+    """When the weekly allowance rolls over -- returned to the founder in the 429.
+
+    In the reset timezone for the same reason next_daily_reset is: the founder
+    is told "Monday 00:00", which is the clock they actually read, not the
+    18:30 the previous Sunday that the UTC equivalent renders as.
+    """
+    zone = _reset_zone()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    next_monday = usage_week_start(moment) + timedelta(days=7)
+    return datetime.combine(next_monday, time.min, tzinfo=zone)
+
+
 @dataclass(frozen=True)
 class DailyUsage:
     founder_id: int
@@ -162,6 +208,17 @@ class UsageRepository(abc.ABC):
     def get_daily(self, founder_id: int, day: date, *, source: str = "chat") -> DailyUsage: ...
 
     @abc.abstractmethod
+    def get_window_total(self, founder_id: int, start: date, end: date, *,
+                         source: str = "chat") -> int:
+        """Tokens used across the inclusive date range, for one source.
+
+        The weekly ceiling is a SUM over the daily rows, not a new counter.
+        Keeping one row per day means the admin usage page still shows a
+        founder's shape across the week, a change of week length needs no
+        migration, and nothing had to be backfilled when the ceiling moved from
+        daily to weekly -- the history was already there in the right grain."""
+
+    @abc.abstractmethod
     def add_tokens(self, founder_id: int, day: date, tokens: int, *,
                    at: datetime, source: str = "chat") -> DailyUsage:
         """Increment atomically and return the new total for that source."""
@@ -203,6 +260,12 @@ class InMemoryUsageRepository(UsageRepository):
         with self._lock:
             used = self._tokens.get((founder_id, day, source), 0)
             return DailyUsage(founder_id, day, used, source)
+
+    def get_window_total(self, founder_id: int, start: date, end: date, *,
+                         source: str = "chat") -> int:
+        with self._lock:
+            return sum(used for (f, day, src), used in self._tokens.items()
+                       if f == founder_id and src == source and start <= day <= end)
 
     def add_tokens(self, founder_id: int, day: date, tokens: int, *,
                    at: datetime, source: str = "chat") -> DailyUsage:
@@ -271,6 +334,15 @@ class SqlAlchemyUsageRepository(UsageRepository):
                       where founder_id = :f and usage_date = :d and source = :s"""),
             {"f": founder_id, "d": day, "s": source}).scalar(), 0)
         return DailyUsage(founder_id, day, int(used or 0), source)
+
+    def get_window_total(self, founder_id: int, start: date, end: date, *,
+                         source: str = "chat") -> int:
+        used = self._safe(lambda: self.db.execute(
+            _text("""select coalesce(sum(tokens_used), 0) from daily_token_usage
+                      where founder_id = :f and source = :s
+                        and usage_date between :a and :b"""),
+            {"f": founder_id, "s": source, "a": start, "b": end}).scalar(), 0)
+        return int(used or 0)
 
     def add_tokens(self, founder_id: int, day: date, tokens: int, *,
                    at: datetime, source: str = "chat") -> DailyUsage:

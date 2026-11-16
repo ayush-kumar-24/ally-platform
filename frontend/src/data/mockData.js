@@ -160,7 +160,7 @@ export const MOCK_PLANS = [
     id: 'starter', name: 'Plus', price: 499, mrp: 600, period: '/mo', oneTime: false,
     tag: 'For founders working on the business weekly', popular: false, cta: 'Start Plus',
     features: [
-      '3,500 tokens per day',
+      '25,000 tokens per week',
       'Talk to Ally',
       'Voice in chat',
       'Your Next Critical Steps',
@@ -173,7 +173,7 @@ export const MOCK_PLANS = [
     id: 'pro', name: 'Pro', price: 999, mrp: 1200, period: '/mo', oneTime: false,
     tag: 'Ally as your standing advisor', popular: true, cta: 'Start Pro',
     features: [
-      '8,000 tokens per day',
+      '60,000 tokens per week',
       'Talk to Ally',
       'Voice in chat',
       'Your Next Critical Steps',

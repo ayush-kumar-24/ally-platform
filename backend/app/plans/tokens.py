@@ -1,7 +1,8 @@
 """Estimating what a turn will cost, BEFORE it is spent.
 
-WHY THIS EXISTS. The daily ceiling used to be enforced with one test -- `used <
-limit` -- and the real cost was only charged after the model had replied,
+WHY THIS EXISTS. The token ceiling (daily when this was written, weekly now --
+the reasoning is the same either way) used to be enforced with one test --
+`used < limit` -- and the real cost was only charged after the model had replied,
 because the true count does not exist until the answer does. That admitted any
 request from a founder with a single token left, and a founder at 7,516 of
 8,000 could land at 9,894: measured live, 2,378 tokens past a ceiling they had

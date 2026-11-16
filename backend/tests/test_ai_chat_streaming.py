@@ -457,7 +457,7 @@ def test_a_turn_over_budget_ends_the_stream_with_a_coded_error():
     assert error.startswith(f"{TOKEN_BUDGET_ERROR_CODE}:")
     # The founder-facing half survives the prefix -- it is the only thing that
     # explains a refusal while their counter still reads above zero.
-    assert "left today" in error
+    assert "left this week" in error
 
 
 def test_an_affordable_turn_still_streams():

@@ -504,7 +504,7 @@ def test_the_refusal_says_what_was_needed_and_what_was_left():
     err = excinfo.value
     assert err.remaining == 7
     assert err.needed > 7
-    assert "7 left today" in err.message
+    assert "7 left this week" in err.message
     assert err.status_code == 429
 
 

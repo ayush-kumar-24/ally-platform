@@ -68,7 +68,11 @@ function oneMonthFromToday() {
  * heading that is still there — which is how a column silently shifted one
  * place left once before. */
 const COMPARE_ROWS = [
-  { label: 'Tokens per day', basic: '—', starter: '3,500', pro: '8,000' },
+  // Hardcoded, unlike the feature cards above, which read the live catalogue.
+  // Keep these two numbers in step with PLANS[STARTER/PRO].weekly_token_limit
+  // in backend/app/plans/catalog.py -- a comparison table that disagrees with
+  // the card beside it is worse than no table.
+  { label: 'Tokens per week', basic: '—', starter: '25,000', pro: '60,000' },
   // Founder DNA and Business DNA are not rows here: they are sections of the
   // Clarity Report, not things a plan includes or withholds.
   { label: 'Adaptive diagnosis', basic: true, starter: true, pro: true },
@@ -147,9 +151,10 @@ function useCatalog() {
           // separately: a frontend that lands before the backend that grew
           // the field must not relabel a one-time purchase as monthly.
           // Both agree on today's catalog -- a paid tier with nothing that
-          // renews, no monthly credits and no daily budget, is Starter.
+          // renews, no monthly credits and no token budget, is Starter.
           const oneTime = p.one_time
-            ?? (!!p.price_inr && !p.monthly_credits && !p.daily_token_limit);
+            ?? (!!p.price_inr && !p.monthly_credits
+                && !(p.weekly_token_limit ?? p.daily_token_limit));
           return {
             id: p.tier,
             name: p.name,
@@ -167,7 +172,8 @@ function useCatalog() {
               // Tokens, not credits: credits are an internal accounting unit.
               // Rs 199 has no metered surface at all, so it gets what it is.
               ...(p.features.includes('ally_chat')
-                ? [`${p.daily_token_limit.toLocaleString('en-IN')} tokens per day`,
+                ? [`${(p.weekly_token_limit ?? p.daily_token_limit ?? 0)
+                       .toLocaleString('en-IN')} tokens per week`,
                    'Talk to Ally']
                 : ['One adaptive diagnosis', 'Your Clarity Report']),
               p.features.includes('voice_chat') ? 'Voice in chat' : 'Speak your answers',

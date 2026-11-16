@@ -3,12 +3,12 @@
 Three independent gates, checked in this order for any metered action:
 
     1. Does the plan include the feature?        -> 403
-    2. Is the daily token ceiling already hit?   -> 429
+    2. Is the weekly token ceiling already hit?  -> 429
     3. Are there enough credits?                 -> 402
 
 Order matters. Checking the cheapest, most permanent "no" first means a Free user
 asking for voice-in-chat is told to upgrade, not told they are out of tokens --
-which would be true but useless, since tomorrow's reset still would not let them in.
+which would be true but useless, since Monday's reset still would not let them in.
 
 Charging is deliberately split from checking (`check_chat_allowed` then
 `record_chat_usage`). The real token count is only known *after* the model replies,
@@ -34,12 +34,18 @@ from app.plans.catalog import (
     get_plan,
 )
 from app.plans.errors import (
-    DailyTokenLimitError,
+    WeeklyTokenLimitError,
     FeatureNotInPlanError,
     NoFreeCallsRemainingError,
     OutOfCreditsError,
 )
-from app.plans.usage import UsageRepository, next_daily_reset, period_month, usage_day
+from app.plans.usage import (
+    UsageRepository,
+    next_weekly_reset,
+    period_month,
+    usage_day,
+    usage_week_days,
+)
 
 
 @dataclass(frozen=True)
@@ -51,9 +57,9 @@ class Entitlements:
     plan_name: str
     features: list[str]
     credits_balance: int
-    daily_token_limit: int
-    daily_tokens_used: int
-    daily_tokens_remaining: int
+    weekly_token_limit: int
+    weekly_tokens_used: int
+    weekly_tokens_remaining: int
     free_calls_allowance: int
     free_calls_used: int
     free_calls_remaining: int
@@ -115,9 +121,14 @@ class EntitlementService:
                            trial_expires_at: datetime | None = None) -> None:
         """Pre-flight for one metered request. Raises on the first failing gate.
 
-        `source` selects which daily counter and ceiling apply. Chat and planning
-        are budgeted independently, so a founder who has spent their chat
-        allowance can still use planning, and the reverse.
+        `source` selects which counter and ceiling apply. Chat and planning are
+        budgeted independently, so a founder who has spent their chat allowance
+        can still use planning, and the reverse.
+
+        THE BUDGET IS WEEKLY, and the counter is still daily. The ceiling is a
+        sum over the week's daily rows (usage_week_days), which is what lets a
+        founder spend the whole allowance in one sitting and lets the admin
+        page keep showing the shape of their week.
         """
         plan = self.plan_for(tier)
         self.require_feature(tier, Feature.ALLY_CHAT)
@@ -130,10 +141,11 @@ class EntitlementService:
             return
 
         now = self._now()
-        limit = plan.daily_limit_for(source)
-        used = self.usage.get_daily(founder_id, usage_day(now), source=source).tokens_used
+        limit = plan.weekly_limit_for(source)
+        start, end = usage_week_days(now)
+        used = self.usage.get_window_total(founder_id, start, end, source=source)
         if used >= limit:
-            raise DailyTokenLimitError(used, limit, next_daily_reset(now))
+            raise WeeklyTokenLimitError(used, limit, next_weekly_reset(now))
 
         if self.credits is not None:
             try:
@@ -167,7 +179,7 @@ class EntitlementService:
                           reason: str = "Ally chat", source: str = SOURCE_CHAT) -> dict:
         """Charge for what was actually used. Called after the model responds.
 
-        The first diagnosis records tokens (so the daily ceiling still protects the
+        The first diagnosis records tokens (so the weekly ceiling still protects the
         system) but charges no credits.
         """
         now = self._now()
@@ -189,11 +201,17 @@ class EntitlementService:
                 charged = 0
 
         plan = self.plan_for(tier)
+        # Reported against the WEEK even though the row written was the day's:
+        # the founder's meter is the weekly one now, and handing back a day
+        # figure under a weekly ceiling would show a budget that never moves.
+        start, end = usage_week_days(now)
+        week_used = self.usage.get_window_total(founder_id, start, end, source=source)
         return {
             "tokens_used": tokens,
             "credits_charged": charged,
             "daily_used": daily.tokens_used,
-            "daily_remaining": daily.remaining(plan.daily_token_limit),
+            "weekly_used": week_used,
+            "weekly_remaining": max(0, plan.weekly_limit_for(source) - week_used),
         }
 
     # --- calls ------------------------------------------------------------
@@ -226,28 +244,34 @@ class EntitlementService:
                          if claimed.free_calls_used >= plan.free_calls_per_month else 0,
                          free_remaining=claimed.free_remaining(plan.free_calls_per_month))
 
-    def remaining_daily_tokens(self, founder_id: int, tier: PlanTier | str | None,
-                               *, source: str = SOURCE_CHAT) -> int:
-        """What is left of today's ceiling for one metered feature.
+    def remaining_weekly_tokens(self, founder_id: int, tier: PlanTier | str | None,
+                                *, source: str = SOURCE_CHAT) -> int:
+        """What is left of this week's ceiling for one metered feature.
 
         Per-source, matching check_chat_allowed: chat and planning have separate
-        ceilings (see Plan.daily_limit_for), so a single combined number would be
-        wrong for both. Never negative -- usage recorded before this change could
-        already sit past the ceiling, and a negative budget would read as a
-        nonsense shortfall in the founder's refusal message.
+        ceilings (see Plan.weekly_limit_for), so a single combined number would
+        be wrong for both. Never negative -- usage recorded under the old daily
+        ceilings can already sit past the weekly one in the week this ships, and
+        a negative budget would read as a nonsense shortfall in the founder's
+        refusal message.
         """
         plan = self.plan_for(tier)
         now = self._now()
-        limit = plan.daily_limit_for(source)
-        used = self.usage.get_daily(founder_id, usage_day(now), source=source).tokens_used
-        return max(0, limit - used)
+        limit = plan.weekly_limit_for(source)
+        start, end = usage_week_days(now)
+        return max(0, limit - self.usage.get_window_total(founder_id, start, end, source=source))
+
+    #: Previous name. Kept so nothing importing it breaks mid-rollout; it is no
+    #: longer a daily figure. Prefer remaining_weekly_tokens.
+    remaining_daily_tokens = remaining_weekly_tokens
 
     # --- summary ----------------------------------------------------------
 
     def entitlements(self, founder_id: int, tier: PlanTier | str | None) -> Entitlements:
         plan = self.plan_for(tier)
         now = self._now()
-        daily = self.usage.get_daily(founder_id, usage_day(now))
+        week_start, week_end = usage_week_days(now)
+        week_used = self.usage.get_window_total(founder_id, week_start, week_end)
         calls = self.usage.get_calls(founder_id, period_month(now))
         balance = 0
         if self.credits is not None:
@@ -261,9 +285,9 @@ class EntitlementService:
             plan_name=plan.name,
             features=sorted(f.value for f in plan.features),
             credits_balance=balance,
-            daily_token_limit=plan.daily_token_limit,
-            daily_tokens_used=daily.tokens_used,
-            daily_tokens_remaining=daily.remaining(plan.daily_token_limit),
+            weekly_token_limit=plan.weekly_token_limit,
+            weekly_tokens_used=week_used,
+            weekly_tokens_remaining=max(0, plan.weekly_token_limit - week_used),
             free_calls_allowance=plan.free_calls_per_month,
             free_calls_used=calls.free_calls_used,
             free_calls_remaining=calls.free_remaining(plan.free_calls_per_month),

@@ -44,8 +44,8 @@ f = PLANS[PlanTier.FREE]
 print(json.dumps({
     "features": sorted(x.value for x in f.features),
     "signup_credits": f.signup_credits,
-    "daily_token_limit": f.daily_token_limit,
-    "planning_daily_token_limit": f.planning_daily_token_limit,
+    "weekly_token_limit": f.weekly_token_limit,
+    "planning_weekly_token_limit": f.planning_weekly_token_limit,
     "diagnosis_lifetime_limit": f.diagnosis_lifetime_limit,
     "tagline": f.tagline,
 }))
@@ -92,8 +92,8 @@ def test_free_spends_no_chat_or_planning_budget_at_launch():
     """The ceilings meter surfaces Free does not carry there."""
     plan = _free_plan_at_launch()
     assert plan["signup_credits"] == 0
-    assert plan["daily_token_limit"] == 0
-    assert plan["planning_daily_token_limit"] == 0
+    assert plan["weekly_token_limit"] == 0
+    assert plan["planning_weekly_token_limit"] == 0
 
 
 def test_free_is_never_offered_for_sale():

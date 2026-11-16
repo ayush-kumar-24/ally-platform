@@ -9,8 +9,10 @@ the page gave no sign of it.
 THE TWO TABLES HAVE DIFFERENT JOBS, which is why the fix is to read the other
 one rather than to write more to this one:
 
-  daily_token_usage   a LIMITER. It backs the per-day chat ceiling, scoped by
-                      `source`. Pouring diagnosis and report tokens into it
+  daily_token_usage   a LIMITER. Its rows are daily but the ceiling they back
+                      is WEEKLY -- the gate sums Monday to Sunday (see
+                      app/plans/service.py). Scoped by `source`. Pouring
+                      diagnosis and report tokens into it
                       would spend founders' chat allowance on work they did not
                       do in chat, and lock people out of chat for using Ally.
                       Left exactly as it is.

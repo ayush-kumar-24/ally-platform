@@ -8,7 +8,7 @@ import { STAGE_GROUPS } from '../data/onboardingQuestions';
 import { getNotificationPreferences, updateNotificationPreferences } from '../services/settings';
 import { logout } from '../services/auth';
 import { getCatalog, getMyPlan, planLabel as planLabelFor } from '../services/plans';
-import { dailyTokenMeter, formatTokenMeter } from '../utils/planMeter';
+import { weeklyTokenMeter, formatTokenMeter } from '../utils/planMeter';
 import {
   deleteAccount,
   downloadExport,
@@ -1224,8 +1224,9 @@ export default function FounderProfile() {
         </button>
 
         {/* Usage statistics header -- was "This month's usage", which was
-            wrong for both rows below it: chat resets DAILY (daily_token_usage
-            is keyed by UTC date, not month) and diagnosis is a LIFETIME cap,
+            wrong for both rows below it: chat resets WEEKLY (the budget is a
+            sum over daily_token_usage rows, Monday to Sunday) and diagnosis is
+            a LIFETIME cap,
             not a monthly one. Neither row is monthly, so the header no longer
             claims a single shared window; each row states its own. */}
         <div
@@ -1250,7 +1251,7 @@ export default function FounderProfile() {
               had never run a diagnosis at all saw "1 / 1", indistinguishable
               from having used their only free one. Both now read the same
               /plans/me response this page already fetches (see `plan` above)
-              -- daily_tokens_used/_limit are the identical numbers the chat
+              -- weekly_tokens_used/_limit are the identical numbers the chat
               gate itself enforces, not a second, divergeable copy. */}
           <div className="pr-usage-row">
             <div className="pr-usage-label-row">
@@ -1260,16 +1261,16 @@ export default function FounderProfile() {
                 </svg>
                 Talk to Ally
               </div>
-              <span className={`pr-usage-val${dailyTokenMeter(plan).atLimit ? ' is-full' : ''}`}>
+              <span className={`pr-usage-val${weeklyTokenMeter(plan).atLimit ? ' is-full' : ''}`}>
                 {plan
-                  ? `${formatTokenMeter(plan)}${dailyTokenMeter(plan).atLimit ? ' — limit reached' : ' today'}`
+                  ? `${formatTokenMeter(plan)}${weeklyTokenMeter(plan).atLimit ? ' — limit reached' : ' this week'}`
                   : '— / —'}
               </span>
             </div>
             <div className="pr-usage-track">
               <div
-                className={`pr-usage-fill${dailyTokenMeter(plan).atLimit ? ' is-full' : ''}`}
-                style={{ width: `${dailyTokenMeter(plan).pct}%` }}
+                className={`pr-usage-fill${weeklyTokenMeter(plan).atLimit ? ' is-full' : ''}`}
+                style={{ width: `${weeklyTokenMeter(plan).pct}%` }}
               />
             </div>
           </div>
@@ -1311,7 +1312,7 @@ export default function FounderProfile() {
           {/* Document analysis -- live product decision: this is included on
               every plan, Free included, not a Pro-only feature. It has no
               meter of its own because it doesn't spend a separate budget --
-              an uploaded document is analysed out of the same daily chat
+              an uploaded document is analysed out of the same weekly chat
               token allowance shown above, so a second progress bar here would
               just be showing the same number twice. Was previously a static
               "Upgrade to Pro" badge over a disabled track with no backend

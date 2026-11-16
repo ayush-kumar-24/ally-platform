@@ -5,10 +5,10 @@ parsing text, because each needs a different UI:
 
     403  the plan does not include this feature  -> show an upgrade prompt
     402  out of credits                          -> show top-up / upgrade
-    429  daily token ceiling reached             -> show "try again tomorrow"
+    429  weekly token ceiling reached            -> show when it resets
 
 Collapsing these into one 403 would leave the frontend guessing whether to sell an
-upgrade or tell someone to come back in the morning.
+upgrade or tell someone when their allowance returns.
 """
 
 from app.middleware.error_handler import AppError
@@ -58,7 +58,14 @@ class OutOfCreditsError(PlanError):
 
 
 class DailyTokenLimitError(PlanError):
-    """429 Too Many Requests -- a rate ceiling, and it resets on its own."""
+    """429 Too Many Requests -- a rate ceiling, and it resets on its own.
+
+    NOTHING RAISES THIS ANY MORE; WeeklyTokenLimitError replaced it. Kept, and
+    kept exported, because the error classes are part of the module's public
+    surface and a stray import failing at startup is a worse outcome than a
+    dead class. Delete it once a grep across the repo and the frontend shows
+    nothing names it.
+    """
 
     def __init__(self, used: int, limit: int, resets_at):
         super().__init__(
@@ -76,10 +83,35 @@ class DailyTokenLimitError(PlanError):
         self.resets_at = resets_at
 
 
-class TurnExceedsRemainingTokensError(PlanError):
-    """429 -- this particular turn costs more than the founder has left today.
+class WeeklyTokenLimitError(PlanError):
+    """429 Too Many Requests -- a rate ceiling, and it resets on its own.
 
-    DISTINCT FROM DailyTokenLimitError, and the difference is the whole point.
+    Replaces the daily ceiling. The message names the DAY as well as the time,
+    which the daily one did not need to: "resets at 00:00 IST" answers itself
+    when the wait is hours, and is nearly useless when it could be six days.
+    A founder who spends a week's allowance on Monday has to be told Monday,
+    not left to work it out.
+    """
+
+    def __init__(self, used: int, limit: int, resets_at):
+        super().__init__(
+            f"Weekly limit reached ({used:,} of {limit:,} tokens). "
+            # %A gives the weekday; %Z prints the founder's own reset zone, for
+            # the reason the daily error documents -- next_weekly_reset hands
+            # the moment back already in that zone, so this reads as the clock
+            # in the room shows it.
+            f"Your allowance resets on {resets_at:%A} at {resets_at:%H:%M %Z}.",
+            status_code=429,
+        )
+        self.used = used
+        self.limit = limit
+        self.resets_at = resets_at
+
+
+class TurnExceedsRemainingTokensError(PlanError):
+    """429 -- this particular turn costs more than the founder has left this week.
+
+    DISTINCT FROM WeeklyTokenLimitError, and the difference is the whole point.
     That one means "you have nothing left". This one means "you have something
     left, but not enough for THIS", which is a sentence a founder can only make
     sense of if we say what the shortfall was. A founder looking at a counter
@@ -93,10 +125,12 @@ class TurnExceedsRemainingTokensError(PlanError):
     def __init__(self, needed: int, remaining: int, resets_at):
         super().__init__(
             f"This message needs about {needed:,} tokens and you have "
-            f"{remaining:,} left today. "
-            # %Z for the same reason as DailyTokenLimitError above: the moment
-            # arrives already in the founder's own reset timezone.
-            f"Your allowance resets at {resets_at:%H:%M %Z}.",
+            f"{remaining:,} left this week. "
+            # %A as well as %Z, for the same reasons WeeklyTokenLimitError
+            # documents: the moment arrives already in the founder's own reset
+            # timezone, and the wait is now days rather than hours, so the
+            # weekday has to be named or the time alone answers nothing.
+            f"Your allowance resets on {resets_at:%A} at {resets_at:%H:%M %Z}.",
             status_code=429,
         )
         self.needed = needed

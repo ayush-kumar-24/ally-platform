@@ -70,3 +70,56 @@ def test_the_two_tiers_whose_id_and_name_differ_still_do():
     frontend = _frontend_plan_names()
     assert frontend["basic"] == "Starter", "Rs 199 is shown as Starter"
     assert frontend["starter"] == "Plus", "Rs 499 is shown as Plus"
+
+
+# ── the pricing comparison table ────────────────────────────────────────────
+#
+# Billing.jsx draws two things: feature cards, which read the live /plans
+# response, and COMPARE_ROWS, which is a hardcoded table. The cards moved to
+# weekly tokens by themselves because the backend sends the number; the table
+# did not, and sat there advertising "3,500 tokens per day" next to a card
+# saying 25,000 per week. Two prices for the same plan on one screen.
+#
+# Hardcoding it is a reasonable choice -- the table has rows the API knows
+# nothing about ("In report", "Basic view") -- so this pins the one row that
+# carries a number instead of arguing with the design.
+
+_BILLING_JSX = (Path(__file__).resolve().parents[2]
+                / "frontend" / "src" / "pages" / "Billing.jsx")
+
+
+def _compare_token_row() -> tuple[str, dict[str, str]]:
+    """The label and per-tier values of the tokens row in COMPARE_ROWS."""
+    source = _BILLING_JSX.read_text(encoding="utf-8")
+    match = re.search(r"\{\s*label:\s*'(Tokens[^']*)'\s*,([^}]*)\}", source)
+    assert match, "the tokens row is no longer a flat object literal in Billing.jsx"
+    return match.group(1), dict(re.findall(r"(\w+)\s*:\s*'([^']*)'", match.group(2)))
+
+
+@pytest.mark.skipif(not _BILLING_JSX.exists(),
+                    reason="frontend not present in this checkout")
+def test_the_comparison_table_quotes_the_catalogs_weekly_numbers():
+    from app.plans.catalog import PlanTier
+
+    label, values = _compare_token_row()
+    assert label == "Tokens per week", (
+        f"Billing.jsx still advertises '{label}'. The ceiling is weekly "
+        "(app/plans/catalog.py) -- a table saying 'per day' promises a founder "
+        "seven times what they get."
+    )
+
+    expected = {
+        # en-IN grouping, as the rest of the table and the cards use.
+        "starter": f"{PLANS[PlanTier.STARTER].weekly_token_limit:,}",
+        "pro": f"{PLANS[PlanTier.PRO].weekly_token_limit:,}",
+    }
+    assert {k: values[k] for k in expected} == expected, (
+        "frontend/src/pages/Billing.jsx::COMPARE_ROWS has drifted from "
+        "app/plans/catalog.py.\n"
+        f"  catalog  : {expected}\n"
+        f"  frontend : {values}"
+    )
+    # Rs 199 has no metered surface at all, so it must not quote a number.
+    assert values["basic"] in {"—", "-"}, (
+        "Starter (Rs 199) has no chat, so no token allowance to advertise"
+    )
