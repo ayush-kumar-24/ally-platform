@@ -261,6 +261,38 @@ export default function AdminUserDetail() {
             <dd>{countOrError('privacy_requests', detail.privacy_requests?.length ?? 0)}</dd>
           </dl>
         </div>
+        {/* Per-session answer counts. An answer with no score at all is
+            dropped from the founder's diagnosis without any visible error, so
+            "completed, 30 answers" alone cannot tell a healthy session from
+            one that contributed nothing. "Not applicable" is unscored on
+            purpose and is not a problem; "no score" is. */}
+        <div className="adm-panel">
+          <h2>Diagnosis sessions</h2>
+          {failed.has('diagnosis_history') ? notLoaded
+            : !detail.diagnosis_history?.length ? <p className="adm-muted">No diagnosis sessions.</p>
+            : (
+              <ul style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                {detail.diagnosis_history.map(s => {
+                  const c = s.answer_counts;
+                  return (
+                    <li key={s.session_id} style={{ marginBottom: '0.4rem' }}>
+                      <strong>Session {s.session_id}</strong> · {s.status} · started {fmt(s.started_at)}
+                      <br />
+                      {failed.has('answer_counts') || !c
+                        ? <span className="adm-warn">Answer counts could not load.</span>
+                        : (
+                          <span className={c.unscored > 0 ? 'adm-warn' : 'adm-muted'}>
+                            {c.total} answers: {c.scored} scored, {c.not_applicable} not applicable,
+                            {' '}{c.unscored} with no score
+                            {c.unscored > 0 ? ' — these were left out of the diagnosis' : ''}
+                          </span>
+                        )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+        </div>
         <div className="adm-panel">
           <h2>Credits</h2>
           <div className={`adm-stat ${balance == null ? 'adm-muted' : ''}`}>{balance ?? '—'}</div>

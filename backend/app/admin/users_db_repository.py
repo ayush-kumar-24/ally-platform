@@ -280,6 +280,34 @@ class SqlAlchemyAdminUserRepository(AdminUserRepository):
                                from cookie_preferences where founder_id = :fid
                               order by created_at desc limit 1""", [], "cookie_consent")
         chat_rows = section("select count(*) as n from conversations where founder_id = :fid", [], "chats")
+        sessions = section("""select * from sessions
+                               where founder_id = :fid
+                               order by started_at desc limit 20""", [], "diagnosis_history",
+                           table="sessions")
+        # How many of each session's answers carry a score. An answer with
+        # neither score nor score_label is dropped at classification time
+        # ("Skipping unscored answer during classification"), so a session can
+        # read "completed, 30 answers" and still have contributed nothing to the
+        # founder's report. Until this existed, telling the two apart needed a
+        # privileged query against production. not_applicable is counted
+        # separately: it is unscored ON PURPOSE and is not data loss.
+        counts = section("""select session_id,
+                                   count(*) as total,
+                                   count(*) filter (where score_label = 'not_applicable')
+                                       as not_applicable,
+                                   count(*) filter (where score is null and score_label is null)
+                                       as unscored
+                              from answers where founder_id = :fid
+                             group by session_id""", None, "answer_counts")
+        if counts is not None:
+            by_session = {r["session_id"]: r for r in counts}
+            for s in sessions:
+                r = by_session.get(s.get("session_id"))
+                total = int(r["total"]) if r else 0
+                na = int(r["not_applicable"]) if r else 0
+                unscored = int(r["unscored"]) if r else 0
+                s["answer_counts"] = {"total": total, "scored": total - na - unscored,
+                                      "not_applicable": na, "unscored": unscored}
         from app.services import supabase_admin
         sign_in_at = supabase_admin.last_sign_in_at(f.get("user_id"))
 
@@ -303,10 +331,7 @@ class SqlAlchemyAdminUserRepository(AdminUserRepository):
                                order by created_at desc limit 20""", [], "reports",
                             table="founder_reports"),
             chat_count=int(chat_rows[0]["n"]) if chat_rows else 0,
-            diagnosis_history=section("""select * from sessions
-                                          where founder_id = :fid
-                                          order by started_at desc limit 20""", [], "diagnosis_history",
-                                    table="sessions"),
+            diagnosis_history=sessions,
             login_history=[],   # no login_history table in this schema
             last_sign_in_at=sign_in_at,
             unavailable_sections=unavailable,
