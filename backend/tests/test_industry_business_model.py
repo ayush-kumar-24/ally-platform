@@ -116,6 +116,28 @@ WITHHELD_FROM_NON_OPERATORS = frozenset({
     "S10-TRV-004", "S10-TRV-013", "S10-TRV-015", "S10-TRV-305-1",
 })
 
+
+def _second_pass() -> frozenset[str]:
+    """The questions b2f6d81c4e97 tags: a second review, of all 3,120 industry
+    questions rather than the 128 the word screen found, recorded in
+    docs/drafts/operator-only-questions-second-pass.md. Read from the migration
+    itself so the two can never drift apart."""
+    import importlib.util
+    from pathlib import Path
+
+    (path,) = sorted((Path(__file__).resolve().parents[1] / "alembic" / "versions")
+                     .glob("*b2f6d81c4e97*.py"))
+    spec = importlib.util.spec_from_file_location("_mig_b2f6d81c4e97", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return frozenset(mod.REQUIRES_OPERATING_ROLE) | frozenset(mod.REQUIRES_MULTIPLE_LOCATIONS)
+
+
+#: Every question that is reviewed AND tagged: this file's 76, plus the second
+#: pass. What the database should carry a flag on, exactly.
+SECOND_PASS = _second_pass()
+TAGGED_ON_REVIEW = WITHHELD_FROM_NON_OPERATORS | SECOND_PASS
+
 #: Two rewordings still name a clinic or a patient, because both questions LIST
 #: business types or payer types and naming them is the whole question.
 DELIBERATELY_STILL_NAMES_ONE = frozenset({"S0-HLT-003", "S0-HLT-009"})
@@ -274,18 +296,18 @@ def test_every_withheld_question_is_actually_tagged(live_questions):
     present = {
         code for (code,) in _rows(
             "SELECT question_code FROM questions WHERE question_code = ANY(:cs)",
-            cs=sorted(WITHHELD_FROM_NON_OPERATORS),
+            cs=sorted(TAGGED_ON_REVIEW),
         )
     }
-    expected = WITHHELD_FROM_NON_OPERATORS & present
+    expected = TAGGED_ON_REVIEW & present
     assert tagged == expected, (
-        f"tagged but not reviewed: {sorted(tagged - WITHHELD_FROM_NON_OPERATORS)}; "
+        f"tagged but not reviewed: {sorted(tagged - TAGGED_ON_REVIEW)}; "
         f"reviewed and present but not tagged: {sorted(expected - tagged)}"
     )
-    absent = WITHHELD_FROM_NON_OPERATORS - present
+    absent = TAGGED_ON_REVIEW - present
     if absent:
         pytest.xfail(
-            f"{len(absent)} of {len(WITHHELD_FROM_NON_OPERATORS)} reviewed questions "
+            f"{len(absent)} of {len(TAGGED_ON_REVIEW)} reviewed questions "
             f"are absent from this database, so nothing can tag them. They exist "
             f"only in production -- see RESTORE.md. All {len(expected)} that ARE "
             f"here are correctly tagged, and nothing is tagged that should not be."
@@ -311,6 +333,7 @@ def test_no_new_industry_question_presumes_a_business_model(live_questions):
         {code for code, _, _ in _migration()._REWORD}
         | ALREADY_FINE
         | WITHHELD_FROM_NON_OPERATORS
+        | SECOND_PASS
     )
     unreviewed = sorted(
         code for code, text_ in live_questions.items()
@@ -322,3 +345,11 @@ def test_no_new_industry_question_presumes_a_business_model(live_questions):
         f"{len(unreviewed)} industry question(s) presume a business model and "
         f"were never reviewed: {unreviewed}. See {REVIEW_DOC}."
     )
+
+
+def test_the_second_pass_does_not_overrule_the_first_review():
+    """A question the October review judged fine as written must not be withheld
+    by the second pass. Three were, and CI caught it only through the live-DB
+    check; this catches it without a database."""
+    assert not ALREADY_FINE & SECOND_PASS, sorted(ALREADY_FINE & SECOND_PASS)
+    assert not WITHHELD_FROM_NON_OPERATORS & SECOND_PASS

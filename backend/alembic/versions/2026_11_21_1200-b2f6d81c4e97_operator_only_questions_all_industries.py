@@ -9,7 +9,7 @@ much of the institute's income would you lose?". They typed back "If you are
 mismatching something, I want you to reanalyze."
 
 This pass read all 3,120 industry questions one at a time against one written
-rule, and marks the remainder: 560 more operator-only questions and 45 more
+rule, and marks the remainder: 557 more operator-only questions and 45 more
 that are about a second site. The full list, with the question text and the
 reason for each, is docs/drafts/operator-only-questions-second-pass.md.
 
@@ -23,7 +23,9 @@ THE 76 EARLIER MARKS ARE LEFT ALONE. The review suggested removing a few that
 read as customer questions ("Does a patient hear from you after the first
 consult?"), which is true for a telemedicine app and false for booking software
 sold to clinics -- the case they were chosen for. One flag cannot serve both, and
-removing it would bring back the original defect, so they stand.
+removing it would bring back the original defect, so they stand. The same goes
+the other way: the three that review judged fine as written (ALREADY_FINE in
+tests/test_industry_business_model.py) are not marked here either.
 
 Missing codes are skipped rather than failing the release, exactly as in
 b5d4e31a7c92 and for the same reason (a deploy was lost to it once).
@@ -158,23 +160,22 @@ REQUIRES_OPERATING_ROLE: tuple[str, ...] = (
     "S10-LOG-006", "S10-LOG-008", "S10-LOG-009", "S10-LOG-010", "S10-LOG-014",
     "S10-LOG-301-1", "S10-LOG-306-2", "S10-MFG-005", "S10-MFG-006",
     "S10-MFG-007", "S10-MFG-008", "S10-MFG-009", "S10-MFG-010", "S10-MFG-011",
-    "S10-MFG-012", "S10-MFG-016", "S10-MFG-017", "S10-MFG-019", "S10-MFG-020",
-    "S10-MFG-021", "S10-MFG-022", "S10-MFG-023", "S10-MFG-302-1",
-    "S10-MFG-302-2", "S10-MFG-303-1", "S10-MFG-304-2", "S10-MFG-305-1",
-    "S10-MFG-305-2", "S10-MFG-306-2", "S10-MFG-307-2", "S10-MFG-309-1",
-    "S10-PHM-009", "S10-PHM-302-1", "S10-PRP-202-2", "S10-RTL-010",
-    "S10-RTL-011", "S10-RTL-013", "S10-RTL-014", "S10-RTL-305-2",
-    "S10-RTL-308-2", "S10-SPF-007", "S10-SPF-010", "S10-SPF-013",
-    "S10-SPF-014", "S10-SPF-015", "S10-SPF-020", "S10-SPF-021", "S10-SPF-022",
-    "S10-SPF-302-1", "S10-SPF-302-2", "S10-SPF-305-2", "S10-SPF-306-1",
-    "S10-SPF-306-2", "S10-SPF-308-1", "S10-SPF-309-1", "S10-SPF-309-2",
-    "S10-TEL-301-1", "S10-TEL-306-2", "S10-TRV-006", "S10-TRV-018",
-    "S10-TRV-020", "S10-TRV-024", "S10-TRV-025", "S10-TRV-301-1",
-    "S10-TRV-302-2", "S10-TRV-303-2", "S10-TXT-004", "S10-TXT-005",
-    "S10-TXT-006", "S10-TXT-008", "S10-TXT-013", "S10-TXT-014", "S10-TXT-016",
-    "S10-TXT-019", "S10-TXT-025", "S10-TXT-301-1", "S10-TXT-302-1",
-    "S10-TXT-304-2", "S10-TXT-305-1", "S10-TXT-305-2", "S10-TXT-306-1",
-    "S10-TXT-306-2", "S10-TXT-308-1", "S10-TXT-309-1",
+    "S10-MFG-012", "S10-MFG-017", "S10-MFG-019", "S10-MFG-020", "S10-MFG-021",
+    "S10-MFG-022", "S10-MFG-023", "S10-MFG-302-1", "S10-MFG-302-2",
+    "S10-MFG-303-1", "S10-MFG-305-1", "S10-MFG-305-2", "S10-MFG-306-2",
+    "S10-MFG-307-2", "S10-MFG-309-1", "S10-PHM-009", "S10-PHM-302-1",
+    "S10-PRP-202-2", "S10-RTL-010", "S10-RTL-011", "S10-RTL-013",
+    "S10-RTL-014", "S10-RTL-305-2", "S10-RTL-308-2", "S10-SPF-007",
+    "S10-SPF-010", "S10-SPF-013", "S10-SPF-014", "S10-SPF-015", "S10-SPF-020",
+    "S10-SPF-021", "S10-SPF-022", "S10-SPF-302-1", "S10-SPF-302-2",
+    "S10-SPF-305-2", "S10-SPF-306-1", "S10-SPF-306-2", "S10-SPF-308-1",
+    "S10-SPF-309-1", "S10-SPF-309-2", "S10-TEL-306-2", "S10-TRV-006",
+    "S10-TRV-018", "S10-TRV-020", "S10-TRV-024", "S10-TRV-025",
+    "S10-TRV-301-1", "S10-TRV-302-2", "S10-TRV-303-2", "S10-TXT-004",
+    "S10-TXT-005", "S10-TXT-006", "S10-TXT-008", "S10-TXT-013", "S10-TXT-014",
+    "S10-TXT-016", "S10-TXT-019", "S10-TXT-025", "S10-TXT-301-1",
+    "S10-TXT-302-1", "S10-TXT-304-2", "S10-TXT-305-1", "S10-TXT-305-2",
+    "S10-TXT-306-1", "S10-TXT-306-2", "S10-TXT-308-1", "S10-TXT-309-1",
 )
 
 #: The subject is a SECOND site, branch, outlet or property.

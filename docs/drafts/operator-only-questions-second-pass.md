@@ -28,7 +28,8 @@ pays and pricing, regulation, content, quality, team in general, money, strategy
 operator's diagnosis. A question about a *second* site is marked separately
 (`requires_multiple_locations`).
 
-Removed on review: S10-EDU-015/016/017 (sales counsellors -- edtech apps have them
+Removed on review: S10-MFG-016, S10-MFG-304-2 and S10-TEL-301-1 (the October
+review judged them fine as written, and that judgement stands); S10-EDU-015/016/017 (sales counsellors -- edtech apps have them
 too) and S01-RTL-007 (returning an online order in store -- retail software deals
 with it too).
 
@@ -48,17 +49,17 @@ with it too).
 | Food & Beverage / FoodTech | 16 | 9 |
 | Healthcare & HealthTech / MedTech | 2 | 0 |
 | Hospitality, Travel & Tourism | 20 | 10 |
-| Industrial & Manufacturing | 70 | 0 |
+| Industrial & Manufacturing | 68 | 0 |
 | Legal & LegalTech | 13 | 0 |
 | Logistics & Supply Chain | 24 | 1 |
 | Non-Profit / Social Impact | 1 | 4 |
 | Pharmaceuticals & Biotech | 4 | 2 |
 | Retail | 34 | 11 |
 | Sports, Fitness & Wellness | 53 | 6 |
-| Telecommunications | 7 | 0 |
+| Telecommunications | 6 | 0 |
 | Textiles | 59 | 1 |
 | Transportation & Delivery | 50 | 1 |
-| **Total** | **560** | **45** |
+| **Total** | **557** | **45** |
 
 No marks in: BFSI / FinTech, Entertainment & Media, Gaming, Human Resources & HRTech, Import / Export & Trade, Marketing, Advertising & AdTech, Services & Consulting, Technology & SaaS.
 
@@ -427,7 +428,6 @@ No marks in: BFSI / FinTech, Entertainment & Media, Gaming, Human Resources & HR
 | `S10-MFG-010` | Is there a written safety procedure for each machine? | Machine safety procedures |
 | `S10-MFG-011` | What safety training does a new worker get before touching a machine? | Worker safety training on machines |
 | `S10-MFG-012` | Where do you record accidents and near misses? | Factory accidents and near misses |
-| `S10-MFG-016` | If a customer audited your factory next week, would you pass? | Customer audit of your factory |
 | `S10-MFG-017` | Can you trace a finished batch back to the material it came from? | Batch traceability to raw material |
 | `S10-MFG-019` | Does your newest line match the quality of the original? | Quality across own production lines |
 | `S10-MFG-020` | Is anything written down that someone could use to set up a new production line? | Setting up a new production line |
@@ -437,7 +437,6 @@ No marks in: BFSI / FinTech, Entertainment & Media, Gaming, Human Resources & HR
 | `S10-MFG-302-1` | How many minutes did you lose to stoppages last month? | Production stoppages |
 | `S10-MFG-302-2` | How many of the hours you work could a trained operator do instead? | Machine operator staff role |
 | `S10-MFG-303-1` | Could you run a second shift with the people you have? | Running a second factory shift |
-| `S10-MFG-304-2` | Which job in your factory still has no one responsible for it? | Jobs in your factory |
 | `S10-MFG-305-1` | Which decisions still need you to come down to the factory floor? | Factory floor decisions |
 | `S10-MFG-305-2` | Has anyone stopped the production line because of a problem and been thanked for it? | Stopping the production line |
 | `S10-MFG-306-2` | Do you start hiring before a machine is left standing with no one to run it? | Machines standing without operators |
@@ -612,7 +611,6 @@ No marks in: BFSI / FinTech, Entertainment & Media, Gaming, Human Resources & HR
 | `S0-TEL-301-1` | Do you know how many subscribers one site needs to cover its costs (break even)? | Subscribers per site break-even presumes owning network sites. |
 | `S01-TEL-301-2` | How long will it take for your last network build to pay back its cost? | Payback of a physical network build presumes owning network infrastructure. |
 | `S01-TEL-305-2` | Who can send an engineer out to a job? | Dispatching field engineers to jobs is the operator's field staff. |
-| `S10-TEL-301-1` | Which of your sites do not yet earn enough to cover their costs, and what will you do about them? | Per-site cost coverage presumes owning physical network sites. |
 | `S10-TEL-306-2` | Do you start hiring before your network build-out needs the people? | Hiring for network build-out presumes building physical network. |
 
 ### Textiles
