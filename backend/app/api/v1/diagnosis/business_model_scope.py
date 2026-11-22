@@ -81,6 +81,7 @@ from app.core.logger import logger
 _TOOLING = (
     r"saas|software|platform|app|application|crm|erp|api|dashboard|portal"
     r"|marketplace|tool|toolkit|plugin|extension|integration|module"
+    r"|ai|chatbot"
 )
 
 #: A BUSINESS OF A TRADE, named as somebody the founder sells to. This is the
@@ -183,6 +184,30 @@ _USES_TOOLING = re.compile(
     re.I,
 )
 
+#: AN AI PRODUCT, named as the thing the founder makes. Recognised on its own,
+#: with no customer named, because founders who sell straight to ordinary people
+#: rarely name a trade business -- and the trade test above only ever looked for
+#: one. Found on a real founder: an AI career-guidance app sold to students,
+#: who was asked "If you were unwell for two weeks, would classes still run?"
+#: and "If you stopped teaching, how much income would go?" -- questions for a
+#: coaching institute -- and typed back "If you are mismatching something, I
+#: want you to reanalyze."
+#:
+#: Deliberately the AI-as-product shapes only ("AI-powered", "AI-driven", "an AI
+#: tutor", "chatbot"), never a bare "app" or "online": a tiffin kitchen that
+#: takes orders on its own app is still a kitchen. Every operator guard below
+#: still overrules it -- "A coaching institute with AI-powered mock tests" and
+#: "We use AI to grade" both stay operators.
+_AI_PRODUCT = re.compile(
+    r"\b(ai|a\.i\.)[\s-]*(powered|driven|based|enabled|first|native|led)\b"
+    r"|\bai[\s-]+(app|platform|tool|assistant|tutor|coach|agent|engine|model"
+    r"|system|product|solution|startup|company|counsellor|counselor|advisor)\b"
+    r"|\b(chatbots?|llms?|gpt|generative ai|gen ?ai|machine learning)\b"
+    # A product NAMED "<Something> AI" -- "Career Compass AI provides ...".
+    r"|\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+AI\b(?!\s+(?:to|for|in)\b)",
+    re.I,
+)
+
 #: The description OPENS by naming what the founder is. "A 40-room hotel", "A
 #: physiotherapy clinic in Pune", "A six-room homestay" -- a supplier does not
 #: introduce itself as the thing it sells to. Checked only near the start, so a
@@ -193,34 +218,53 @@ _IS_ONE = re.compile(
 )
 
 
+def _text(founder: Any, field: str) -> str:
+    value = getattr(founder, field, None)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def sells_tooling_into_industry(founder: Any) -> bool:
-    """Whether this founder's own description says they sell software or a
-    platform to businesses in their industry, rather than running one.
+    """Whether this founder's own words say they sell a software, platform or AI
+    PRODUCT in their industry -- to its businesses or straight to ordinary
+    people -- rather than running the operation themselves.
 
     False for everything else, including an empty, missing or unreadable
     description -- see the module docstring on why the uncertain answer is
     always the admitting one.
     """
-    text = getattr(founder, "product_description", None)
-    if not isinstance(text, str):
-        return False
-    text = text.strip()
-    if len(text) < 12:                    # too short to carry the signal
-        return False
-    if _RUNS_IT.search(text) or _USES_TOOLING.search(text):
-        return False
+    text = _text(founder, "product_description")
+    if len(text) >= 12:                   # shorter is too short to carry the signal
+        if _RUNS_IT.search(text) or _USES_TOOLING.search(text):
+            return False
 
-    sells_to_trade = bool(_SELLS_TO_TRADE.search(text))
+        sells_to_trade = bool(_SELLS_TO_TRADE.search(text))
 
-    # Order matters here. "Fee collection and attendance for schools and
-    # coaching centres" opens with a trade business too, and is a supplier --
-    # the preposition is the whole difference between naming your CUSTOMER and
-    # naming YOURSELF. So the self-description only counts when nothing says
-    # the trade is being sold to.
-    if not sells_to_trade and _IS_ONE.search(text):
+        # Order matters here. "Fee collection and attendance for schools and
+        # coaching centres" opens with a trade business too, and is a supplier
+        # -- the preposition is the whole difference between naming your
+        # CUSTOMER and naming YOURSELF. So the self-description only counts
+        # when nothing says the trade is being sold to.
+        if not sells_to_trade and _IS_ONE.search(text):
+            return False
+
+        if sells_to_trade or _SELLS_TOOLING.search(text) or _AI_PRODUCT.search(text):
+            return True
+
+    # The problem statement, read for ONE thing: an AI product named there and
+    # not in the description ("Career Compass AI addresses this gap by
+    # providing AI-driven career recommendations"). Only the AI signal, and only
+    # once every operator guard has passed on the problem statement too -- the
+    # trade tests are NOT run on it, because a problem statement naturally
+    # opens with the customer ("Clinics lose a third of appointments to
+    # no-shows") and would read a supplier as the clinic.
+    problem = _text(founder, "problem_statement")
+    if len(problem) < 12:
         return False
-
-    return bool(sells_to_trade or _SELLS_TOOLING.search(text))
+    if _RUNS_IT.search(problem) or _USES_TOOLING.search(problem):
+        return False
+    if not _SELLS_TO_TRADE.search(problem) and _IS_ONE.search(problem):
+        return False
+    return bool(_AI_PRODUCT.search(problem))
 
 
 def can_answer(question: Any, sells_tooling: bool) -> bool:

@@ -581,10 +581,15 @@ class TemplateNarrator:
         )
 
     def _hedge(self, s, tone):
+        # LOW_CONFIDENCE is chosen on the confidence SCORE, not on how many
+        # questions were answered -- a founder who answered all thirty can land
+        # here when the answers were thin or did not fit their business. The old
+        # copy ("you did not answer enough questions") blamed them for something
+        # they had not done, so it says what is actually true instead.
         return (
-            "One thing to say first: you did not answer enough questions this time "
-            "for us to be sure. Treat what follows as a first read to check "
-            "against, not a final answer."
+            "We're not fully sure about this read yet. Some of your answers "
+            "didn't give us a clear picture. Treat what follows as a first read "
+            "to check, not a final answer."
         )
 
     def _priority_actions(self, s, tone):
