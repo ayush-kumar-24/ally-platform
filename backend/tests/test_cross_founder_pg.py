@@ -161,6 +161,51 @@ def test_founder_b_cannot_change_or_forge_founder_a_rows(engine, app_engine, wor
     assert _owner_counts(engine, a["fid"]) == before
 
 
+def test_session_context_facts_are_isolated_through_their_session(engine, app_engine, world):
+    """session_context_facts has no founder_id, so the founder-table checks above
+    never looked at it -- which is how production ended up with RLS off on it
+    (a3c6e19f72d4). Its policy defers to `sessions`; prove that holds."""
+    a, b = world["a"], world["b"]
+
+    def facts_of(fid):
+        with engine.connect() as c:
+            return c.execute(text(
+                "SELECT f.session_id FROM session_context_facts f JOIN sessions s "
+                "ON s.session_id::text = f.session_id WHERE s.founder_id = :f"),
+                {"f": fid}).scalars().all()
+
+    a_sessions, b_sessions = facts_of(a["fid"]), facts_of(b["fid"])
+    assert a_sessions and b_sessions, "the seed must give both founders a session fact"
+    a_sid = a_sessions[0]
+
+    db = _app_session(app_engine)
+    try:
+        assert db.execute(text("SELECT count(*) FROM session_context_facts")).scalar() == 0
+        db.rollback()
+
+        set_founder_rls_context(db, b["uid"])
+        visible = db.execute(text("SELECT session_id FROM session_context_facts")).scalars().all()
+        assert sorted(visible) == sorted(b_sessions)
+        assert db.execute(text("UPDATE session_context_facts SET value = 'pwned' "
+                               "WHERE session_id = :s"), {"s": a_sid}).rowcount == 0
+        assert db.execute(text("DELETE FROM session_context_facts WHERE session_id = :s"),
+                          {"s": a_sid}).rowcount == 0
+        db.commit()
+
+        set_founder_rls_context(db, b["uid"])
+        with pytest.raises(Exception, match="row-level security"):
+            db.execute(text("INSERT INTO session_context_facts (session_id, token, value) "
+                            "VALUES (:s, 't', 'forged')"), {"s": a_sid})
+        db.rollback()
+
+        set_admin_rls_context(db)
+        seen = set(db.execute(text("SELECT session_id FROM session_context_facts")).scalars())
+        assert set(a_sessions) | set(b_sessions) <= seen
+    finally:
+        db.close()
+    assert facts_of(a["fid"]) == a_sessions
+
+
 def test_no_context_sees_nothing_and_the_system_context_sees_both(engine, app_engine, world):
     a, b = world["a"], world["b"]
     db = _app_session(app_engine)

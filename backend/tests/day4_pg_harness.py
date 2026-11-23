@@ -44,7 +44,8 @@ from sqlalchemy.engine import make_url
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 RLS_MIGRATIONS = ("d91c6e4b72aa", "4aa14aee3a4e", "8f6c2a1d9b7e", "c9f41b8e3a07",
-                  "e2b7c4d9a161", "f3c8a5d2e714", "c2d8e4f1a937")
+                  "e2b7c4d9a161", "f3c8a5d2e714", "c2d8e4f1a937",
+                  "a3c6e19f72d4")  # session_context_facts, isolated through sessions
 
 ADMIN = "COALESCE(NULLIF(current_setting('app.current_admin', true), '')::boolean, false)"
 
