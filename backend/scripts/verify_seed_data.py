@@ -101,10 +101,15 @@ def main() -> int:
     )
     check("confidence weights sum to 1.0", abs(float(conf_sum) - 1.0) < 1e-6, f"got {conf_sum}")
 
-    # Validate against the canonical stage-group labels (avoids arrow-char pitfalls).
+    # Validate against StageGroup, the enum the engine itself reads (and which
+    # carries the literal arrow characters). Not founder_stages.onboarding_label:
+    # that only lists the three general banks a founder can pick, so the Exit
+    # bank (c17a940e6b23), which is real and used, failed this check as 200
+    # "invalid" questions.
+    from app.models.enums import StageGroup
     bad_stage_group = q(
         "select count(*) from questions q where q.primary_stage_group is not null and "
-        "q.primary_stage_group not in (select distinct onboarding_label from founder_stages where onboarding_label is not null)"
+        "q.primary_stage_group <> all(:groups)", groups=[g.value for g in StageGroup]
     )
     check("questions.primary_stage_group values are valid", bad_stage_group == 0, f"{bad_stage_group} invalid")
 
