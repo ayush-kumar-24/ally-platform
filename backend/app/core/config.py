@@ -1028,6 +1028,28 @@ class Settings(BaseSettings):
     # (narrator_provenance), so template-generated sections are never invisible.
     REPORT_NARRATIVE_LLM: bool = False
 
+    # How long the reconciliation sweep keeps AUTOMATICALLY retrying a completed
+    # session that has no report (reasoning/trigger.py).
+    #
+    # The sweep had no give-up rule at all, and "completed session with no active
+    # report" is not always a transient failure -- an answer set that cannot be
+    # classified never becomes classifiable by being retried. Two test sessions
+    # from 16 August sat permanently on that list and were re-run every sweep for
+    # months: 188 of 241 Sentry events across one 14-day window, all from two dead
+    # rows, drowning everything else in the inbox. Closing the Sentry issue did
+    # nothing, because the sweep neither knows nor cares that an issue was closed.
+    #
+    # 14 days, because the failures this sweep exists to catch -- a container
+    # dying mid-pipeline, a provider outage, a transient DB error -- resolve in
+    # minutes or hours, never fortnights. Past that the retry is not a safety net,
+    # it is a loop.
+    #
+    # Giving up here strands nobody: regenerate_report_for_founder is wired into
+    # the admin panel and re-runs any session on demand, however old. This bounds
+    # the AUTOMATIC retry only, and moves an old stuck session from "retried
+    # forever, alerting forever" to "recovered deliberately by a human".
+    REPORT_RECONCILE_MAX_AGE_DAYS: int = 14
+
     # How many diagnosis ANSWERS to classify concurrently.
     #
     # DiagnosticEngine.classify_answers awaited one LLM call per answer in a
