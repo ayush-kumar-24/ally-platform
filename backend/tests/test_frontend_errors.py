@@ -115,3 +115,70 @@ def test_oversized_fields_are_rejected_not_silently_truncated():
     from app.api.v1.frontend_errors.router import FrontendErrorReport
     with pytest.raises(ValidationError):
         FrontendErrorReport(message="x" * 2001, url="https://goxlally.ai")
+
+
+# ── benign browser noise is logged, not alerted ─────────────────────────────
+#
+# "ResizeObserver loop completed with undelivered notifications" is a browser
+# notification, not a crash: the observer could not deliver every callback in
+# one animation frame and delivers the rest on the next. 308 events in 23 days
+# came from this one message -- the project's noisiest issue, escalated on
+# volume, with no fault behind any of it.
+#
+# The frontend now drops these before sending. This is the same list on the
+# receiving side, which matters because the two deploy separately and browsers
+# cache: tabs on an older bundle keep sending until they reload.
+#
+# The assertion is on the LOG LEVEL because that is the mechanism. Sentry's
+# logging integration raises ERROR into an event and leaves WARNING as a
+# breadcrumb, so level is literally the difference between alerting and not.
+
+import logging
+
+import pytest
+
+from app.api.v1.frontend_errors.router import _is_benign_browser_noise
+
+RESIZE = "ResizeObserver loop completed with undelivered notifications."
+
+
+@pytest.mark.parametrize("message, benign", [
+    (RESIZE, True),
+    ("ResizeObserver loop limit exceeded", True),          # older Chrome wording
+    ("Uncaught TypeError: x is not a function", False),
+    ("ResizeObserver is not defined", False),              # a real fault, similar words
+    ("", False),
+    (None, False),
+])
+def test_only_known_notifications_count_as_benign(message, benign):
+    """The list must not swallow a neighbouring real error. 'ResizeObserver is
+    not defined' is a genuine crash that mentions the same API, and a looser
+    match (any message containing "ResizeObserver") would hide it forever."""
+    assert _is_benign_browser_noise(message) is benign
+
+
+def test_a_resize_observer_report_is_logged_at_warning_not_error(client, caplog):
+    with caplog.at_level(logging.WARNING, logger="ally"):
+        response = client.post("/api/v1/frontend-errors",
+                               json={"message": RESIZE, "source": "window_error",
+                                     "url": "https://app.example.test/app/x"})
+    assert response.status_code == 202, "the report is still accepted"
+    records = [r for r in caplog.records if r.message == "frontend error reported"]
+    assert records, "the report must still be recorded, just not alerted on"
+    assert records[0].levelno == logging.WARNING, (
+        "ERROR is what Sentry turns into an alert -- a known non-fault must not"
+    )
+    assert getattr(records[0], "fe_message", None) == RESIZE, "and recorded in full"
+
+
+def test_a_real_frontend_crash_is_still_logged_at_error(client, caplog):
+    """The half that must not regress: filtering noise must not also filter
+    the crashes this endpoint exists to surface."""
+    with caplog.at_level(logging.WARNING, logger="ally"):
+        response = client.post("/api/v1/frontend-errors",
+                               json={"message": "Cannot read properties of undefined",
+                                     "source": "window_error",
+                                     "url": "https://app.example.test/app/x"})
+    assert response.status_code == 202
+    records = [r for r in caplog.records if r.message == "frontend error reported"]
+    assert records and records[0].levelno == logging.ERROR
