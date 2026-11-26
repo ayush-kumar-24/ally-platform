@@ -46,6 +46,43 @@ function sanitize(value) {
   return s.length > MAX_LEN ? `${s.slice(0, MAX_LEN)}…[truncated]` : s;
 }
 
+/**
+ * Browser notifications that arrive as page errors but are not faults.
+ *
+ * ResizeObserver fires this when a resize callback itself changes a size, so
+ * the browser cannot deliver every notification inside one animation frame.
+ * It delivers them on the next frame instead: nothing is lost, nothing breaks,
+ * and the founder sees nothing. The browser still reports it through
+ * window.onerror, so our catch-all listener in main.jsx faithfully forwarded
+ * it as a crash.
+ *
+ * Measured: 308 events over 23 days from this one message -- our single
+ * noisiest issue, flagged High priority by event volume and escalated, with no
+ * user-visible fault behind any of it. Real crashes have to compete with that
+ * for attention, which is the actual cost.
+ *
+ * Deliberately a short, exact list rather than a pattern that swallows a
+ * category. An ignore list is the one place in error reporting where being
+ * generous is dangerous: everything added here is a real error we have chosen
+ * never to hear about again. Both spellings are the same browser condition --
+ * Chrome changed the wording.
+ *
+ * NOTE: filtering the REPORT does not stop the loop. A page that fires this
+ * continuously is doing layout work that re-triggers itself, which costs the
+ * founder's CPU and battery even though nothing visibly breaks. That is a
+ * performance question about the page, tracked separately; it is not a reason
+ * to keep calling a non-fault a crash.
+ */
+const IGNORED_MESSAGES = [
+  'ResizeObserver loop completed with undelivered notifications',
+  'ResizeObserver loop limit exceeded',
+];
+
+function isBenignBrowserNoise(message) {
+  const text = String(message ?? '');
+  return IGNORED_MESSAGES.some((known) => text.includes(known));
+}
+
 // Crude client-side loop guard: a render error that fires on every re-render
 // (an error boundary resetting into the same broken state, say) must not
 // turn into a report on every single one of those renders.
@@ -61,13 +98,20 @@ const MIN_INTERVAL_MS = 2000;
  * @param {{source?: string, componentStack?: string|null}} [context]
  */
 export function reportError(error, { source = 'unknown', componentStack = null } = {}) {
-  const now = Date.now();
-  if (now - lastSentAt < MIN_INTERVAL_MS) return;
-  lastSentAt = now;
-
   const message = error && typeof error === 'object' && 'message' in error
     ? error.message
     : String(error ?? 'Unknown error');
+
+  // Before the throttle, not after. The throttle only spaces reports out --
+  // it let one of these through every 2 seconds for as long as the founder
+  // stayed on the page, which is exactly the shape the 18 November burst had
+  // (25 events a minute, evenly spaced). Dropping the report here means no
+  // request at all, rather than a slower stream of the same non-fault.
+  if (isBenignBrowserNoise(message)) return;
+
+  const now = Date.now();
+  if (now - lastSentAt < MIN_INTERVAL_MS) return;
+  lastSentAt = now;
 
   const payload = {
     message: sanitize(message) || 'Unknown error',

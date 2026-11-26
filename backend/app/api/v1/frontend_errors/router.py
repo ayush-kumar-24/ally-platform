@@ -102,6 +102,35 @@ def _clean(text: str | None, limit: int) -> str | None:
     return redact_text(text)[:limit] if text else None
 
 
+#: Browser notifications that arrive here as crashes but are not faults.
+#:
+#: ResizeObserver raises this when a resize callback changes a size again, so
+#: the browser cannot deliver every notification within one animation frame; it
+#: delivers the rest on the next frame. Nothing is lost and the founder sees
+#: nothing, but it surfaces through window.onerror, so the catch-all listener
+#: reports it like any crash. Measured: 308 events in 23 days from this one
+#: message -- the noisiest issue in the project, escalated to High priority on
+#: volume alone, with no fault behind any of it.
+#:
+#: THE FRONTEND ALREADY DROPS THESE (services/errorReporting.js). This is the
+#: same list on the receiving side, and it earns its place because the two
+#: deploy separately and browsers cache: every tab still running an older
+#: bundle keeps sending these until it reloads, and without this the noise
+#: continues for exactly as long as those tabs live.
+#:
+#: Short and exact rather than a broad pattern. Everything listed here is a
+#: report we have chosen never to be alerted about, which is not a decision to
+#: make generously. Both strings are the same condition; Chrome reworded it.
+_BENIGN_BROWSER_NOISE = (
+    "ResizeObserver loop completed with undelivered notifications",
+    "ResizeObserver loop limit exceeded",
+)
+
+
+def _is_benign_browser_noise(message: str | None) -> bool:
+    return any(known in (message or "") for known in _BENIGN_BROWSER_NOISE)
+
+
 @router.post("", status_code=status.HTTP_202_ACCEPTED, summary="Report an uncaught frontend error",
              dependencies=[Depends(ip_rate_limit(key="frontend-errors", limit=30,
                                                  window_seconds=60))])
@@ -110,7 +139,14 @@ def report_frontend_error(
     request: Request,
     founder_id: int | None = Depends(optional_founder_id),
 ) -> dict:
-    logger.error(
+    # WARNING, not ERROR, for a known non-fault. The distinction is not
+    # cosmetic: Sentry's logging integration turns ERROR into an event and
+    # leaves WARNING as a breadcrumb, so this is the difference between an
+    # alert and a line in the log. The report is still recorded in full --
+    # nothing is discarded, and a genuine ResizeObserver storm is still
+    # greppable in CloudWatch -- it simply stops paging anyone.
+    log = logger.warning if _is_benign_browser_noise(payload.message) else logger.error
+    log(
         "frontend error reported",
         extra={
             # D-62: no query strings, no tokens, bounded size, and no user
