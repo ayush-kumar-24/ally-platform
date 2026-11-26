@@ -41,11 +41,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.reasoning.deps import build_reasoning_service
 from app.api.v1.reasoning.errors import ReasoningError
+from app.core.config import settings
 from app.core.logger import logger
 from app.db.session import (
     SessionLocal,
@@ -122,8 +123,53 @@ def get_reasoning_trigger() -> ReasoningTrigger:
     return ReasoningTrigger()
 
 
+def _retry_window_floor(max_age_days: int | None) -> datetime | None:
+    """The oldest `completed_at` the automatic sweep will still retry.
+
+    None disables the bound entirely (max_age_days <= 0), which restores the
+    previous retry-forever behaviour for anyone who deliberately wants it.
+    """
+    days = settings.REPORT_RECONCILE_MAX_AGE_DAYS if max_age_days is None else max_age_days
+    if days <= 0:
+        return None
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+def count_sessions_past_retry_window(db: Session, *, max_age_days: int | None = None) -> int:
+    """How many sessions the age bound is holding back.
+
+    Exists so giving up is VISIBLE rather than silent. A session that drops out
+    of the sweep is one a founder may still be waiting on, and a bound nobody
+    can see is indistinguishable from the sweep quietly missing rows -- which is
+    the failure this whole subsystem was built to prevent.
+
+    Deliberately reported at INFO by the caller, not ERROR: ERROR is what reaches
+    Sentry, and re-alerting every sweep about permanently stuck rows is precisely
+    the noise the bound exists to end.
+    """
+    floor = _retry_window_floor(max_age_days)
+    if floor is None:
+        return 0
+    active_report = (
+        select(FounderReport.session_id)
+        .where(FounderReport.is_active.is_(True))
+        .scalar_subquery()
+    )
+    return int(db.execute(
+        select(func.count())
+        .select_from(DiagnosisSession)
+        .where(
+            DiagnosisSession.status == SessionStatus.COMPLETED,
+            DiagnosisSession.completed_at.is_not(None),
+            DiagnosisSession.completed_at < floor,
+            DiagnosisSession.session_id.not_in(active_report),
+        )
+    ).scalar() or 0)
+
+
 def find_sessions_missing_reports(
-    db: Session, *, older_than_minutes: int = 15, limit: int = 25
+    db: Session, *, older_than_minutes: int = 15, limit: int = 25,
+    max_age_days: int | None = None,
 ) -> list[tuple[int, int]]:
     """COMPLETED sessions that have no active report. Returns (founder_id, session_id).
 
@@ -144,21 +190,39 @@ def find_sessions_missing_reports(
     `limit` bounds one sweep. A backlog drains over several runs instead of one
     unbounded request that the scheduler's own timeout would cut off partway --
     which would be the same failure this whole change is about, one level up.
+
+    `max_age_days` is the GIVE-UP rule (REPORT_RECONCILE_MAX_AGE_DAYS), and it is
+    the other half of the bound. Without it this query had no floor: a session
+    whose answers can never be classified stays COMPLETED and report-less
+    forever, so it matched forever and was re-run on every sweep for as long as
+    the row existed. Worse, the ordering is `completed_at ASC`, so the
+    permanently stuck rows sit at the FRONT of the queue every time -- enough of
+    them and they would fill `limit` and starve the recent sessions this sweep
+    exists to rescue.
+
+    An old session is not abandoned, only taken off the automatic path:
+    regenerate_report_for_founder re-runs any session on demand from the admin
+    panel. See count_sessions_past_retry_window, which keeps the excluded rows
+    visible in the sweep's own result.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=older_than_minutes)
+    floor = _retry_window_floor(max_age_days)
     active_report = (
         select(FounderReport.session_id)
         .where(FounderReport.is_active.is_(True))
         .scalar_subquery()
     )
+    conditions = [
+        DiagnosisSession.status == SessionStatus.COMPLETED,
+        DiagnosisSession.completed_at.is_not(None),
+        DiagnosisSession.completed_at < cutoff,
+        DiagnosisSession.session_id.not_in(active_report),
+    ]
+    if floor is not None:
+        conditions.append(DiagnosisSession.completed_at >= floor)
     rows = db.execute(
         select(DiagnosisSession.founder_id, DiagnosisSession.session_id)
-        .where(
-            DiagnosisSession.status == SessionStatus.COMPLETED,
-            DiagnosisSession.completed_at.is_not(None),
-            DiagnosisSession.completed_at < cutoff,
-            DiagnosisSession.session_id.not_in(active_report),
-        )
+        .where(*conditions)
         .order_by(DiagnosisSession.completed_at.asc())
         .limit(limit)
     ).all()
@@ -166,7 +230,8 @@ def find_sessions_missing_reports(
 
 
 def reconcile_missing_reports(
-    db: Session, *, older_than_minutes: int = 15, limit: int = 25
+    db: Session, *, older_than_minutes: int = 15, limit: int = 25,
+    max_age_days: int | None = None,
 ) -> dict:
     """Re-run reasoning for every completed session left without a report.
 
@@ -191,8 +256,28 @@ def reconcile_missing_reports(
     set_admin_rls_context(db)
 
     pending = find_sessions_missing_reports(
-        db, older_than_minutes=older_than_minutes, limit=limit
+        db, older_than_minutes=older_than_minutes, limit=limit,
+        max_age_days=max_age_days,
     )
+    # Reported, not hidden. These rows still have no report and may still have a
+    # founder waiting, so the sweep says how many it is no longer chasing and
+    # where to recover them. INFO rather than ERROR on purpose: ERROR is what
+    # creates a Sentry event, and an alert every sweep about rows we have
+    # deliberately stopped retrying would rebuild the exact noise this bound
+    # removes.
+    gave_up = count_sessions_past_retry_window(db, max_age_days=max_age_days)
+    if gave_up:
+        logger.info(
+            "sessions past the automatic retry window were not swept",
+            extra={
+                "count": gave_up,
+                "max_age_days": (settings.REPORT_RECONCILE_MAX_AGE_DAYS
+                                 if max_age_days is None else max_age_days),
+                "recovery": ("admin panel -> regenerate report "
+                             "(regenerate_report_for_founder) re-runs any session, "
+                             "however old"),
+            },
+        )
     results: list[dict] = []
     for founder_id, session_id in pending:
         founder = db.get(Founder, founder_id)
@@ -231,7 +316,11 @@ def reconcile_missing_reports(
             "session_id": session_id, "founder_id": founder_id,
             "status": "regenerated" if result is not None else "already_present",
         })
-    return {"pending_count": len(pending), "results": results}
+    # `skipped_too_old` is part of the response, not only the log, so the job's
+    # own caller can see a backlog building up behind the bound without reading
+    # CloudWatch.
+    return {"pending_count": len(pending), "skipped_too_old": gave_up,
+            "results": results}
 
 
 def regenerate_report_for_founder(db: Session, founder_id: int) -> dict:
