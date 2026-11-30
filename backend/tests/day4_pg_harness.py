@@ -24,6 +24,11 @@ setup as the repo can reproduce:
     migration's exact policy statement here, because re-running the table
     creation over create_all's table is not possible.
 
+`build()` also refuses a schema in which `ally_app` could read past those
+policies regardless of their text -- BYPASSRLS, superuser, or ownership of a
+founder table without FORCE ROW LEVEL SECURITY (D-102). See
+rls_bypass_violations(), including what it cannot say about staging.
+
 GRANTS ARE [UNKNOWN] IN PRODUCTION (J-2): most legacy tables were granted to
 ally_app by infrastructure, not by a migration. This harness grants DML on every
 table, so it proves row isolation, not privileges. The privilege gap it cannot
@@ -193,6 +198,14 @@ def build(dsn: str):
         c.execute(text("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public "
                        "TO ally_app"))
         c.execute(text("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ally_app"))
+
+    # Refuse to hand back a schema where ally_app can read past the policies it
+    # is about to be tested against -- see rls_bypass_violations().
+    violations = rls_bypass_violations(eng)
+    if violations:
+        raise RuntimeError(
+            "ally_app can bypass RLS in this schema, so every isolation test "
+            "built on it would pass without proving anything: " + "; ".join(violations))
     return eng
 
 
@@ -205,4 +218,62 @@ def founder_scoped_tables(engine) -> dict[str, str]:
             "AND column_name='founder_id' ORDER BY table_name")).all()
     out = {r[0]: "founder_id" for r in rows}
     out["credit_transactions"] = "user_id"
+    return out
+
+
+# =============================================================================
+# role invariants: the two ways a correct policy can still be inert
+# =============================================================================
+
+_BYPASS_ATTRS = text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ally_app'")
+
+_OWNERSHIP = text("""
+    SELECT c.relname, pg_get_userbyid(c.relowner), c.relforcerowsecurity
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY(:tables)
+     ORDER BY c.relname
+""")
+
+
+def rls_bypass_violations(engine) -> list[str]:
+    """Reasons `ally_app` could read past founder isolation whatever the policy says.
+
+    Neither of them is visible in `pg_policies`, so a policy can be present,
+    correct, and completely inert:
+
+      * `rolbypassrls` (or `rolsuper`) -- the role skips every policy on every
+        table;
+      * table ownership -- an owner is exempt from its OWN table's policies
+        unless the table carries FORCE ROW LEVEL SECURITY.
+
+    This is the check behind D-102's "`ally_app` is `NOBYPASSRLS` and does not
+    own founder tables". `build()` refuses to hand back an engine that violates
+    it, because every isolation test in this directory would then pass by
+    bypassing the thing it claims to prove.
+
+    WHAT THIS CANNOT TELL YOU: in this harness the owner is the migrating role
+    by construction, so the ownership arm only fires if something reassigns it
+    -- a migration running `ALTER TABLE ... OWNER TO ally_app`, or an edit to
+    `build()`. Ownership and role attributes in staging and production are set
+    by infrastructure, not by the migration chain, which is the same J-2 gap
+    this module's header records for grants. Run these two queries against
+    those targets directly as part of final validation; a green harness is not
+    evidence about them.
+    """
+    tables = sorted(founder_scoped_tables(engine))
+    out: list[str] = []
+    with engine.connect() as c:
+        row = c.execute(_BYPASS_ATTRS).first()
+        if row is None:
+            return ["role ally_app does not exist"]
+        is_super, bypasses_rls = row
+        if is_super:
+            out.append("ally_app is SUPERUSER, so it bypasses every RLS policy")
+        if bypasses_rls:
+            out.append("ally_app has BYPASSRLS, so it bypasses every RLS policy")
+        for table, owner, forced in c.execute(_OWNERSHIP, {"tables": tables}).all():
+            if owner == "ally_app" and not forced:
+                out.append(
+                    f"ally_app owns {table} without FORCE ROW LEVEL SECURITY, and an "
+                    "owner is exempt from its own table's policies")
     return out

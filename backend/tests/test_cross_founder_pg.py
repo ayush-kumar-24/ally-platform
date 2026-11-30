@@ -117,6 +117,23 @@ def test_every_founder_table_has_rls_and_an_ally_app_policy(engine):
     assert not missing, f"founder tables without ally_app founder isolation: {missing}"
 
 
+def test_ally_app_cannot_bypass_the_policies_at_all(engine):
+    """A policy is only worth what the role cannot step around (D-102).
+
+    BYPASSRLS, superuser, or owning a founder table without FORCE ROW LEVEL
+    SECURITY each make every policy above inert, and none of them shows up in
+    pg_policies. The harness refuses to build such a schema, so this asserting
+    separately is deliberate: it names the invariant in CI output and in the
+    security report rather than leaving it as a fixture error.
+
+    It speaks for this schema only. Ownership and role attributes in staging
+    and production come from infrastructure, not the migration chain, so they
+    need the same two checks run against them directly.
+    """
+    from tests import day4_pg_harness as harness
+    assert harness.rls_bypass_violations(engine) == []
+
+
 def test_founder_b_reads_none_of_founder_a_rows(engine, app_engine, world):
     a, b = world["a"], world["b"]
     seeded = {t: n for t, n in _owner_counts(engine, a["fid"]).items() if n}
