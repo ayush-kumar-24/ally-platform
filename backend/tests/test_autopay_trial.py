@@ -64,6 +64,12 @@ class FakeCouponRepo:
     def get_by_code(self, code):
         return self.coupon if self.coupon and self.coupon.code == code else None
 
+    def lock_for_claim(self, coupon_id):
+        """No-op double for the real SELECT ... FOR UPDATE. A single-threaded
+        fake has no race to lose, so there is nothing to serialise here -- the
+        lock is proved against real concurrent transactions in
+        tests/test_coupon_claim_race.py and ordered in test_coupons_service.py."""
+
     def count_live_redemptions(self, coupon_id):
         return self.live
 

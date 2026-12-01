@@ -74,6 +74,33 @@ class CouponRepository:
 
     # --- redemption lifecycle ----------------------------------------------
 
+    def lock_for_claim(self, coupon_id: int) -> None:
+        """Take the coupon row's write lock, so claims for it run one at a time.
+
+        THE RACE THIS CLOSES. Both caps are enforced by counting redemption rows
+        and then inserting one (see CouponService._validated -> reserve). Under
+        PostgreSQL's default READ COMMITTED, two concurrent checkouts each see
+        the state before the other's insert, so both read "one slot left" and
+        both take it. A single-use code is used twice by opening two tabs and
+        submitting together; a "first 100" code goes to 101+ the same way.
+
+        Locking the parent `coupons` row first makes the second claim wait for
+        the first to commit, so its count includes the row that just landed.
+        The lock is held to the end of the caller's transaction -- which is the
+        same transaction that creates the payment row, by contract in
+        CouponService.reserve -- so there is no window between counting and
+        inserting for anyone else to slip into.
+
+        The `coupons` row itself is never updated here. It is being used purely
+        as the mutex for its own redemptions, which is what makes this correct
+        for the global cap as well as the per-founder one: every claim for a
+        given code, by any founder, queues behind the same row.
+        """
+        self.db.execute(
+            text("SELECT coupon_id FROM coupons WHERE coupon_id = :cid FOR UPDATE"),
+            {"cid": coupon_id},
+        )
+
     def reserve(self, *, coupon_id: int, founder_id: int, payment_id: int,
                 discount_inr: int) -> int:
         """Claim a slot, pending payment. Written in the SAME transaction as the

@@ -118,7 +118,13 @@ def test_the_window_defaults_to_the_configured_setting(db):
     hidden in the function -- otherwise the setting is decorative."""
     assert settings.REPORT_RECONCILE_MAX_AGE_DAYS > 0
     floor = _retry_window_floor(None)
-    expected = NOW - timedelta(days=settings.REPORT_RECONCILE_MAX_AGE_DAYS)
+    # Compared against the clock NOW, not the module-level NOW captured at
+    # import. _retry_window_floor reads datetime.now() when it is called, so
+    # against an import-time constant the gap is however long the suite has
+    # been running -- this test failed in a full-suite run and passed on its
+    # own, which is the signature of exactly that.
+    expected = datetime.now(timezone.utc) - timedelta(
+        days=settings.REPORT_RECONCILE_MAX_AGE_DAYS)
     assert abs((floor - expected).total_seconds()) < 60
 
 
