@@ -22,6 +22,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.api.uploads import read_bounded_async
 from app.api.deps import get_founder_record
 from app.core.config import settings
 from app.core.logger import error_fields, logger
@@ -113,9 +114,13 @@ async def upload_avatar(
             f"Unsupported image type {content_type!r} -- use PNG, JPEG or WEBP."
         )
 
-    content = await file.read()
-    if len(content) > _MAX_AVATAR_BYTES:
-        raise InvalidAvatarError("That image is too large -- please pick one under 5MB.")
+    # Bounded read: the size check below used to run on a body already pulled
+    # into memory in full. See app/api/uploads.py.
+    content = await read_bounded_async(
+        file, _MAX_AVATAR_BYTES,
+        too_large=lambda size, limit: InvalidAvatarError(
+            "That image is too large -- please pick one under 5MB."),
+    )
     if not content:
         raise InvalidAvatarError("That file is empty.")
 
