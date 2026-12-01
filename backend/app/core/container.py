@@ -458,6 +458,11 @@ class Container:
             privacy=SqlAlchemyPrivacyRepository(db),
             feedback=SqlAlchemyFeedbackReadRepository(db),
             health=self.health_checker(db),
+            # So the service can tell which addresses grant admin access, and
+            # refuse to move them. Same registry get_panel_admin resolves roles
+            # against -- one source of truth, or the check and the grant could
+            # disagree about who is an admin.
+            admin_registry=self.panel_registry(),
         )
 
     def insights_service(self, db: Session):

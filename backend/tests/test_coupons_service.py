@@ -46,19 +46,35 @@ class FakeRepository:
         self.live = live
         self.live_by_founder = live_by_founder
         self.reserved: list[dict] = []
+        #: Every call made, in order, so a test can assert that the claim was
+        #: serialised BEFORE the caps were counted. A lock taken after the
+        #: count would be decoration -- the whole point is that nothing can
+        #: insert between the count and our own insert.
+        self.calls: list[str] = []
 
     def get_by_code(self, code):
+        self.calls.append("get_by_code")
         if self.coupon is not None and self.coupon.code == code:
             return self.coupon
         return None
 
+    def lock_for_claim(self, coupon_id):
+        """No-op double for SELECT ... FOR UPDATE. A fake cannot reproduce the
+        race -- only real concurrent transactions can, which is what
+        tests/test_coupon_claim_race.py is for. What this double CAN pin is the
+        order of operations, which is the half a unit test can see."""
+        self.calls.append("lock_for_claim")
+
     def count_live_redemptions(self, coupon_id):
+        self.calls.append("count_live_redemptions")
         return self.live
 
     def count_live_redemptions_by_founder(self, coupon_id, founder_id):
+        self.calls.append("count_live_redemptions_by_founder")
         return self.live_by_founder
 
     def reserve(self, *, coupon_id, founder_id, payment_id, discount_inr):
+        self.calls.append("reserve")
         self.reserved.append({"coupon_id": coupon_id, "founder_id": founder_id,
                               "payment_id": payment_id, "discount_inr": discount_inr})
         return len(self.reserved)
@@ -220,3 +236,26 @@ def test_reserve_re_runs_every_check_rather_than_trusting_the_quote():
         _service(repo).reserve(code="FOUNDER100", tier=PlanTier.PRO,
                                founder_id=1, payment_id=1)
     assert repo.reserved == []
+
+
+def test_reserve_locks_the_coupon_before_counting_either_cap():
+    """Ordering, which is the half a unit test can actually see.
+
+    Both caps are enforced by counting rows and then inserting one, so the
+    count is only binding if nothing can insert in between. Taking the coupon
+    row's lock AFTER the count would leave the race wide open while looking
+    like a fix. The race itself needs real concurrent transactions -- see
+    tests/test_coupon_claim_race.py.
+    """
+    repo = FakeRepository(_coupon(), live=0, live_by_founder=0)
+    _service(repo).reserve(code="FOUNDER100", tier=PlanTier.STARTER, founder_id=1,
+                           payment_id=7)
+
+    assert "lock_for_claim" in repo.calls, "the claim must be serialised at all"
+    lock = repo.calls.index("lock_for_claim")
+    for counted in ("count_live_redemptions_by_founder", "count_live_redemptions"):
+        assert lock < repo.calls.index(counted), (
+            f"{counted} ran before the lock, so another claim could still land "
+            f"between the count and the insert: {repo.calls}"
+        )
+    assert lock < repo.calls.index("reserve")

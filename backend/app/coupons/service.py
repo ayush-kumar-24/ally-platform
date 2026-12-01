@@ -75,6 +75,23 @@ class CouponService:
         must commit it: the reservation and the payment stand or fall together.
         """
         plan = PLANS[tier]
+        # Serialise before counting, not after. _validated() enforces both caps
+        # by counting redemption rows, and a count is only binding if nothing
+        # can insert between it and our own insert. Taking the coupon row's lock
+        # here makes every concurrent claim for this code queue up, so the
+        # second one counts a world that already contains the first. Without it
+        # two tabs submitted together both read "one slot left" and both take
+        # it. See CouponRepository.lock_for_claim.
+        #
+        # Looked up by code first because the lock needs an id, and a bad code
+        # should still raise CouponNotFoundError rather than anything about
+        # locking. _validated re-reads the row under the lock and is the check
+        # that actually decides.
+        existing = self.repository.get_by_code(normalise(code))
+        if existing is None:
+            raise CouponNotFoundError(normalise(code))
+        self.repository.lock_for_claim(existing.coupon_id)
+
         coupon = self._validated(code=code, tier=tier, plan_name=plan.name,
                                  founder_id=founder_id)
         # A trial code and a one-time discount are different promises; each

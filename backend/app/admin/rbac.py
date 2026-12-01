@@ -37,6 +37,16 @@ class Capability(str, Enum):
     VIEW_FEEDBACK = "view_feedback"
     # --- admin-level mutations ------------------------------------------
     EDIT_USER_PROFILE = "edit_user_profile"
+    # Separate from EDIT_USER_PROFILE because an email address is not profile
+    # data here -- it is the KEY ADMIN ROLES ARE RESOLVED BY. get_panel_admin
+    # (api/v1/admin/panel_dependencies.py) looks up founders.email in the
+    # GOXL_ADMIN_PANEL_USERS allowlist, and founders.email is UNIQUE, so an
+    # admin who may edit any founder's email can move a super-admin's address
+    # off its owner and onto themselves: two audited PATCHes, and they hold
+    # every capability. Editing an email is therefore a role change, and is
+    # priced like one. AdminPanelService._guard_admin_identity refuses the
+    # specific addresses that grant access outright, whatever the role.
+    EDIT_USER_EMAIL = "edit_user_email"
     RESET_DIAGNOSIS = "reset_diagnosis"
     RESET_CONVERSATIONS = "reset_conversations"
     # Sends a founder back through onboarding. Same admin tier as the two

@@ -47,7 +47,9 @@ MAX_PAGE_SIZE = 100
 # Which capability each PATCH field demands.
 _FIELD_CAPABILITY: dict[str, Capability] = {
     "full_name": Capability.EDIT_USER_PROFILE,
-    "email": Capability.EDIT_USER_PROFILE,
+    # NOT EDIT_USER_PROFILE: admin roles are resolved by email, so changing one
+    # is changing a role. See Capability.EDIT_USER_EMAIL.
+    "email": Capability.EDIT_USER_EMAIL,
     "phone": Capability.EDIT_USER_PROFILE,
     "business_name": Capability.EDIT_USER_PROFILE,
     "admin_notes": Capability.EDIT_USER_PROFILE,
@@ -79,10 +81,17 @@ class AdminPanelService:
         privacy=None,
         feedback=None,
         health=None,
+        admin_registry=None,
     ):
         self.users = users
         self.credits = credits
         self.audit = audit
+        # The email -> PanelRole allowlist, so this layer can tell whether an
+        # address grants admin access. NOT optional in the way the collaborators
+        # below are: _guard_admin_identity refuses every email edit when it is
+        # missing rather than waving them through, because a privilege boundary
+        # that disappears when a dependency is unwired is not a boundary.
+        self.admin_registry = admin_registry
         # Optional collaborators -- the panel works without them; the endpoints that
         # need them report that they are unconfigured rather than failing obscurely.
         self.conversations = conversations
@@ -147,6 +156,48 @@ class AdminPanelService:
 
     # --- user mutations ---------------------------------------------------
 
+    def _guard_admin_identity(self, before: UserSummary, changes: dict[str, Any]) -> None:
+        """Refuse to move an address that grants admin access.
+
+        THE ESCALATION THIS CLOSES. Admin roles are resolved by email
+        (api/v1/admin/panel_dependencies.py::get_panel_admin reads
+        GOXL_ADMIN_PANEL_USERS), and founders.email is UNIQUE. So anyone who may
+        edit emails can run two audited PATCHes -- move the super-admin's
+        address onto some other founder, then take the freed address for
+        themselves -- and hold every capability on the next request. The first
+        PATCH also strips the real super-admin, so it is a lockout as well as an
+        escalation.
+
+        Raising the capability to EDIT_USER_EMAIL stops an `admin` reaching this
+        at all. This check is the second, independent half, and it binds EVERY
+        role including super_admin: granting access is the env var's job, and a
+        super-admin shuffling another super-admin's address through the user
+        panel is a lateral move nothing here needs to support. If the panel's
+        admin list is to change, GOXL_ADMIN_PANEL_USERS is where it changes.
+
+        Both directions are refused. Moving an admin address AWAY (`before`)
+        removes someone's access; moving one IN (`changes`) grants it. Checking
+        only the second would leave the lockout half of the attack open, and
+        checking only the first would leave the grant.
+
+        FAILS CLOSED. No registry wired means this cannot tell an ordinary
+        address from a privileged one, so no email edit is allowed at all -- a
+        boundary that evaporates when a dependency is missing is not a boundary.
+        """
+        if "email" not in changes:
+            return
+        if self.admin_registry is None:
+            raise InvalidSearchError(
+                "email cannot be changed: the admin allowlist is not available "
+                "to check it against"
+            )
+        new_email = changes["email"]
+        if self.admin_registry.resolve(before.email) or self.admin_registry.resolve(new_email):
+            raise InvalidSearchError(
+                "that address grants admin access, so it cannot be changed here -- "
+                "edit GOXL_ADMIN_PANEL_USERS instead"
+            )
+
     def update_user(self, admin, founder_id: int, changes: dict[str, Any], *,
                     ip: str | None = None) -> UserSummary:
         """Apply a partial update. Each field is authorized independently."""
@@ -162,6 +213,7 @@ class AdminPanelService:
             require(admin.role, capability)
 
         before = self._require_user(founder_id)
+        self._guard_admin_identity(before, changes)
         after = self.users.update_fields(founder_id, changes, at=self._now())
         self.audit.record(
             admin=admin, action="user.update", resource=f"founder:{founder_id}",
