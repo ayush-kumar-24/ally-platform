@@ -45,11 +45,32 @@ concurrency:
 jobs:
   sweeps:
     runs-on: ubuntu-latest
+
+    # TWO BOUNDS, BECAUSE A HANG HERE IS SILENT. Every step below is a curl to
+    # a long-running internal endpoint, and none of them had a time limit: a
+    # request that never answers hangs the step, and because this job holds a
+    # concurrency group, a hang does not just lose one run -- it stops report
+    # reconciliation, task reminders, notification emails, autopay lifecycle
+    # and account deletions until it ends. Unbounded, GitHub's default let
+    # that run for SIX HOURS, reported as "still running" the whole time.
+    #
+    # --max-time 900 is per request and deliberately far above any legitimate
+    # one: reconcile-reports regenerates up to 25 reports (limit=25) at a
+    # live-measured 203s each, but the request dies at the load balancer's idle
+    # timeout long before that, so 15 minutes can only ever catch a true hang,
+    # never cut real work short. --connect-timeout 15 separates "the API is
+    # unreachable" from "the API is thinking", which otherwise look identical.
+    #
+    # timeout-minutes is the backstop for anything the curl flags miss (a step
+    # wedged outside the request itself). It is tighter than the theoretical
+    # sum of five maxed-out steps on purpose: this is a damage bound, not a
+    # budget.
+    timeout-minutes: 30
     steps:
       - name: Reconcile missing reports
         if: github.event.schedule == '*/10 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/reconcile-reports" \
             -H "X-Internal-Secret: $SECRET"
         env:
@@ -59,7 +80,7 @@ jobs:
       - name: Backfill report PDFs
         if: github.event.schedule == '*/10 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/backfill-report-pdfs" \
             -H "X-Internal-Secret: $SECRET"
         env:
@@ -69,7 +90,7 @@ jobs:
       - name: Send due task reminders
         if: github.event.schedule == '*/10 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/send-task-reminders" \
             -H "X-Internal-Secret: $SECRET"
         env:
@@ -79,7 +100,7 @@ jobs:
       - name: Send notification emails
         if: github.event.schedule == '*/10 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/send-notification-emails" \
             -H "X-Internal-Secret: $SECRET"
         env:
@@ -93,7 +114,7 @@ jobs:
       - name: Autopay lifecycle
         if: github.event.schedule == '*/10 * * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/autopay-lifecycle" \
             -H "X-Internal-Secret: $SECRET"
         env:
@@ -110,7 +131,7 @@ jobs:
       - name: Process due account deletions
         if: github.event.schedule == '27 19 * * *' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -sS -f -X POST \
+          curl -sS -f -X POST --connect-timeout 15 --max-time 900 \
             "$API/api/v1/internal/jobs/process-deletions" \
             -H "X-Internal-Secret: $SECRET"
         env:

@@ -24,6 +24,7 @@ jobs:
   backend-safety:
     name: Backend Safety Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     defaults:
       run:
@@ -135,6 +136,7 @@ jobs:
   backend-tests:
     name: Backend Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     defaults:
       run:
@@ -253,6 +255,7 @@ jobs:
     # `founders` table -- it does NOT verify the production RDS role/policies.
     name: Crypto, lifecycle and isolation (Postgres)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     defaults:
       run:
