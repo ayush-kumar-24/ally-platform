@@ -18,10 +18,13 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_founder_record as get_current_founder
+from app.api.uploads import read_bounded
+from app.middleware.rate_limit import founder_rate_limit
 from app.api.v1.voice.dependencies import get_transcription_provider
 from app.api.v1.voice.errors import TranscriptionUnavailableError
 from app.api.v1.voice.schemas import TranscriptionResponse, VoiceContext
-from app.api.v1.voice.validators import validate_audio
+from app.api.v1.voice.errors import AudioTooLargeError
+from app.api.v1.voice.validators import MAX_AUDIO_SIZE_BYTES, validate_audio
 from app.core.container import container
 from app.db.session import get_db
 from app.models import Founder
@@ -30,6 +33,21 @@ from app.services.voice.base import TranscriptionError, TranscriptionProvider
 from app.services.voice.telemetry import record_transcription_call
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+
+# Transcription is billed PER MINUTE OF AUDIO by the provider, so an
+# unthrottled loop here spends real money rather than merely CPU -- the plan
+# gate below decides WHETHER a founder may transcribe, never how often.
+#
+# 12/minute, keyed to the founder rather than the IP: a recording takes at
+# least a few seconds to make, so a dozen a minute is far beyond honest use
+# while leaving a founder who re-records a sentence several times untouched.
+# Keyed per founder for the reason founder_rate_limit documents -- an IP key
+# would throttle unrelated founders behind one office connection and let a
+# determined one dodge it by changing networks.
+transcribe_rate_limit = founder_rate_limit(
+    key="voice-transcribe", limit=12, window_seconds=60,
+    founder_id_dependency=get_current_founder,
+)
 
 _FEATURE_FOR_CONTEXT = {
     "chat": Feature.VOICE_CHAT,
@@ -40,7 +58,9 @@ _FEATURE_FOR_CONTEXT = {
 }
 
 
-@router.post("/transcribe", response_model=TranscriptionResponse, summary="Transcribe a voice recording")
+@router.post("/transcribe", response_model=TranscriptionResponse,
+             summary="Transcribe a voice recording",
+             dependencies=[Depends(transcribe_rate_limit)])
 def transcribe(
     context: VoiceContext = Form(...),
     file: UploadFile = File(...),
@@ -51,7 +71,12 @@ def transcribe(
     entitlements = container.entitlement_service(db)
     entitlements.require_feature(founder.plan_type, _FEATURE_FOR_CONTEXT[context])
 
-    content = file.file.read()
+    # Bounded, not a plain read(): validate_audio checks the size, but a plain
+    # read() has already spent the memory by the time it runs. See
+    # app/api/uploads.py. validate_audio still runs below and stays the
+    # authority on everything else about the recording.
+    content = read_bounded(file, MAX_AUDIO_SIZE_BYTES,
+                           too_large=lambda size, limit: AudioTooLargeError(size, limit))
     validate_audio(content)
 
     # Recorded like every other AI call. This one is billed per minute of audio

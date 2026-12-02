@@ -10,10 +10,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from app.ai_chat.attachments.errors import AttachmentTooLargeError
 from app.ai_chat.schemas.chat import ChatRequest
 from app.ai_chat.streaming.schemas import StreamingChatRequest
 from app.ai_chat.suggestions.schemas import SuggestionFeedbackType
+from app.ai_chat.attachments.errors import AttachmentTooLargeError
+from app.api.uploads import read_bounded
 from app.api.v1.chat.dependencies import (
     get_attachment_service,
     get_chat_service,
@@ -52,35 +53,9 @@ from app.middleware.rate_limit import founder_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
-#: One megabyte per read. Small enough that an oversized upload is refused
-#: having cost a megabyte rather than its full size, large enough that a normal
-#: attachment is a handful of iterations.
-_UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-def _read_bounded(file: UploadFile, limit: int) -> bytes:
-    """Read an upload, refusing as soon as it passes `limit`.
-
-    `file.file.read()` returns the whole body, so the size check that follows
-    it runs on memory already spent -- the limit describes what may be STORED,
-    not what may be RECEIVED, and nothing bounded the gap. Reading forward one
-    chunk at a time closes it: the refusal happens at limit + one chunk, not at
-    whatever the client chose to send.
-
-    `limit + 1` is the stopping point rather than `limit`, so a file exactly on
-    the limit is read whole and accepted; only the first byte PAST it triggers
-    the refusal. Raised with the bytes seen so far, which is a lower bound on
-    the real size -- deliberately, since knowing the true size would mean
-    reading the thing we are refusing to read.
-    """
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := file.file.read(_UPLOAD_CHUNK_BYTES):
-        total += len(chunk)
-        if total > limit:
-            raise AttachmentTooLargeError(total, limit)
-        chunks.append(chunk)
-    return b"".join(chunks)
+# Upload reading lives in app/api/uploads.py -- four routes had the same
+# unbounded-read bug and one shared helper is what keeps the fix in one
+# place instead of four.
 
 # Paging ceilings. Defaults are what the chat UI actually shows on open; the
 # maximums exist so a client cannot ask for the unbounded read these endpoints
@@ -427,7 +402,10 @@ def upload_attachment(
     #
     # The limit stays the service's to define -- read here, enforced there too,
     # so this cannot drift into a second, quieter policy.
-    content = _read_bounded(file, service.config.max_size_bytes)
+    content = read_bounded(
+        file, service.config.max_size_bytes,
+        too_large=lambda size, limit: AttachmentTooLargeError(size, limit),
+    )
     attachment = service.add_attachment(conversation_id, founder_id, file.filename or "", content)
     return AttachmentResponse.from_domain(attachment)
 

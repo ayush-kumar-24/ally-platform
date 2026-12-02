@@ -19,6 +19,8 @@ from app.core.logger import error_fields, logger
 from app.middleware.error_handler import AppError
 from app.services.object_storage import ObjectStorageError, build_object_storage
 
+from app.api.uploads import read_bounded_async
+from app.middleware.rate_limit import founder_rate_limit
 from app.api.v1.vision.dependencies import (
     get_current_founder_id,
     get_vision_service,
@@ -34,6 +36,18 @@ from app.vision.service import VisionService
 
 router = APIRouter(prefix="/vision", tags=["vision"],
                    dependencies=[Depends(require_vision)])
+
+# The only endpoint here that accepts a file, and therefore the only one whose
+# cost is set by the caller rather than by us: each upload is bytes over the
+# wire, an S3 PUT, and storage we keep paying for. The bounded read in
+# app/api/uploads.py caps one request; this caps how many of them.
+#
+# 20/minute per founder -- a vision board has a handful of territories and a
+# founder replacing every picture in one sitting stays well under it.
+upload_image_rate_limit = founder_rate_limit(
+    key="vision-upload-image", limit=20, window_seconds=60,
+    founder_id_dependency=get_current_founder_id,
+)
 
 #: The image route lives on its own router because it must NOT inherit the plan
 #: gate above. It is unauthenticated by necessity (an <img src> sends no
@@ -141,6 +155,7 @@ def upsert_summary(
     response_model=VisionTerritoryResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Attach a picture to one vision territory",
+    dependencies=[Depends(upload_image_rate_limit)],
 )
 async def upload_territory_image(
     territory_key: str,
@@ -167,11 +182,15 @@ async def upload_territory_image(
             f"Unsupported image type {content_type!r} -- use PNG, JPEG or WEBP."
         )
 
-    content = await file.read()
+    # Bounded read: the size check below used to run on a body already pulled
+    # into memory in full. See app/api/uploads.py.
+    content = await read_bounded_async(
+        file, _MAX_IMAGE_BYTES,
+        too_large=lambda size, limit: InvalidVisionImageError(
+            "That image is too large -- please pick one under 5MB."),
+    )
     if not content:
         raise InvalidVisionImageError("That file is empty.")
-    if len(content) > _MAX_IMAGE_BYTES:
-        raise InvalidVisionImageError("That image is too large -- please pick one under 5MB.")
 
     # Full uuid4, as for avatars: the serving route is public and does not read
     # the database, so the unguessability of this name IS the access control.

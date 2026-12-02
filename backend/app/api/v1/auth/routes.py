@@ -83,7 +83,19 @@ _COOKIE_PATH = "/api/v1/auth"
 # time. Naming these lets a test override them (same pattern as chat_gate /
 # message_rate_limit) if a suite ever needs to exceed these limits within a
 # single run.
-session_rate_limit = ip_rate_limit(key="auth-session", limit=20, window_seconds=60)
+# 10, down from 20. WHAT THIS LIMIT IS AND IS NOT, because the name invites a
+# wrong reading: /session does not check a password and does not send or verify
+# an emailed code. Both of those happen at Supabase (step 1 in this module's
+# docstring) and are limited there, in the Supabase dashboard -- nothing here
+# can throttle them. By the time a request reaches this endpoint the caller
+# already holds a Supabase-signed token, so there is nothing to guess: this
+# bounds how often a verified identity may be exchanged for Ally tokens.
+#
+# Not lower than 10, because the key is the IP. One office, café or mobile
+# carrier puts many founders behind a single address, and they share this
+# budget -- a figure tuned as though it were per-account would lock out
+# colleagues arriving together on a Monday morning.
+session_rate_limit = ip_rate_limit(key="auth-session", limit=10, window_seconds=60)
 refresh_rate_limit = ip_rate_limit(key="auth-refresh", limit=30, window_seconds=60)
 resume_rate_limit = ip_rate_limit(key="auth-resume", limit=30, window_seconds=60)
 
