@@ -20,8 +20,11 @@ import dataclasses
 
 import abc
 import asyncio
+import random
 import time
 from dataclasses import dataclass
+
+from app.services.retry_backoff import delay_for
 
 from app.core.logger import logger
 from app.services.llm.base import (
@@ -87,6 +90,7 @@ class BaseHTTPLLMProvider(LLMProvider):
         max_retries: int = 3,
         backoff: float = 0.5,
         sender=None,
+        rand=None,
     ):
         if not api_key:
             raise LLMConfigurationError(f"{self.name}: API key is not configured.")
@@ -97,6 +101,8 @@ class BaseHTTPLLMProvider(LLMProvider):
         self.max_retries = max_retries
         self.backoff = backoff
         self._sender = sender  # test seam; production uses httpx in _send
+        # Test seam. Returns [0.0, 1.0); production uses random.random.
+        self._rand = rand or random.random
 
     # --- Public contract --------------------------------------------------
 
@@ -226,9 +232,13 @@ class BaseHTTPLLMProvider(LLMProvider):
             resp.status_code, body, resp.text, parse_retry_after(resp.headers.get("retry-after"))
         )
 
+    def _delay_for(self, attempt: int, retry_after: float | None) -> float:
+        """Shared with the embedding providers and Whisper -- see
+        app/services/retry_backoff.py for why the wait is jittered at all."""
+        return delay_for(attempt, retry_after, base=self.backoff, rand=self._rand)
+
     async def _backoff(self, attempt: int, retry_after: float | None) -> None:
-        delay = retry_after if retry_after is not None else self.backoff * (2 ** (attempt - 1))
-        await asyncio.sleep(delay)
+        await asyncio.sleep(self._delay_for(attempt, retry_after))
 
     def _log_retry(self, reason: str, attempt: int, status: int | None, start: float) -> None:
         logger.warning(

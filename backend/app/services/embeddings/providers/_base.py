@@ -8,10 +8,12 @@ with lazy httpx, and only provider-agnostic types (`list[float]`) crossing out.
 from __future__ import annotations
 
 import abc
+import random
 import time
 from dataclasses import dataclass
 
 from app.core.logger import logger
+from app.services.retry_backoff import delay_for
 from app.services.embeddings.base import (
     EmbeddingConfigurationError,
     EmbeddingProvider,
@@ -57,6 +59,7 @@ class BaseHTTPEmbeddingProvider(EmbeddingProvider):
         timeout: float = 30.0,
         max_retries: int = 3,
         backoff: float = 0.5,
+        rand=None,
         sender=None,
     ):
         if not api_key:
@@ -68,6 +71,8 @@ class BaseHTTPEmbeddingProvider(EmbeddingProvider):
         self.timeout = timeout
         self.max_retries = max_retries
         self.backoff = backoff
+        # Test seam. Returns [0.0, 1.0); production uses random.random.
+        self._rand = rand or random.random
         self._sender = sender
 
     # --- Public contract --------------------------------------------------
@@ -166,9 +171,13 @@ class BaseHTTPEmbeddingProvider(EmbeddingProvider):
             resp.status_code, body, resp.text, _parse_retry_after(resp.headers.get("retry-after"))
         )
 
+    def _delay_for(self, attempt: int, retry_after: float | None) -> float:
+        """Shared with the LLM providers and Whisper -- see
+        app/services/retry_backoff.py for why the wait is jittered at all."""
+        return delay_for(attempt, retry_after, base=self.backoff, rand=self._rand)
+
     def _backoff(self, attempt: int, retry_after: float | None) -> None:
-        delay = retry_after if retry_after is not None else self.backoff * (2 ** (attempt - 1))
-        time.sleep(delay)
+        time.sleep(self._delay_for(attempt, retry_after))
 
     def _log_retry(self, reason: str, attempt: int, status: int | None, start: float) -> None:
         logger.warning(
