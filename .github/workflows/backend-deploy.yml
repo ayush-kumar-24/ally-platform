@@ -38,6 +38,15 @@ jobs:
   deploy:
     name: Safe Backend Deployment
 
+    # NO JOB-LEVEL timeout-minutes HERE, DELIBERATELY -- every other workflow
+    # in this directory has one. This job is bounded per STEP instead (eight of
+    # them below), which is strictly better: a wedged migration is cut off
+    # without also capping the embedding backfills, whose own limits are 100
+    # minutes each because they legitimately take that long on a cold table.
+    # A job-level cap tight enough to be useful for the 4-minute normal case
+    # would cut a real backfill in half, mid-write. If you add one, it must be
+    # above the sum of the step limits, at which point it is decoration.
+
     # Automatic deployment is allowed ONLY when:
     # 1. Backend CI succeeded
     # 2. CI was triggered by a push

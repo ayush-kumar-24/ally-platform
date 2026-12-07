@@ -53,6 +53,31 @@ class Settings(BaseSettings):
     # fixed pool of long-lived ones.
     DB_POOL_SIZE: int = 2
     DB_POOL_MAX_OVERFLOW: int = 3
+
+    # A CAP ON ONE QUERY, NOT ON ONE REQUEST. pool_timeout above bounds how
+    # long we wait to BORROW a connection; nothing bounded how long a query
+    # could hold one once it had it. With DB_POOL_SIZE + MAX_OVERFLOW = 5 per
+    # process, five slow queries are the whole pool, and every other request
+    # then fails at the 10-second checkout -- a single bad query taking the
+    # API down rather than one endpoint.
+    #
+    # 30s is ~1000x a normal query here and still 10x under the 300s the admin
+    # report regeneration is allowed. That endpoint is safe because this bounds
+    # each STATEMENT, not the transaction or the request: its 203 seconds are
+    # LLM latency between short queries, not one long SELECT.
+    #
+    # Batch work that genuinely needs longer raises it per transaction with
+    # `SET LOCAL statement_timeout`, which overrides this (crypto backfill
+    # already does, at 60s). Set to 0 to disable and restore the old
+    # unlimited behaviour.
+    DB_STATEMENT_TIMEOUT_MS: int = 30_000
+
+    # FAIL FAST WHEN THE DATABASE IS UNREACHABLE. libpq's default is no
+    # timeout, so an unreachable RDS endpoint (security group change, network
+    # partition) means a connection attempt hangs instead of erroring -- and
+    # pool_pre_ping turns that into a hang on a request that would otherwise
+    # have been served. 0 disables.
+    DB_CONNECT_TIMEOUT_SECONDS: int = 10
     # Keep session mode even when DATABASE_URL points at the Supabase pooler on
     # 5432. Off, because session mode is what dropped three of ten end-to-end
     # runs mid-request: app/db/session.py moves a pooler URL to 6543 for the

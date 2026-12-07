@@ -120,9 +120,60 @@ if _note:
 # another that had never seen it. Measured both ways against a real Postgres --
 # threshold 0 leaves _pg3_0, _pg3_1 in pg_prepared_statements after three
 # executions; None leaves none.
-_connect_args: dict = {}
-if f":{_TRANSACTION_POOLER_PORT}/" in _url:
-    _connect_args["prepare_threshold"] = None
+def build_connect_args(
+    url: str,
+    *,
+    statement_timeout_ms: int,
+    connect_timeout_seconds: int,
+) -> dict:
+    """The psycopg connection parameters, decided by which endpoint `url` is.
+
+    A pure function and not three lines at module scope, because the only
+    interesting thing here is what gets LEFT OUT on a transaction pooler, and
+    that is a decision worth being able to test without importing the module
+    under a different environment.
+    """
+    args: dict = {}
+    on_transaction_pooler = f":{_TRANSACTION_POOLER_PORT}/" in url
+
+    if on_transaction_pooler:
+        # psycopg3 prepares statements by default and a transaction-mode pooler
+        # cannot carry them: prepared on one backend, executed on another that
+        # has never seen it (see the long note above).
+        args["prepare_threshold"] = None
+
+    if connect_timeout_seconds > 0:
+        # libpq parameter, seconds. Safe on every path, pooler included: it
+        # bounds the TCP and startup handshake, which happens before any
+        # pooling decision is made.
+        args["connect_timeout"] = connect_timeout_seconds
+
+    # A per-connection statement_timeout, sent as a libpq startup option.
+    #
+    # WHY THIS IS SKIPPED ON THE TRANSACTION POOLER, for the same reason
+    # prepare_threshold is: `options` is a startup parameter, and a transaction
+    # pooler hands one server backend to many clients. Depending on the pooler
+    # it is either rejected outright at connect -- which would take out EVERY
+    # connection rather than degrade one -- or applied to a backend that is then
+    # handed to another client carrying a limit it never asked for. Neither is
+    # acceptable for a setting whose entire purpose is to be safe, so on 6543 it
+    # is not set and pool_timeout stays the only bound.
+    #
+    # Production is RDS on 5432 (DEPLOY_AWS.md, "Connections: RDS, not a
+    # pooler"), so production does get the protection. If it ever moves to a
+    # transaction pooler, the fix is `SET LOCAL statement_timeout` per
+    # transaction, not this option.
+    if statement_timeout_ms > 0 and not on_transaction_pooler:
+        args["options"] = f"-c statement_timeout={int(statement_timeout_ms)}"
+
+    return args
+
+
+_connect_args: dict = build_connect_args(
+    _url,
+    statement_timeout_ms=settings.DB_STATEMENT_TIMEOUT_MS,
+    connect_timeout_seconds=settings.DB_CONNECT_TIMEOUT_SECONDS,
+)
 
 engine = create_engine(
     _url,

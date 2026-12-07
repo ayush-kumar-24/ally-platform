@@ -9,10 +9,12 @@ retries on 429/5xx and transport errors, fails loud otherwise.
 
 from __future__ import annotations
 
+import random
 import time
 
 from app.core.config import settings
 from app.core.logger import logger
+from app.services.retry_backoff import delay_for
 from app.services.voice.base import (
     Transcript,
     TranscriptionError,
@@ -51,6 +53,7 @@ class OpenAIWhisperProvider(TranscriptionProvider):
         timeout: float = 30.0,
         max_retries: int = 2,
         backoff: float = 0.5,
+        rand=None,
         sender=None,
     ):
         if not api_key:
@@ -61,6 +64,8 @@ class OpenAIWhisperProvider(TranscriptionProvider):
         self.timeout = timeout
         self.max_retries = max_retries
         self.backoff = backoff
+        # Test seam. Returns [0.0, 1.0); production uses random.random.
+        self._rand = rand or random.random
         self._sender = sender  # test seam: (url, headers, files, data) -> _HttpResult
 
     @classmethod
@@ -96,7 +101,8 @@ class OpenAIWhisperProvider(TranscriptionProvider):
                 self._log_retry("transport_error", attempt, None, start)
                 if attempt > self.max_retries:
                     break
-                time.sleep(self.backoff * (2 ** (attempt - 1)))
+                time.sleep(delay_for(attempt, None, base=self.backoff,
+                                    rand=self._rand))
                 continue
 
             if result.status_code == 429 or 500 <= result.status_code < 600:
@@ -104,7 +110,8 @@ class OpenAIWhisperProvider(TranscriptionProvider):
                 self._log_retry("http_error", attempt, result.status_code, start)
                 if attempt > self.max_retries:
                     break
-                time.sleep(self.backoff * (2 ** (attempt - 1)))
+                time.sleep(delay_for(attempt, None, base=self.backoff,
+                                    rand=self._rand))
                 continue
             if result.status_code >= 400:
                 raise TranscriptionError(f"openai: HTTP {result.status_code} {result.text[:200]}")

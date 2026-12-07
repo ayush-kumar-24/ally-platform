@@ -8,7 +8,9 @@
  * Features
  *  - Base URL from VITE_API_BASE_URL (falls back to "/api/v1", which the Vite
  *    dev proxy forwards to the FastAPI backend on :8000 — see vite.config.js)
- *  - 20s request timeout, JSON headers
+ *  - 20s request timeout, JSON headers. stream() is raw fetch and so sets
+ *    its own bounds instead: 30s for the response to begin, then 180s with
+ *    nothing on the wire before the reply is treated as dead (see stream())
  *  - Authorization: Bearer <access_token> from localStorage on every request
  *  - Automatic refresh: on 401, calls POST /auth/refresh — the refresh token
  *    itself is never seen here, it rides as the HttpOnly ally_refresh_token
@@ -528,6 +530,54 @@ function parseSseFrame(raw) {
  * @returns {Promise<void>} resolves when the stream ends, rejects with ApiError
  */
 export async function stream(url, body, { onEvent, signal } = {}) {
+  // TWO BOUNDS, BECAUSE NOTHING BOUNDED THIS AT ALL.
+  //
+  // The axios client above gives every ordinary call TIMEOUT_MS. This path is
+  // raw fetch and had no timeout of any kind -- only the caller's own cancel.
+  // So if the backend stopped sending mid-reply (a container swapped under the
+  // load balancer, a network blip), the read below simply never resolved: the
+  // founder watched a spinner for as long as they were willing to, and no
+  // error was ever shown or reported. The backend sends no SSE heartbeat, so
+  // there is nothing else that would have noticed either.
+  //
+  // The two numbers come from what the server actually does. /chat/stream
+  // yields its `start` frame BEFORE the LLM call (ai_chat/streaming/generator
+  // .py: "START has already been yielded, so the response headers are long
+  // gone"), so headers and the first frames arrive immediately on any working
+  // request -- FIRST_BYTE_MS only ever catches a server that never answered.
+  // The one long gap is the wait between `message_received` and the first
+  // `token`, which is the whole LLM round trip: up to two providers x
+  // ALLY_LLM_MAX_RETRIES=2 attempts x a 30s client timeout, then the mock
+  // fallback answers instantly -- about 130s at the very worst. STALL_MS sits
+  // above that on purpose, so it cannot cut a slow-but-working reply short.
+  //
+  // Raising either is safe; lowering STALL_MS below ~140s is not.
+  const FIRST_BYTE_MS = 30_000;
+  const STALL_MS = 180_000;
+
+  // Our own controller, so a stall can abort the fetch rather than leaving the
+  // request and its reader dangling. The caller's signal is chained into it so
+  // a user cancel still behaves exactly as before.
+  const control = new AbortController();
+  const cancelByCaller = () => control.abort();
+  if (signal) {
+    if (signal.aborted) return;
+    signal.addEventListener('abort', cancelByCaller, { once: true });
+  }
+
+  // Distinguishes OUR abort from the caller's. Without it a stall would be
+  // indistinguishable from a user cancel and would return silently -- which is
+  // the bug this whole block exists to fix, just moved one level down.
+  let stalledAfterMs = 0;
+  let timer = null;
+  const watch = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { stalledAfterMs = ms; control.abort(); }, ms);
+  };
+  const stopWatching = () => clearTimeout(timer);
+  const stallError = () => new ApiError(
+    null, 'The reply stopped coming through — please try again.');
+
   const run = async (token) => fetch(`${BASE_URL}${url}`, {
     method: 'POST',
     headers: {
@@ -537,63 +587,75 @@ export async function stream(url, body, { onEvent, signal } = {}) {
     },
     body: JSON.stringify(body),
     credentials: 'include',
-    signal,
+    signal: control.signal,
   });
 
-  let response;
   try {
-    response = await run(getAccessToken());
-    // Same single-flight refresh the axios interceptor uses, and deliberately
-    // the SAME promise: a stream starting at the moment a normal request 401s
-    // must not burn a second rotating refresh token.
-    if (response.status === 401) {
-      refreshFlight ??= refreshTokens().finally(() => { refreshFlight = null; });
-      response = await run(await refreshFlight);
-    }
-  } catch (err) {
-    if (err?.name === 'AbortError') return;         // caller cancelled; not a failure
-    if (err instanceof ApiError) throw err;          // refresh already normalized it
-    throw new ApiError(null, 'Network error — is the server reachable?');
-  }
-
-  if (!response.ok) {
-    // Error responses are still JSON, not SSE -- the plan gate and rate limiter
-    // reject before a single frame is written. Read them the same way the axios
-    // path does so explainLimit() can recognise a 403/402/429 here too.
-    let data = null;
-    try { data = await response.json(); } catch { /* non-JSON error body */ }
-    const detail =
-      (typeof data?.message === 'string' && data.message) ||
-      (typeof data?.detail === 'string' && data.detail) ||
-      `Request failed with status ${response.status}`;
-    throw new ApiError(response.status, detail, data);
-  }
-  if (!response.body) throw new ApiError(null, 'Streaming is not supported here.');
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // stream: true so a multi-byte character split across two network chunks
-      // is held back rather than decoded into a replacement character.
-      buffer += decoder.decode(value, { stream: true });
-      // Frames are separated by a blank line. Anything after the last separator
-      // is a partial frame and stays in the buffer for the next read.
-      let sep;
-      while ((sep = buffer.indexOf('\n\n')) !== -1) {
-        const frame = parseSseFrame(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
-        if (frame) onEvent?.(frame.event, frame.data);
+    let response;
+    watch(FIRST_BYTE_MS);
+    try {
+      response = await run(getAccessToken());
+      // Same single-flight refresh the axios interceptor uses, and deliberately
+      // the SAME promise: a stream starting at the moment a normal request 401s
+      // must not burn a second rotating refresh token.
+      if (response.status === 401) {
+        refreshFlight ??= refreshTokens().finally(() => { refreshFlight = null; });
+        response = await run(await refreshFlight);
       }
+    } catch (err) {
+      if (stalledAfterMs) throw stallError();
+      if (err?.name === 'AbortError') return;       // caller cancelled; not a failure
+      if (err instanceof ApiError) throw err;        // refresh already normalized it
+      throw new ApiError(null, 'Network error — is the server reachable?');
     }
-  } catch (err) {
-    if (err?.name === 'AbortError') return;
-    throw new ApiError(null, 'The connection dropped mid-reply — please try again.');
+
+    if (!response.ok) {
+      // Error responses are still JSON, not SSE -- the plan gate and rate limiter
+      // reject before a single frame is written. Read them the same way the axios
+      // path does so explainLimit() can recognise a 403/402/429 here too.
+      let data = null;
+      try { data = await response.json(); } catch { /* non-JSON error body */ }
+      const detail =
+        (typeof data?.message === 'string' && data.message) ||
+        (typeof data?.detail === 'string' && data.detail) ||
+        `Request failed with status ${response.status}`;
+      throw new ApiError(response.status, detail, data);
+    }
+    if (!response.body) throw new ApiError(null, 'Streaming is not supported here.');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        // Re-armed per read, so the bound is "no data for STALL_MS", not a
+        // ceiling on the whole reply. A long answer that keeps arriving is
+        // never interrupted however long it runs in total.
+        watch(STALL_MS);
+        const { done, value } = await reader.read();
+        if (done) break;
+        // stream: true so a multi-byte character split across two network chunks
+        // is held back rather than decoded into a replacement character.
+        buffer += decoder.decode(value, { stream: true });
+        // Frames are separated by a blank line. Anything after the last separator
+        // is a partial frame and stays in the buffer for the next read.
+        let sep;
+        while ((sep = buffer.indexOf('\n\n')) !== -1) {
+          const frame = parseSseFrame(buffer.slice(0, sep));
+          buffer = buffer.slice(sep + 2);
+          if (frame) onEvent?.(frame.event, frame.data);
+        }
+      }
+    } catch (err) {
+      if (stalledAfterMs) throw stallError();
+      if (err?.name === 'AbortError') return;
+      throw new ApiError(null, 'The connection dropped mid-reply — please try again.');
+    } finally {
+      reader.releaseLock?.();
+    }
   } finally {
-    reader.releaseLock?.();
+    stopWatching();
+    signal?.removeEventListener?.('abort', cancelByCaller);
   }
 }
 
